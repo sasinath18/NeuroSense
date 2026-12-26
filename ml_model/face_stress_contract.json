@@ -1,0 +1,16 @@
+{
+  "contract_version":"1.0.0",
+  "dataset":"EmpathicSchool",
+  "feature_extractor":"MediaPipe Face Landmarker blendshapes",
+  "input_modality":"face_only",
+  "sample_fps":5.0,
+  "window_seconds":20.0,
+  "step_seconds":5.0,
+  "minimum_window_coverage":0.60,
+  "minimum_samples_per_window":60,
+  "population_standard_deviation_ddof":0,
+  "feature_prefix":"blendshape_",
+  "expected_scan_seconds":120.0,
+  "expected_windows_per_scan":21,
+  "privacy":{"raw_camera_frames_uploaded":false,"feature_windows_persisted":false,"wearable_features_allowed":false}
+}
