@@ -5790,7 +5790,14 @@ async function refreshBackendData() {
         renderIndividualMonitoring();
         refreshExtendedFeatures();
         if ($("page-analytics")?.classList.contains("active")) {
-            loadAnalyticsDay();
+            const selectedDay = $("analyticsDayDate")?.value || localCalendarDate();
+            if (selectedDay === localCalendarDate()) {
+                loadAnalyticsDay();
+            } else {
+                apiRequest("/api/stress/latest")
+                    .then(renderAnalyticsLatestScore)
+                    .catch(() => renderAnalyticsLatestScore(null));
+            }
         }
 
         setApiBanner(
@@ -6340,7 +6347,7 @@ async function loadAnalyticsDay() {
 
     const query = new URLSearchParams({
         day: selectedDay,
-        timezone_offset_minutes: String(new Date().getTimezoneOffset())
+        timezone_offset_minutes: String(new Date(selectedDay + "T12:00:00").getTimezoneOffset())
     });
     try {
         const results = await Promise.allSettled([
@@ -6489,8 +6496,9 @@ function drawAnalyticsRecoveryComparison(sessions) {
     const metrics=[
       ["Stress","stress_score","/100"],["HR","heart_rate_bpm","bpm"],["HRV","hrv_ms","ms"],["GSR","gsr_raw","raw"],
       ["AH","acceleration_magnitude_g","g"],["GTH","gyroscope_magnitude_dps","°/s"]
-    ].map(([label,key,unit])=>({label,key,unit,before:Number(latest?.comparison?.[key]?.before),after:Number(latest?.comparison?.[key]?.after)}))
-     .filter(m=>Number.isFinite(m.before)&&Number.isFinite(m.after));
+    ].map(([label,key,unit])=>({label,key,unit,before:latest?.comparison?.[key]?.before ?? null,after:latest?.comparison?.[key]?.after ?? null}))
+     .filter(m=>m.before!==null&&m.after!==null&&Number.isFinite(Number(m.before))&&Number.isFinite(Number(m.after)))
+     .map(m=>({...m,before:Number(m.before),after:Number(m.after)}));
     ctx.clearRect(0,0,w,h);
     if(!latest||!metrics.length){
       ctx.fillStyle=muted;ctx.font="12px Segoe UI, Arial";ctx.textAlign="center";ctx.textBaseline="middle";
