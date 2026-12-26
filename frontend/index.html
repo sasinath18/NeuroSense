@@ -2678,6 +2678,22 @@
 
                 </article>
 
+                <article class="card metric-card">
+
+                    <div class="metric-top">
+                        <span class="muted small">GSR</span>
+                        <span class="metric-icon">〰</span>
+                    </div>
+
+                    <div class="metric-value">
+                        <span id="gsrValue">--</span>
+                        <span class="metric-unit">raw</span>
+                    </div>
+
+                    <div id="gsrFoot" class="metric-foot">No wearable reading yet</div>
+
+                </article>
+
 
                 <article class="card metric-card">
 
@@ -3006,6 +3022,13 @@
                     </div>
                     <div class="chart-wrap"><canvas id="monitorHrvChart" role="img" aria-label="My HRV history"></canvas></div>
                 </article>
+                <article class="card">
+                    <div class="card-header">
+                        <div><h3>GSR History</h3><p>Historical raw GSR ADC readings</p></div>
+                        <span class="badge" id="monitorGsrBadge">No data</span>
+                    </div>
+                    <div class="chart-wrap"><canvas id="monitorGsrChart" role="img" aria-label="My GSR history"></canvas></div>
+                </article>
                 
                 <article class="card">
                     <div class="card-header">
@@ -3184,6 +3207,20 @@
                         <canvas id="analyticsHrvChart"
                                 role="img"
                                 aria-label="Wearable HRV history chart"></canvas>
+                    </div>
+                </article>
+
+                <article class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>GSR raw ADC History</h3>
+                            <p>Backend wearable history</p>
+                        </div>
+                    </div>
+                    <div class="chart-wrap">
+                        <canvas id="analyticsGsrChart"
+                                role="img"
+                                aria-label="Wearable GSR raw ADC history chart"></canvas>
                     </div>
                 </article>
 
