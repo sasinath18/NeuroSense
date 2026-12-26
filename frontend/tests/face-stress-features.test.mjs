@@ -38,6 +38,12 @@ const motionDisplayFunction = sourceBetween(
     "const MOTION_ACCELERATION_DEVIATION_THRESHOLD_G = 0.12;",
     "function clearLiveSensorDisplay("
 );
+const faceStressPredictionFunction = sourceBetween(
+    script,
+    "async function fetchFaceStressPrediction(",
+    "async function requestFaceStressPrediction("
+);
+
 const motionChartSeriesFunction = sourceBetween(
     script,
     "function motionChartSeries(",
@@ -455,4 +461,83 @@ test("motion history chart renders separate acceleration and gyroscope trends", 
     assert.match(script, /motionChartSeries\([\s\S]*?\["gyro_x_dps", "gyro_y_dps", "gyro_z_dps"\]/);
     assert.match(script, /monitorAccelBadge/);
     assert.match(script, /monitorGyroBadge/);
+});
+
+
+function createFaceStressPredictionContext(statusPayload) {
+    const calls = [];
+    const request = async (path, options = {}) => {
+        calls.push({ path, options });
+        if (path === "/api/face/stress/status") return statusPayload;
+        return {
+            status: "prediction_available",
+            stress_level: "low_stress",
+            confidence: 0.82,
+            message: "test-only prediction"
+        };
+    };
+    const context = { calls, apiRequest: request };
+    vm.createContext(context);
+    vm.runInContext(faceStressPredictionFunction, context);
+    return context;
+}
+
+function validFaceStressWindows() {
+    return Array.from({ length: 21 }, (_, index) => ({
+        start_seconds: index * 5,
+        end_seconds: index * 5 + 20,
+        sample_count: 60,
+        features: {
+            blendshape_jawOpen_mean: 0.2,
+            blendshape_jawOpen_std: 0.05
+        }
+    }));
+}
+
+test("FaceScan does not upload feature windows when the backend model is unavailable", async () => {
+    const context = createFaceStressPredictionContext({
+        status: "validation_pending",
+        inference_available: false,
+        message: "Independent-user validation is still pending."
+    });
+    const result = await context.fetchFaceStressPrediction(validFaceStressWindows(), 120);
+    assert.equal(result.status, "validation_pending");
+    assert.equal(result.stress_level, null);
+    assert.deepEqual(
+        Array.from(context.calls, call => call.path),
+        ["/api/face/stress/status"]
+    );
+});
+
+test("FaceScan submits only facial windows after the backend reports a ready model", async () => {
+    const context = createFaceStressPredictionContext({
+        status: "ready",
+        inference_available: true
+    });
+    const result = await context.fetchFaceStressPrediction(validFaceStressWindows(), 120);
+    assert.equal(result.status, "prediction_available");
+    assert.deepEqual(
+        Array.from(context.calls, call => call.path),
+        ["/api/face/stress/status", "/api/face/stress/predict"]
+    );
+    const sent = JSON.parse(context.calls[1].options.body);
+    assert.equal(sent.duration_seconds, 120);
+    assert.equal(sent.windows.length, 21);
+    assert.deepEqual(Object.keys(sent), ["duration_seconds", "windows"]);
+    assert.equal(
+        sent.windows.every(window =>
+            Object.keys(window.features).every(name => name.startsWith("blendshape_"))
+        ),
+        true
+    );
+});
+
+test("FaceScan renders a fail-closed result and clears temporary feature windows", () => {
+    assert.match(html, /id="faceStressResult"/);
+    assert.match(html, /id="faceStressResultTitle"/);
+    assert.match(html, /id="faceStressResultBadge"/);
+    assert.match(html, /id="faceStressResultMessage"/);
+    assert.match(script, /void requestFaceStressPrediction\(completedFaceStressWindows, elapsedSeconds\)/);
+    assert.match(script, /localWindows\.length = 0/);
+    assert.match(script, /faceStressFeatureWindows = \[\]/);
 });

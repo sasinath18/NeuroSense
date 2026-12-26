@@ -2571,6 +2571,12 @@
         @media(max-width:1050px){.analytics-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
         @media(max-width:760px){.analytics-hero{align-items:stretch;flex-direction:column}.analytics-hero-meta{max-width:none}.analytics-control-panel{align-items:stretch;flex-direction:column}.analytics-control-actions{display:grid;grid-template-columns:1fr auto}.analytics-range-control{width:100%}.analytics-summary,.analytics-charts-grid{grid-template-columns:1fr}.analytics-chart-card .chart-wrap{height:220px}}
         @media(max-width:420px){.analytics-control-actions{grid-template-columns:1fr}.analytics-control-actions button{width:100%}.analytics-summary-card,.analytics-chart-card,.analytics-events-card{padding:14px}}
+
+        .face-stress-result{display:grid;gap:7px;margin:12px 0 16px;padding:14px 16px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2)}
+        .face-stress-result-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+        .face-stress-result-heading strong{font-size:14px}
+        .face-stress-result[data-state="ready"]{border-color:rgba(53,185,139,.45);background:rgba(53,185,139,.06)}
+        .face-stress-result[data-state="warning"]{border-color:rgba(231,182,91,.42)}
 </style>
 </head>
 
@@ -3258,8 +3264,16 @@
                     </div>
 
                     <div class="notice face-stress-notice">
-                        <strong>Face stress estimate: not available.</strong>
-                        This scan does not calculate stress. An optional research-only felt-arousal estimate (1–9) can be sampled during the scan. Its participant-held-out R² was -0.042, so it has not demonstrated reliable generalization to unseen users and must not be treated as a stress score.
+                        <strong>Face-only stress estimate</strong>
+                        A stress level appears only when a dedicated model, participant-held-out evaluation, live feature parity and independent-user validation have passed. Wearable signals are never used in this result.
+                    </div>
+                    <div id="faceStressResult" class="face-stress-result" data-state="pending" role="status" aria-live="polite">
+                        <div class="face-stress-result-heading">
+                            <strong id="faceStressResultTitle">Stress estimate unavailable</strong>
+                            <span id="faceStressResultBadge" class="badge">Validation pending</span>
+                        </div>
+                        <p id="faceStressResultMessage" class="muted small">A validated face-only stress model is not installed yet. Blink and camera pulse results remain separate.</p>
+                        <p id="faceStressResultConfidence" class="muted small" hidden></p>
                     </div>
 
                     <div class="face-scan-metrics">
@@ -7421,7 +7435,110 @@ function drawFacePulseWaveform(signal) {
     context.stroke();
 }
 
+function setFaceStressResult(status, message, stressLevel = null, confidence = null) {
+    const result = $("faceStressResult");
+    const ready = status === "prediction_available" && stressLevel;
+    const warning = ["poor_signal_quality", "low_confidence"].includes(status);
+    if (result) result.dataset.state = ready ? "ready" : warning ? "warning" : "pending";
+
+    setText(
+        "faceStressResultTitle",
+        ready ? "Face-only stress estimate: " + String(stressLevel).replaceAll("_", " ")
+            : "Stress estimate unavailable"
+    );
+    const labels = {
+        prediction_available: "Estimate available",
+        model_not_available: "Model unavailable",
+        model_disabled: "Model disabled",
+        validation_pending: "Validation pending",
+        feature_parity_pending: "Feature parity pending",
+        independent_validation_pending: "Independent validation pending",
+        probability_calibration_pending: "Calibration pending",
+        poor_signal_quality: "Insufficient face data",
+        low_confidence: "Low confidence",
+        invalid_model_artifact: "Model unavailable",
+        feature_contract_mismatch: "Feature mismatch",
+        class_contract_mismatch: "Class mismatch",
+        loso_validation_incomplete: "LOSO incomplete"
+    };
+    setText("faceStressResultBadge", labels[status] || "Unavailable");
+    setText(
+        "faceStressResultMessage",
+        message || "No validated face-only stress estimate is available."
+    );
+    const confidenceElement = $("faceStressResultConfidence");
+    if (confidenceElement) {
+        const validConfidence = ready && Number.isFinite(Number(confidence));
+        confidenceElement.hidden = !validConfidence;
+        confidenceElement.textContent = validConfidence
+            ? "Calibrated model confidence: " + Math.round(Number(confidence) * 100) + "%"
+            : "";
+    }
+}
+
+async function fetchFaceStressPrediction(windows, durationSeconds, request = apiRequest) {
+    // The status gate must pass before any feature window leaves this browser.
+    const availability = await request("/api/face/stress/status");
+    if (!availability || availability.inference_available !== true) {
+        return {
+            status: availability?.status || "model_not_available",
+            stress_level: null,
+            confidence: null,
+            message: availability?.message ||
+                "The validated face-only stress model is not available."
+        };
+    }
+    return request("/api/face/stress/predict", {
+        method: "POST",
+        body: JSON.stringify({
+            duration_seconds: durationSeconds,
+            windows
+        })
+    });
+}
+
+async function requestFaceStressPrediction(windows, durationSeconds) {
+    const localWindows = Array.isArray(windows) ? windows : [];
+    faceStressFeatureWindows = [];
+
+    if (localWindows.length !== 21) {
+        localWindows.length = 0;
+        setFaceStressResult(
+            "poor_signal_quality",
+            "The 120-second scan did not produce all 21 valid facial feature windows."
+        );
+        return;
+    }
+
+    setFaceStressResult(
+        "validation_pending",
+        "Checking whether a validated face-only model is available."
+    );
+    try {
+        const prediction = await fetchFaceStressPrediction(localWindows, durationSeconds);
+        setFaceStressResult(
+            prediction.status,
+            prediction.message,
+            prediction.stress_level,
+            prediction.confidence
+        );
+    } catch (error) {
+        setFaceStressResult(
+            "model_not_available",
+            error.message || "The face-only stress service could not be reached."
+        );
+    } finally {
+        // Submitted feature windows are transient and are never saved in account history.
+        localWindows.length = 0;
+        faceStressFeatureWindows = [];
+    }
+}
+
 function resetFaceOnlyScanUI() {
+    setFaceStressResult(
+        "validation_pending",
+        "A validated face-only stress model is required before a stress level can be shown."
+    );
     $("facePulseValue").innerHTML = '-- <small>BPM</small>';
     $("faceSignalQuality").textContent = "Not measured";
     $("blinkCountValue").textContent = "0";
@@ -7656,6 +7773,9 @@ function finishFaceOnlyScan() {
     // Keep only the window aggregates after the scan; discard the per-sample
     // feature stream as soon as its 20-second windows have been formed.
     faceStressSamples = [];
+    const completedFaceStressWindows = faceStressFeatureWindows;
+    faceStressFeatureWindows = [];
+    void requestFaceStressPrediction(completedFaceStressWindows, elapsedSeconds);
     const trackedSeconds = faceBlinkTrackedDurationMs / 1000;
     const blinkRate = trackedSeconds > 0
         ? faceBlinkCount * 60 / trackedSeconds
@@ -7707,6 +7827,10 @@ function stopFaceOnlyScan() {
     faceStressSamples = [];
     faceStressFeatureWindows = [];
     faceStressLastSampleAt = 0;
+    setFaceStressResult(
+        "poor_signal_quality",
+        "The scan was stopped before a complete 120-second face-only window set was collected."
+    );
     $("startFaceOnlyScanBtn").disabled = false;
     $("stopFaceOnlyScanBtn").disabled = true;
     $("faceScanProgressText").textContent = "Face-only analysis stopped by the user.";
