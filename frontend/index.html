@@ -1229,6 +1229,56 @@
             font-weight: 600;
         }
 
+        .blink-motion-indicator {
+            width: 42px;
+            height: 42px;
+            position: relative;
+            display: inline-grid;
+            place-items: center;
+            border: 2px solid var(--border);
+            border-radius: 50%;
+            background: var(--surface);
+            vertical-align: middle;
+            overflow: hidden;
+        }
+
+        .blink-motion-indicator::before {
+            content: "";
+            position: absolute;
+            inset: 3px;
+            border: 2px solid var(--ring-track);
+            border-radius: 50%;
+        }
+
+        .blink-motion-indicator::after {
+            content: "";
+            position: absolute;
+            width: 8px;
+            height: 8px;
+            top: 1px;
+            left: 50%;
+            margin-left: -4px;
+            border-radius: 50%;
+            background: var(--muted);
+            box-shadow: 0 0 0 2px var(--surface);
+        }
+
+        .blink-motion-indicator.is-blinking {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 15%, transparent);
+        }
+
+        .blink-motion-indicator.is-blinking::after {
+            background: var(--accent-hover);
+            box-shadow: 0 0 10px 3px var(--accent);
+            animation: blinkLightOrbit .42s ease-out;
+        }
+
+        @keyframes blinkLightOrbit {
+            from { transform: rotate(0deg) translateY(0); }
+            to { transform: rotate(360deg) translateY(0); }
+        }
+
         .face-scan-progress {
             height: 9px;
             overflow: hidden;
@@ -3370,8 +3420,12 @@
                             <strong id="faceSignalQuality">Not measured</strong>
                         </div>
                         <div class="face-scan-metric">
-                            <span class="muted small">Blink count</span>
-                            <strong id="blinkCountValue">0</strong>
+                            <span class="muted small">Blink detection</span>
+                            <div style="display:flex;align-items:center;gap:12px">
+                                <span id="blinkMotionIndicator" class="blink-motion-indicator" role="img" aria-label="Blink movement indicator"></span>
+                                <strong id="blinkCountValue">0</strong>
+                            </div>
+                            <span id="blinkMotionStatus" class="muted small" aria-live="polite">Waiting for blink</span>
                         </div>
                         <div class="face-scan-metric">
                             <span class="muted small">Blink rate</span>
@@ -6820,6 +6874,24 @@ function calibrateBlinkThresholds(left, right, now) {
     return true;
 }
 
+let blinkMotionResetHandle = null;
+
+function triggerBlinkMotionIndicator() {
+    const indicator = $("blinkMotionIndicator");
+    if (!indicator) return;
+    indicator.classList.remove("is-blinking");
+    // Restart the short light sweep for each confirmed blink.
+    void indicator.offsetWidth;
+    indicator.classList.add("is-blinking");
+    setText("blinkMotionStatus", "Blink detected");
+    if (blinkMotionResetHandle) clearTimeout(blinkMotionResetHandle);
+    blinkMotionResetHandle = setTimeout(() => {
+        indicator.classList.remove("is-blinking");
+        setText("blinkMotionStatus", "Waiting for blink");
+        blinkMotionResetHandle = null;
+    }, 480);
+}
+
 function updateBlinkCounter(landmarks, now) {
     const left = eyeAspectRatio(landmarks, [33, 160, 158, 133, 153, 144]);
     const right = eyeAspectRatio(landmarks, [362, 385, 387, 263, 373, 380]);
@@ -6878,6 +6950,7 @@ function updateBlinkCounter(landmarks, now) {
                 faceBlinkCount += 1;
                 faceLastBlinkAt = now;
                 setText("blinkCountValue", String(faceBlinkCount));
+                triggerBlinkMotionIndicator();
             }
             faceBlinkState = "open";
             faceBlinkClosedAt = 0;
