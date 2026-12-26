@@ -2555,6 +2555,94 @@
         @media(max-width:760px){.analytics-day-toolbar{align-items:stretch;flex-direction:column}.analytics-day-date-wrap{grid-template-columns:1fr}.analytics-day-date-wrap .badge{grid-column:1}.analytics-current-score{align-items:flex-start;flex-direction:column}.analytics-day-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.analytics-day-chart-wrap{height:400px}}
         @media(max-width:420px){.analytics-day-stats .card{padding:12px}.analytics-day-stats strong{font-size:19px}.analytics-day-chart-card{padding:13px}.analytics-day-chart-wrap{height:370px}}
 
+
+        .analytics-redesign{display:grid;gap:19px}
+        .analytics-redesign-header{display:flex;align-items:flex-end;justify-content:space-between;gap:20px}
+        .analytics-redesign-header .section-title{margin-top:5px}
+        .analytics-redesign-header .section-subtitle{margin-top:7px;max-width:690px}
+        .analytics-header-controls{display:flex;align-items:flex-end;gap:10px}
+        .analytics-day-picker{display:grid;gap:5px;min-width:175px}
+        .analytics-day-picker .form-control{min-height:42px}
+        .analytics-tabs{display:flex;gap:7px;padding:5px;border:1px solid var(--border);border-radius:13px;background:var(--surface);width:max-content;max-width:100%}
+        .analytics-tab{border:0;background:transparent;color:var(--muted);font:inherit;font-weight:700;font-size:12px;padding:11px 18px;border-radius:9px;cursor:pointer}
+        .analytics-tab.active{background:var(--accent-soft);color:var(--accent-hover);box-shadow:inset 0 0 0 1px var(--border)}
+        .analytics-tab-panel{display:grid;gap:15px;min-width:0}
+        .analytics-tab-panel[hidden]{display:none}
+        .analytics-panel-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:16px}
+        .analytics-panel-heading h2{font-size:19px;margin-top:4px}
+        .analytics-panel-heading p{margin-top:5px}
+        .analytics-session-layout{display:grid;grid-template-columns:minmax(225px,.72fr) minmax(0,2fr);gap:14px;align-items:start}
+        .analytics-session-rail{padding:17px;min-width:0}
+        .analytics-session-list{display:grid;gap:8px;margin-top:13px;max-height:620px;overflow:auto}
+        .analytics-session-item{display:grid;gap:5px;text-align:left;width:100%;padding:12px;border:1px solid var(--border);border-radius:11px;background:var(--surface-2);color:var(--text);cursor:pointer}
+        .analytics-session-item.active{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 1px var(--accent) inset}
+        .analytics-session-item strong{font-size:12px}
+        .analytics-session-item span,.analytics-session-item small{font-size:10px;color:var(--muted)}
+        .analytics-session-item .analytics-session-item-score{font-size:13px;color:var(--text);font-weight:800}
+        .analytics-session-main{display:grid;gap:14px;min-width:0}
+        .analytics-session-overview{display:grid;grid-template-columns:minmax(0,1fr) 215px;gap:18px;padding:19px;min-width:0}
+        .analytics-session-overview h2{font-size:20px;margin-top:5px}
+        .analytics-session-tags{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
+        .analytics-session-description{font-size:12px;line-height:1.6;color:var(--muted);margin-top:12px;max-width:680px}
+        .analytics-score-card{display:grid;justify-items:center;align-content:center;gap:8px;padding:12px;border-left:1px solid var(--border)}
+        .analytics-score-ring{--score-pct:0;display:grid;place-items:center;width:112px;height:112px;border-radius:50%;background:conic-gradient(var(--accent) calc(var(--score-pct)*1%),var(--surface-3) 0);position:relative}
+        .analytics-score-ring:before{content:"";position:absolute;inset:8px;border-radius:50%;background:var(--surface)}
+        .analytics-score-ring>div{position:relative;display:grid;justify-items:center;gap:0}
+        .analytics-score-ring strong{font-size:30px;line-height:1}
+        .analytics-score-ring span{font-size:10px;color:var(--muted)}
+        .analytics-score-card>p{text-align:center;max-width:185px;line-height:1.45}
+        .analytics-session-detail-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(255px,.8fr);gap:14px;min-width:0}
+        .analytics-detail-card{padding:17px;min-width:0}
+        .analytics-detail-card .card-header p{margin-top:4px}
+        .analytics-session-chart-wrap{height:290px;margin-top:8px}
+        .analytics-session-chart-wrap canvas,.analytics-face-chart-wrap canvas{width:100%;height:100%;display:block}
+        .analytics-chart-legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:9px;color:var(--muted);font-size:10px}
+        .analytics-chart-legend span{display:flex;align-items:center;gap:5px}
+        .legend-dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+        .legend-dot.stress{background:var(--red)}.legend-dot.heart{background:var(--chart-1)}.legend-dot.hrv{background:var(--chart-2)}.legend-dot.gsr{background:var(--chart-3)}.legend-dot.face{background:var(--accent-hover)}
+        .analytics-face-card{display:grid;align-content:start;gap:12px}
+        .analytics-face-metric{display:flex;align-items:baseline;gap:8px;padding:14px;border-radius:12px;background:var(--surface-2)}
+        .analytics-face-metric strong{font-size:30px}
+        .analytics-face-metric span{color:var(--muted);font-size:11px}
+        .analytics-face-note{font-size:10px;line-height:1.5;color:var(--muted);padding:10px;border:1px solid var(--border);border-radius:9px}
+        .analytics-face-list{display:grid;gap:7px;max-height:160px;overflow:auto}
+        .analytics-face-list-item{display:flex;justify-content:space-between;gap:10px;padding:8px 10px;background:var(--surface-2);border-radius:8px;font-size:10px}
+        .analytics-face-list-item span{color:var(--muted)}
+        .analytics-recovery-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,.8fr);gap:13px;min-width:0}
+        .analytics-day-chart-card{min-width:0;padding:17px}
+        .analytics-recovery-chart-wrap{height:245px}
+        .analytics-recovery-chart-wrap canvas{width:100%;height:100%;display:block}
+        .analytics-day-activity-list{display:grid;gap:8px;max-height:300px;overflow:auto}
+        .analytics-day-activity-item{display:flex;justify-content:space-between;gap:12px;padding:10px 11px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2)}
+        .analytics-day-activity-item strong{font-size:12px}
+        .analytics-day-activity-item small{display:block;margin-top:4px;color:var(--muted)}
+        .analytics-day-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:11px}
+        .analytics-day-stats .card{display:grid;gap:8px;padding:14px}
+        .analytics-day-stats strong{font-size:22px;line-height:1.1}
+        .analytics-day-chart-wrap{height:430px;width:100%;min-width:0}
+        .analytics-day-chart-wrap canvas{width:100%;height:100%;display:block}
+        .analytics-day-chart-note{color:var(--muted);font-size:11px;line-height:1.55;margin-top:10px}
+        .analytics-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:0}
+        .analytics-summary-card{min-width:0;padding:16px;min-height:138px}
+        .analytics-summary-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:11px}
+        .analytics-summary-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:10px;background:var(--surface-2);font-weight:800}
+        .analytics-summary-icon.heart{color:var(--red);background:rgba(225,112,133,.12)}
+        .analytics-summary-icon.hrv{color:var(--accent-hover);background:var(--accent-soft)}
+        .analytics-summary-icon.gsr{color:var(--yellow);background:rgba(231,182,91,.12)}
+        .analytics-summary-icon.recovery{color:var(--green);background:rgba(53,185,139,.12)}
+        .analytics-summary-card .summary-value{font-size:25px;margin-top:7px;line-height:1.15}
+        .analytics-summary-card p{margin-top:5px}
+        .analytics-charts-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+        .analytics-chart-card{min-width:0;padding:17px}
+        .analytics-chart-card .chart-wrap{height:245px}
+        .analytics-events-card{display:grid;gap:13px;padding:18px}
+        .analytics-event-list{display:grid;gap:8px;padding-left:20px;color:var(--text);font-size:12px;line-height:1.6}
+        .analytics-event-list li{padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--surface-2)}
+        .analytics-disclaimer{color:var(--muted);font-size:11px;line-height:1.6;padding-bottom:10px}
+        @media(max-width:1050px){.analytics-session-layout{grid-template-columns:1fr}.analytics-session-list{grid-template-columns:repeat(2,minmax(0,1fr));max-height:270px}.analytics-day-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.analytics-recovery-grid{grid-template-columns:1fr}}
+        @media(max-width:760px){.analytics-redesign-header{align-items:stretch;flex-direction:column}.analytics-header-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end}.analytics-day-picker{grid-column:1/-1}.analytics-tabs{width:100%;justify-content:space-between}.analytics-tab{padding:10px 11px;flex:1}.analytics-panel-heading{align-items:flex-start}.analytics-session-overview{grid-template-columns:1fr}.analytics-score-card{border-left:0;border-top:1px solid var(--border);padding-top:15px}.analytics-session-detail-grid,.analytics-charts-grid{grid-template-columns:1fr}.analytics-day-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.analytics-day-chart-wrap{height:390px}.analytics-session-chart-wrap{height:250px}}
+        @media(max-width:420px){.analytics-session-list{grid-template-columns:1fr}.analytics-header-controls{grid-template-columns:1fr auto}.analytics-header-controls>span{grid-column:1/-1}.analytics-day-stats .card{padding:12px}.analytics-day-stats strong{font-size:19px}.analytics-day-chart-card,.analytics-detail-card{padding:13px}}
+
         .analytics-page-shell{display:grid;gap:21px}
         .analytics-hero{display:flex;align-items:center;justify-content:space-between;gap:20px}
         .analytics-hero .section-title{margin-top:6px}
@@ -3166,74 +3254,132 @@
         =============================================== -->
 
         <section id="page-analytics" class="page">
-<div class="analytics-page-shell">
- <header class="analytics-hero">
-  <div><div class="eyebrow">YOUR DATA, MADE CLEAR</div><h1 class="section-title">Analytics</h1><p class="section-subtitle">Explore your recorded physiological trends and review changes across a selected time range.</p></div>
-  <div class="analytics-hero-meta"><span class="analytics-live-dot" aria-hidden="true"></span><div><strong>Connected data view</strong><p class="muted small">Values come from your NeuroSense account records.</p></div></div>
+<div class="analytics-redesign">
+ <header class="analytics-redesign-header">
+  <div>
+   <div class="eyebrow">NEUROSENSE · PERSONAL WELLNESS INSIGHTS</div>
+   <h1 class="section-title">Analytics</h1>
+   <p class="section-subtitle">Explore each monitoring session, review your full day and compare recovery results.</p>
+  </div>
+  <div class="analytics-header-controls">
+   <label class="analytics-day-picker"><span class="muted small">Analyse date</span><input id="analyticsDayDate" class="form-control" type="date"></label>
+   <span id="analyticsDayMode" class="badge">Loading…</span>
+   <button id="analyticsRefreshBtn" class="secondary-btn" type="button">Refresh</button>
+  </div>
  </header>
- <div id="analyticsStatusBanner" class="demo-banner analytics-status-banner" role="status"><span><strong>BACKEND DATA</strong> · <span id="analyticsStatusText">Waiting for authenticated readings.</span></span></div>
+ <div id="analyticsStatusBanner" class="demo-banner analytics-status-banner" role="status"><span><strong>ACCOUNT DATA</strong> · <span id="analyticsStatusText">Waiting for authenticated readings.</span></span></div>
 
- <section class="analytics-day-panel" aria-label="Full day analytics overview">
-  <div class="analytics-day-toolbar">
-   <div><div class="eyebrow">FULL DAY TIMELINE</div><h2>Day Overview</h2><p class="muted small">All saved readings for the selected local date, from midnight to midnight.</p></div>
-   <div class="analytics-day-date-wrap"><label for="analyticsDayDate">Select date</label><input id="analyticsDayDate" class="form-control" type="date"><span id="analyticsDayMode" class="badge">Loading day…</span></div>
+ <nav class="analytics-tabs" aria-label="Analytics sections">
+  <button class="analytics-tab active" type="button" data-analytics-tab="session" aria-selected="true">Session Analysis</button>
+  <button class="analytics-tab" type="button" data-analytics-tab="day" aria-selected="false">Day Summary</button>
+  <button class="analytics-tab" type="button" data-analytics-tab="trends" aria-selected="false">Trends</button>
+ </nav>
+
+ <section class="analytics-tab-panel active" id="analyticsPanel-session" data-analytics-panel="session">
+  <div class="analytics-panel-heading">
+   <div><div class="eyebrow">SESSION REVIEW</div><h2>Monitoring sessions</h2><p class="muted small">Choose a saved monitoring interval to inspect its recorded measurements.</p></div>
+   <span id="analyticsSessionCountBadge" class="badge">0 sessions</span>
   </div>
-  <div class="analytics-current-score">
-   <div><div class="eyebrow">LATEST DASHBOARD RESULT</div><div class="analytics-current-score-row"><strong id="analyticsLatestStressScore">--</strong><span>/ 100</span><span id="analyticsLatestStressLabel" class="badge">Checking</span></div><p id="analyticsLatestStressMeta" class="muted small">Latest validated sensor-based score will appear here.</p></div>
-   <div class="analytics-day-updated"><span class="analytics-live-dot"></span><div><strong id="analyticsDayUpdated">Waiting for readings</strong><p class="muted small">Today refreshes with the dashboard data cycle.</p></div></div>
+
+  <div class="analytics-session-layout">
+   <aside class="card analytics-session-rail">
+    <div class="card-header"><div><h3>Session history</h3><p>Saved intervals for the selected date</p></div></div>
+    <div id="analyticsSessionList" class="analytics-session-list"><p class="muted small">Loading saved sessions…</p></div>
+   </aside>
+
+   <div class="analytics-session-main">
+    <article class="card analytics-session-overview">
+     <div class="analytics-session-overview-copy">
+      <div class="eyebrow">SELECTED SESSION</div>
+      <h2 id="analyticsSelectedSessionTitle">No session selected</h2>
+      <p id="analyticsSelectedSessionTime" class="muted small">Select a recorded monitoring interval.</p>
+      <div class="analytics-session-tags"><span id="analyticsSelectedSessionType" class="badge">Hardware monitoring</span><span id="analyticsSelectedSessionReadings" class="badge">0 readings</span></div>
+      <p id="analyticsSelectedSessionSummary" class="analytics-session-description">Session details will appear here when saved interval data is available.</p>
+     </div>
+     <div class="analytics-score-card">
+      <div class="eyebrow">LATEST DASHBOARD SCORE</div>
+      <div class="analytics-score-ring" id="analyticsLatestScoreRing"><div><strong id="analyticsLatestStressScore">--</strong><span>/ 100</span></div></div>
+      <span id="analyticsLatestStressLabel" class="badge">Unavailable</span>
+      <p id="analyticsLatestStressMeta" class="muted small">No validated latest sensor stress estimate.</p>
+     </div>
+    </article>
+
+    <div class="analytics-session-detail-grid">
+     <article class="card analytics-detail-card">
+      <div class="card-header"><div><div class="eyebrow">PHYSIOLOGICAL RESPONSE</div><h3>Session signal analysis</h3><p>Actual readings across this monitoring interval</p></div><span id="analyticsSessionChartBadge" class="badge">No data</span></div>
+      <div class="analytics-session-chart-wrap"><canvas id="analyticsSessionDetailChart" role="img" aria-label="Selected monitoring session graph showing stress, heart rate, HRV, GSR, acceleration, gyroscope and face blink rate"></canvas></div>
+      <div class="analytics-chart-legend"><span><i class="legend-dot stress"></i>Stress</span><span><i class="legend-dot heart"></i>HR</span><span><i class="legend-dot hrv"></i>HRV</span><span><i class="legend-dot gsr"></i>GSR</span><span><i class="legend-dot face"></i>Face blink</span></div>
+     </article>
+
+     <article class="card analytics-detail-card analytics-face-card">
+      <div class="card-header"><div><div class="eyebrow">CAMERA ANALYSIS</div><h3>Face scan details</h3><p>Separately recorded face-only observations</p></div><span id="analyticsFaceStatus" class="badge">No scans</span></div>
+      <div class="analytics-face-metric"><strong id="analyticsFaceBlinkRate">--</strong><span>blinks / min</span></div>
+      <p id="analyticsFaceMeta" class="muted small">No face scan was saved in this interval.</p>
+      <div class="analytics-face-note">Blink rate is descriptive camera data. It is not a face-based stress score.</div>
+      <div id="analyticsSessionFaceList" class="analytics-face-list"><p class="muted small">Face scan history appears here when available.</p></div>
+     </article>
+    </div>
+
+    <div class="analytics-recovery-grid">
+     <article class="card analytics-day-chart-card">
+      <div class="card-header"><div><div class="eyebrow">RECOVERY EFFECT</div><h3>Before vs After Recovery</h3><p>Measured sensor changes around the recorded recovery activity.</p></div><span id="analyticsRecoveryCompareBadge" class="badge">No comparison</span></div>
+      <div class="analytics-recovery-chart-wrap"><canvas id="analyticsRecoveryCompareChart" role="img" aria-label="Before and after recovery comparison graph"></canvas></div>
+      <p id="analyticsRecoveryCompareNote" class="muted small">A comparison appears only when real before-and-after readings are saved.</p>
+     </article>
+     <article class="card analytics-day-chart-card">
+      <div class="card-header"><div><div class="eyebrow">RECOVERY HISTORY</div><h3>Recovery taken</h3><p>Activities recorded on this date</p></div><span id="analyticsRecoveryActivityCount" class="badge">0 activities</span></div>
+      <div id="analyticsDayActivityList" class="analytics-day-activity-list"><p class="muted small">No recovery activity loaded.</p></div>
+     </article>
+    </div>
+   </div>
   </div>
+  <p id="analyticsDayEmpty" class="notice hidden">No saved NeuroSense readings or activity were found for this date.</p>
+ </section>
+
+ <section class="analytics-tab-panel" id="analyticsPanel-day" data-analytics-panel="day" hidden>
+  <div class="analytics-panel-heading"><div><div class="eyebrow">END-OF-DAY REVIEW</div><h2>Day Summary</h2><p class="muted small">A complete view of everything saved during the selected calendar day.</p></div><span id="analyticsDayReadingBadge" class="badge">No samples</span></div>
   <div class="analytics-day-stats">
-   <article class="card"><span class="muted small">Recorded readings</span><strong id="analyticsDayReadingCount">--</strong></article>
-   <article class="card"><span class="muted small">Average stress score</span><strong id="analyticsDayAverageStress">--</strong></article>
-   <article class="card"><span class="muted small">Peak stress score</span><strong id="analyticsDayPeakStress">--</strong></article>
+   <article class="card"><span class="muted small">Wearable readings</span><strong id="analyticsDayReadingCount">--</strong></article>
+   <article class="card"><span class="muted small">Average stress</span><strong id="analyticsDayAverageStress">--</strong></article>
+   <article class="card"><span class="muted small">Peak stress</span><strong id="analyticsDayPeakStress">--</strong></article>
    <article class="card"><span class="muted small">Face scans</span><strong id="analyticsDayFaceCount">--</strong></article>
    <article class="card"><span class="muted small">Recovery sessions</span><strong id="analyticsDayRecoveryCount">--</strong></article>
   </div>
   <article class="card analytics-day-chart-card">
-   <div class="card-header"><div><h3>Complete daily signal timeline</h3><p>Each lane uses its own scale. HR, HRV, GSR, blink rate, acceleration and gyroscope are shown only where recorded.</p></div><span id="analyticsDayReadingBadge" class="badge">No samples</span></div>
-   <div class="analytics-day-chart-wrap"><canvas id="analyticsDayOverviewChart" role="img" aria-label="Full-day timeline graph with separate lanes for stress score, heart rate, HRV, GSR, blink rate, acceleration and gyroscope"></canvas></div>
-   <p class="analytics-day-chart-note">The graph spans the entire selected day. Today’s new saved readings are added automatically on the 30-second refresh; past dates remain a read-only historical view. Face blink rate is a face-scan measurement, not a face stress score.</p>
+   <div class="card-header"><div><div class="eyebrow">00:00 — 24:00</div><h3>Full-day signal timeline</h3><p>Stress, HR, HRV, GSR, face blink rate, acceleration and gyroscope on one aligned time axis.</p></div><span id="analyticsDaySessionCount" class="badge">0 monitoring intervals</span></div>
+   <div class="analytics-day-chart-wrap"><canvas id="analyticsDayOverviewChart" role="img" aria-label="Full day timeline with stress, heart rate, HRV, GSR, blink rate, acceleration and gyroscope"></canvas></div>
+   <p class="analytics-day-chart-note">Every signal uses its own scale. Face blink rate remains separate from sensor-based stress estimates.</p>
   </article>
   <div class="analytics-recovery-grid">
-   <article class="card analytics-day-chart-card"><div class="card-header"><div><h3>Before vs After Recovery</h3><p>Comparison from actual wearable samples around each completed recovery session.</p></div><span id="analyticsRecoveryCompareBadge" class="badge">No comparison</span></div><div class="analytics-recovery-chart-wrap"><canvas id="analyticsRecoveryCompareChart" role="img" aria-label="Before and after recovery sensor comparison graph"></canvas></div><p id="analyticsRecoveryCompareNote" class="muted small">A comparison appears when valid before-and-after sensor readings are available.</p></article>
-   <article class="card analytics-day-chart-card"><div class="card-header"><div><h3>Day activity</h3><p>Face scans and completed recovery sessions recorded on this date.</p></div></div><div id="analyticsDayActivityList" class="analytics-day-activity-list"><p class="muted small">No activity loaded.</p></div></article>
+   <article class="card analytics-day-chart-card"><div class="card-header"><div><h3>Daily recovery comparison</h3><p>Before and after the latest recovery with sufficient saved readings.</p></div></div><div class="analytics-recovery-chart-wrap"><canvas id="analyticsRecoveryCompareDayChart" role="img" aria-label="Daily before and after recovery graph"></canvas></div><p id="analyticsRecoveryDayNote" class="muted small">No recovery comparison is available for this date.</p></article>
+   <article class="card analytics-day-chart-card"><div class="card-header"><div><h3>Daily activity</h3><p>Face scans and completed recovery sessions</p></div></div><div id="analyticsDayActivitySummary" class="analytics-day-activity-list"><p class="muted small">No activity loaded.</p></div></article>
   </div>
-  <p id="analyticsDayEmpty" class="notice hidden">No saved NeuroSense readings or activity were found for this date.</p>
+  <p id="analyticsDayNoData" class="notice hidden">No saved records were found for this date.</p>
  </section>
- <section class="analytics-control-panel" aria-label="Analytics filters">
-  <div><div class="eyebrow">DATE RANGE</div><strong>Choose the period to analyse</strong><p id="analyticsRangeLabel" class="muted small">Last 7 days</p></div>
-  <div class="analytics-control-actions">
-   <label class="analytics-range-control"><span class="muted small">Show data from</span><select id="analyticsRangeSelect" class="form-control"><option value="1">Last 24 hours</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select></label>
-   <button id="analyticsRefreshBtn" class="secondary-btn" type="button">Refresh data</button>
+
+ <section class="analytics-tab-panel" id="analyticsPanel-trends" data-analytics-panel="trends" hidden>
+  <div class="analytics-panel-heading"><div><div class="eyebrow">SIGNAL TRENDS</div><h2>Measurement trends</h2><p class="muted small">Inspect the saved physiological history for the selected date range.</p></div>
+   <label class="analytics-range-control"><span class="muted small">Trend window</span><select id="analyticsRangeSelect" class="form-control"><option value="1">Last 24 hours</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select></label>
   </div>
- </section>
- <section class="analytics-overview-section" aria-label="Analytics summary">
-  <div class="analytics-section-heading"><div><div class="eyebrow">SUMMARY</div><h2>At a glance</h2></div><span id="analyticsReadingCount" class="badge">0 readings</span></div>
   <div class="analytics-summary">
-   <article class="card analytics-summary-card"><div class="analytics-summary-top"><span class="analytics-summary-icon heart">♥</span><span class="muted small">Pulse</span></div><div class="muted small">Average heart rate</div><div class="summary-value" id="averageHeartRate">-- BPM</div><p class="muted small">From recorded wearable samples</p></article>
+   <article class="card analytics-summary-card"><div class="analytics-summary-top"><span class="analytics-summary-icon heart">♥</span><span class="muted small">Pulse</span></div><div class="muted small">Average heart rate</div><div class="summary-value" id="averageHeartRate">-- BPM</div><p class="muted small">Wearable records</p></article>
    <article class="card analytics-summary-card"><div class="analytics-summary-top"><span class="analytics-summary-icon hrv">⌁</span><span class="muted small">Variability</span></div><div class="muted small">Average HRV</div><div class="summary-value" id="averageHrv">-- ms</div><p class="muted small">Pulse-interval estimate</p></article>
    <article class="card analytics-summary-card"><div class="analytics-summary-top"><span class="analytics-summary-icon gsr">≈</span><span class="muted small">Electrodermal</span></div><div class="muted small">Average GSR</div><div class="summary-value" id="averageGsr">-- raw</div><p class="muted small">Raw ADC count · not µS</p></article>
-   <article class="card analytics-summary-card"><div class="analytics-summary-top"><span class="analytics-summary-icon recovery">↗</span><span class="muted small">Wellness</span></div><div class="muted small">Recorded sessions</div><div class="summary-value" id="analyticsSessionCount">0</div><p class="muted small">Recovery sessions in this period</p></article>
+   <article class="card analytics-summary-card"><div class="analytics-summary-top"><span class="analytics-summary-icon recovery">↗</span><span class="muted small">Sessions</span></div><div class="muted small">Recovery activities</div><div class="summary-value" id="analyticsSessionCount">0</div><p class="muted small">Recorded recovery sessions</p></article>
   </div>
- </section>
- <section class="analytics-chart-section" aria-label="Physiological history charts">
-  <div class="analytics-section-heading"><div><div class="eyebrow">PHYSIOLOGICAL TRENDS</div><h2>Signal history</h2><p class="muted small">Charts update when you change the selected date range.</p></div><span id="analyticsLastUpdated" class="muted small">No readings yet</span></div>
+  <div class="analytics-section-heading"><div><div class="eyebrow">PHYSIOLOGICAL HISTORY</div><h2>Recorded sensor signals</h2></div><span id="analyticsLastUpdated" class="muted small">No readings yet</span></div>
   <div class="analytics-charts-grid">
-   <article class="card analytics-chart-card"><div class="card-header"><div><h3>Heart rate</h3><p>Beats per minute</p></div><span class="badge" id="analyticsHeartStatus">No data</span></div><div class="chart-wrap"><canvas id="analyticsHeartChart" role="img" aria-label="Wearable heart rate history chart"></canvas></div></article>
-   <article class="card analytics-chart-card"><div class="card-header"><div><h3>Heart-rate variability</h3><p>Milliseconds · derived from pulse intervals</p></div><span class="badge" id="analyticsHrvStatus">No data</span></div><div class="chart-wrap"><canvas id="analyticsHrvChart" role="img" aria-label="Wearable HRV history chart"></canvas></div></article>
-   <article class="card analytics-chart-card"><div class="card-header"><div><h3>GSR history</h3><p>Raw ADC counts · not calibrated conductance</p></div><span class="badge" id="analyticsGsrStatus">No data</span></div><div class="chart-wrap"><canvas id="analyticsGsrChart" role="img" aria-label="Wearable GSR raw ADC history chart"></canvas></div></article>
-   <article class="card analytics-chart-card"><div class="card-header"><div><h3>Skin temperature</h3><p>Surface temperature · not core body temperature</p></div><span class="badge" id="analyticsTempStatus">No data</span></div><div class="chart-wrap"><canvas id="analyticsTempChart" role="img" aria-label="Wearable skin temperature history chart"></canvas></div></article>
+   <article class="card analytics-chart-card"><div class="card-header"><div><h3>Heart rate</h3><p>Beats per minute</p></div><span class="badge" id="analyticsHeartStatus">No data</span></div><div class="chart-wrap"><canvas id="analyticsHeartChart" role="img" aria-label="Heart rate history"></canvas></div></article>
+   <article class="card analytics-chart-card"><div class="card-header"><div><h3>Heart-rate variability</h3><p>Milliseconds · pulse-interval-derived</p></div><span class="badge" id="analyticsHrvStatus">No data</span></div><div class="chart-wrap"><canvas id="analyticsHrvChart" role="img" aria-label="HRV history"></canvas></div></article>
+   <article class="card analytics-chart-card"><div class="card-header"><div><h3>GSR</h3><p>Raw ADC counts · not calibrated conductance</p></div><span class="badge" id="analyticsGsrStatus">No data</span></div><div class="chart-wrap"><canvas id="analyticsGsrChart" role="img" aria-label="GSR history"></canvas></div></article>
+   <article class="card analytics-chart-card"><div class="card-header"><div><h3>Skin temperature</h3><p>Surface temperature · not core temperature</p></div><span class="badge" id="analyticsTempStatus">No data</span></div><div class="chart-wrap"><canvas id="analyticsTempChart" role="img" aria-label="Skin temperature history"></canvas></div></article>
   </div>
+  <article class="card analytics-events-card"><div class="analytics-section-heading"><div><div class="eyebrow">MODEL EVENT REVIEW</div><h2>Elevated-stress events</h2><p class="muted small">Recorded sensor-model events. Not a clinical assessment.</p></div><span class="badge" id="highStressCountBadge">0 events</span></div><ul id="highStressEventList" class="analytics-event-list"><li>No high-stress events recorded.</li></ul></article>
  </section>
- <section class="card analytics-events-card"><div class="analytics-section-heading"><div><div class="eyebrow">EVENT REVIEW</div><h2>Elevated-stress events</h2><p class="muted small">Experimental model event history — not a clinical assessment.</p></div><span class="badge" id="highStressCountBadge">0 events</span></div><ul id="highStressEventList" class="analytics-event-list"><li>No high-stress events recorded.</li></ul></section>
- <p class="analytics-disclaimer">NeuroSense analytics are experimental wellness information. GSR values are raw ADC counts until calibrated; HRV is pulse-interval-derived; skin temperature is a surface measurement. These trends are not medical diagnoses.</p>
+ <p class="analytics-disclaimer">NeuroSense analytics are experimental wellness information. Stress scores appear only when the validated sensor model returns a prediction. GSR is raw ADC until calibrated; HRV is pulse-interval-derived; skin temperature is a surface measurement. Face blink rate is not a face stress score. These results are not medical diagnoses.</p>
 </div>
 </section>
 
-
-        <!-- ==============================================
-             PAGE: FACE SCAN
-        =============================================== -->
 
         <section id="page-face" class="page">
 
@@ -4023,6 +4169,8 @@ let analyticsRangeDays = 7;
 let analyticsEvents = [];
 let analyticsDayData = null;
 let analyticsDayRequestId = 0;
+let analyticsSelectedSessionId = null;
+let analyticsActiveTab = "session";
 let monitoringIntervalValue = 10;
 let monitoringIntervalUnit = "minutes";
 
@@ -6361,6 +6509,7 @@ async function loadAnalyticsDay() {
         const latestStress = results[1].status === "fulfilled" ? results[1].value : null;
         renderAnalyticsLatestScore(latestStress);
         renderAnalyticsDay(analyticsDayData, today);
+        if (analyticsActiveTab === "session") setTimeout(() => drawAnalyticsSessionTimeline(analyticsDayData.readings || [], analyticsDayData.face_summaries || []), 70);
     } catch (error) {
         if (requestId !== analyticsDayRequestId) return;
         setText("analyticsDayMode", "Unable to load");
@@ -6389,8 +6538,9 @@ function renderAnalyticsDay(data, isToday) {
     const readings = Array.isArray(data?.readings) ? data.readings : [];
     const faces = Array.isArray(data?.face_summaries) ? data.face_summaries : [];
     const recoveries = Array.isArray(data?.recovery_sessions) ? data.recovery_sessions : [];
+    const sessions = Array.isArray(data?.monitoring_sessions) ? data.monitoring_sessions : [];
     const summary = data?.summary || {};
-    const empty = !readings.length && !faces.length && !recoveries.length;
+    const empty = !readings.length && !faces.length && !recoveries.length && !sessions.length;
 
     setText("analyticsDayReadingCount", String(summary.reading_count ?? readings.length));
     setText("analyticsDayAverageStress",
@@ -6402,15 +6552,206 @@ function renderAnalyticsDay(data, isToday) {
     setText("analyticsDayFaceCount", String(summary.face_scan_count ?? faces.length));
     setText("analyticsDayRecoveryCount", String(summary.recovery_count ?? recoveries.length));
     setText("analyticsDayReadingBadge", readings.length + " wearable samples");
+    setText("analyticsDaySessionCount", sessions.length + " monitoring intervals");
+    setText("analyticsSessionCountBadge", sessions.length + " sessions");
+    setText("analyticsRecoveryActivityCount", recoveries.length + " activities");
     setText("analyticsDayUpdated",
         isToday ? "Updated " + new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})
             : "Historical day · " + data.day);
     $("analyticsDayEmpty")?.classList.toggle("hidden", !empty);
+    $("analyticsDayNoData")?.classList.toggle("hidden", !empty);
 
+    renderAnalyticsSessionList(sessions);
+    renderAnalyticsSessionDetail(data, sessions);
+    renderAnalyticsDayActivity(faces, recoveries, "analyticsDayActivityList");
+    renderAnalyticsDayActivity(faces, recoveries, "analyticsDayActivitySummary");
     drawAnalyticsDayOverview(data);
     drawAnalyticsRecoveryComparison(recoveries);
-    renderAnalyticsDayActivity(faces, recoveries);
+    drawAnalyticsRecoveryComparison(recoveries, "analyticsRecoveryCompareDayChart", "analyticsRecoveryDayNote");
 }
+
+function formatSessionPeriod(session) {
+    const start = session?.period_start ? formatReadingTime(session.period_start) : "Start time unavailable";
+    const end = session?.period_end ? formatReadingTime(session.period_end) : "End time unavailable";
+    return start + " — " + end;
+}
+
+function renderAnalyticsSessionList(sessions) {
+    const list = $("analyticsSessionList");
+    if (!list) return;
+    list.replaceChildren();
+    if (!sessions.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted small";
+        empty.textContent = "No completed monitoring intervals were saved for this date. Daily readings and face/recovery activity remain available in Day Summary.";
+        list.appendChild(empty);
+        analyticsSelectedSessionId = null;
+        renderAnalyticsSessionDetail(analyticsDayData, []);
+        return;
+    }
+    const selected = sessions.find(item => String(item.summary_id) === String(analyticsSelectedSessionId))
+        || sessions[sessions.length - 1];
+    analyticsSelectedSessionId = String(selected.summary_id);
+
+    sessions.forEach((session, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "analytics-session-item" + (String(session.summary_id) === analyticsSelectedSessionId ? " active" : "");
+        button.dataset.analyticsSessionId = String(session.summary_id);
+        const heading = document.createElement("strong");
+        heading.textContent = "Monitoring interval " + (index + 1);
+        const period = document.createElement("span");
+        period.textContent = formatSessionPeriod(session);
+        const value = document.createElement("span");
+        value.className = "analytics-session-item-score";
+        const score = Number(session.avg_stress_score);
+        value.textContent = session.avg_stress_score !== null && session.avg_stress_score !== undefined && Number.isFinite(score)
+            ? "Average stress " + score.toFixed(1) + " / 100"
+            : "Stress estimate unavailable";
+        const readings = document.createElement("small");
+        readings.textContent = String(session.reading_count ?? 0) + " recorded readings";
+        button.append(heading, period, value, readings);
+        list.appendChild(button);
+    });
+}
+
+function selectAnalyticsSession(sessionId) {
+    analyticsSelectedSessionId = String(sessionId);
+    renderAnalyticsSessionList(analyticsDayData?.monitoring_sessions || []);
+    renderAnalyticsSessionDetail(analyticsDayData, analyticsDayData?.monitoring_sessions || []);
+}
+
+function renderAnalyticsSessionDetail(data, sessions) {
+    const session = (sessions || []).find(item => String(item.summary_id) === String(analyticsSelectedSessionId))
+        || (sessions || []).at(-1)
+        || null;
+    const readings = Array.isArray(data?.readings) ? data.readings : [];
+    const faces = Array.isArray(data?.face_summaries) ? data.face_summaries : [];
+    if (!session) {
+        setText("analyticsSelectedSessionTitle", "No saved session");
+        setText("analyticsSelectedSessionTime", "No monitoring interval summary exists for this date.");
+        setText("analyticsSelectedSessionType", "Hardware monitoring");
+        setText("analyticsSelectedSessionReadings", readings.length + " day readings");
+        setText("analyticsSelectedSessionSummary", "This view will populate when a monitoring interval is closed and its summary is saved. The Day Summary tab still shows all recorded readings.");
+        setText("analyticsSessionChartBadge", readings.length + " day samples");
+        setText("analyticsFaceStatus", faces.length + " face scans");
+        setText("analyticsFaceBlinkRate", faces.length ? Number(faces[faces.length - 1].blinks_per_minute).toFixed(1) : "--");
+        setText("analyticsFaceMeta", faces.length ? "Latest saved blink summary · " + formatReadingTime(faces[faces.length - 1].recorded_at) : "No face scan was saved in this interval.");
+        drawAnalyticsSessionTimeline(readings, faces);
+        renderAnalyticsSessionFaces(faces);
+        return;
+    }
+
+    const start = new Date(session.period_start).getTime();
+    const end = new Date(session.period_end).getTime();
+    const sessionReadings = readings.filter(item => {
+        const at = new Date(item.timestamp).getTime();
+        return Number.isFinite(at) && at >= start && at <= end;
+    });
+    const sessionFaces = faces.filter(item => {
+        const at = new Date(item.recorded_at).getTime();
+        return Number.isFinite(at) && at >= start && at <= end;
+    });
+    const averageStress = finiteMetric(session, "avg_stress_score");
+    const avgHr = finiteMetric(session, "avg_heart_rate");
+    const avgHrv = finiteMetric(session, "avg_hrv");
+    const avgGsr = finiteMetric(session, "avg_gsr");
+    const pieces = [];
+    if (averageStress !== null) pieces.push("Average validated stress score " + averageStress.toFixed(1) + "/100");
+    if (avgHr !== null) pieces.push("HR " + avgHr.toFixed(1) + " bpm");
+    if (avgHrv !== null) pieces.push("HRV " + avgHrv.toFixed(1) + " ms");
+    if (avgGsr !== null) pieces.push("GSR " + avgGsr.toFixed(0) + " raw ADC");
+    setText("analyticsSelectedSessionTitle", "Monitoring interval");
+    setText("analyticsSelectedSessionTime", formatSessionPeriod(session));
+    setText("analyticsSelectedSessionType", "Hardware monitoring");
+    setText("analyticsSelectedSessionReadings", String(session.reading_count ?? sessionReadings.length) + " readings");
+    setText("analyticsSelectedSessionSummary", pieces.length ? pieces.join(" · ") : "Recorded interval summary is available, but no validated stress estimate or sensor average was saved.");
+    setText("analyticsSessionChartBadge", sessionReadings.length + " samples");
+    setText("analyticsFaceStatus", sessionFaces.length + " face scans");
+    const latestFace = sessionFaces.at(-1);
+    const blinkRate = finiteMetric(latestFace, "blinks_per_minute");
+    setText("analyticsFaceBlinkRate", blinkRate === null ? "--" : blinkRate.toFixed(1));
+    setText("analyticsFaceMeta", latestFace ? "Latest saved blink summary · " + formatReadingTime(latestFace.recorded_at) : "No face scan was saved in this interval.");
+    drawAnalyticsSessionTimeline(sessionReadings, sessionFaces);
+
+    const detailList = $("analyticsSessionFaceList");
+    if (detailList) renderAnalyticsSessionFaces(sessionFaces);
+}
+
+function renderAnalyticsSessionFaces(faces) {
+    const list = $("analyticsSessionFaceList");
+    if (!list) return;
+    list.replaceChildren();
+    if (!faces.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted small";
+        empty.textContent = "No face scan summaries were recorded in this session.";
+        list.appendChild(empty);
+        return;
+    }
+    faces.forEach(face => {
+        const row = document.createElement("div");
+        row.className = "analytics-face-list-item";
+        const time = document.createElement("span");
+        time.textContent = formatReadingTime(face.recorded_at);
+        const rate = document.createElement("strong");
+        const value = finiteMetric(face, "blinks_per_minute");
+        rate.textContent = value === null ? "Blink rate unavailable" : value.toFixed(1) + " blinks/min";
+        row.append(time, rate);
+        list.appendChild(row);
+    });
+}
+
+function drawAnalyticsSessionTimeline(readings, faces) {
+    const canvas = $("analyticsSessionDetailChart");
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 90 || rect.height < 90) return;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const width = rect.width, height = rect.height;
+    const pad = {left:64,right:16,top:12,bottom:29};
+    const plotWidth = width-pad.left-pad.right;
+    const lanes = [
+        {name:"Stress",unit:"score",values:readings.filter(r=>r.stress_status==="prediction_available").map(r=>({at:r.timestamp,value:finiteMetric(r,"stress_score")})).filter(p=>p.value!==null),color:cssVariable("--red")},
+        {name:"HR",unit:"bpm",values:readings.map(r=>({at:r.timestamp,value:finiteMetric(r,"heart_rate_bpm")})).filter(p=>p.value!==null),color:cssVariable("--chart-1")},
+        {name:"HRV",unit:"ms",values:readings.map(r=>({at:r.timestamp,value:finiteMetric(r,"hrv_ms")})).filter(p=>p.value!==null),color:cssVariable("--chart-2")},
+        {name:"GSR",unit:"raw",values:readings.map(r=>({at:r.timestamp,value:finiteMetric(r,"gsr_raw")})).filter(p=>p.value!==null),color:cssVariable("--chart-3")},
+        {name:"BRT",unit:"/min",values:faces.map(r=>({at:r.recorded_at,value:finiteMetric(r,"blinks_per_minute")})).filter(p=>p.value!==null),color:cssVariable("--accent-hover")},
+        {name:"AH",unit:"g",values:readings.map(r=>({at:r.timestamp,value:(r.accel_x_g!=null&&r.accel_y_g!=null&&r.accel_z_g!=null?Math.hypot(Number(r.accel_x_g),Number(r.accel_y_g),Number(r.accel_z_g)):null)})).filter(p=>p.value!==null),color:cssVariable("--chart-2")},
+        {name:"GTH",unit:"°/s",values:readings.map(r=>({at:r.timestamp,value:(r.gyro_x_dps!=null&&r.gyro_y_dps!=null&&r.gyro_z_dps!=null?Math.hypot(Number(r.gyro_x_dps),Number(r.gyro_y_dps),Number(r.gyro_z_dps)):null)})).filter(p=>p.value!==null),color:cssVariable("--chart-3")}
+    ];
+    ctx.clearRect(0,0,width,height);
+    const muted=cssVariable("--muted"),grid=cssVariable("--grid"),text=cssVariable("--text");
+    const gap=4,laneH=(height-pad.top-pad.bottom-gap*(lanes.length-1))/lanes.length;
+    lanes.forEach((lane,index)=>{
+        const y=pad.top+index*(laneH+gap);
+        ctx.strokeStyle=grid;ctx.beginPath();ctx.moveTo(pad.left,y+laneH);ctx.lineTo(width-pad.right,y+laneH);ctx.stroke();
+        ctx.fillStyle=text;ctx.textAlign="left";ctx.textBaseline="middle";ctx.font="10px Segoe UI, Arial";ctx.fillText(lane.name,7,y+laneH/2-4);
+        ctx.fillStyle=muted;ctx.font="8px Segoe UI, Arial";ctx.fillText(lane.unit,7,y+laneH/2+8);
+        if(!lane.values.length){ctx.fillStyle=muted;ctx.textAlign="center";ctx.font="10px Segoe UI, Arial";ctx.fillText("No data",pad.left+plotWidth/2,y+laneH/2);return;}
+        const times=lane.values.map(p=>new Date(p.at).getTime()).filter(Number.isFinite);
+        const first=Math.min(...times),last=Math.max(...times);
+        const span=Math.max(last-first,60000);
+        const vals=lane.values.map(p=>p.value);let min=Math.min(...vals),max=Math.max(...vals);
+        if(min===max){min-=1;max+=1;}
+        const extra=(max-min)*.12;min-=extra;max+=extra;
+        ctx.strokeStyle=lane.color;ctx.lineWidth=1.6;ctx.beginPath();
+        lane.values.forEach((point,i)=>{
+            const at=new Date(point.at).getTime();if(!Number.isFinite(at))return;
+            const x=pad.left+((at-first)/span)*plotWidth;
+            const yy=y+laneH-((point.value-min)/(max-min))*laneH;
+            if(i===0)ctx.moveTo(x,yy);else ctx.lineTo(x,yy);
+        });
+        ctx.stroke();
+    });
+    ctx.fillStyle=muted;ctx.textAlign="center";ctx.textBaseline="top";ctx.font="9px Segoe UI, Arial";
+    ctx.fillText(readings.length ? formatReadingTime(readings[0].timestamp) : "Face scan observations",pad.left+plotWidth/2,height-17);
+}
+
 
 function drawAnalyticsDayOverview(data) {
     const canvas = $("analyticsDayOverviewChart");
@@ -6481,8 +6822,8 @@ function drawAnalyticsDayOverview(data) {
     });
 }
 
-function drawAnalyticsRecoveryComparison(sessions) {
-    const canvas=$("analyticsRecoveryCompareChart");
+function drawAnalyticsRecoveryComparison(sessions, canvasId = "analyticsRecoveryCompareChart", noteId = "analyticsRecoveryCompareNote") {
+    const canvas=$(canvasId);
     if(!canvas)return;
     const rect=canvas.getBoundingClientRect();
     if(rect.width<80||rect.height<80)return;
@@ -6503,12 +6844,12 @@ function drawAnalyticsRecoveryComparison(sessions) {
     if(!latest||!metrics.length){
       ctx.fillStyle=muted;ctx.font="12px Segoe UI, Arial";ctx.textAlign="center";ctx.textBaseline="middle";
       ctx.fillText("No measured before-and-after comparison for this day",w/2,h/2);
-      setText("analyticsRecoveryCompareBadge","No comparison");
-      setText("analyticsRecoveryCompareNote","This graph appears only when saved sensor readings exist on both sides of a completed recovery.");
+      setText(canvasId === "analyticsRecoveryCompareChart" ? "analyticsRecoveryCompareBadge" : "analyticsDaySessionCount","No comparison");
+      setText(noteId,"This graph appears only when saved sensor readings exist on both sides of a completed recovery.");
       return;
     }
-    setText("analyticsRecoveryCompareBadge",ranked.filter(s=>s.comparison).length+" comparisons");
-    setText("analyticsRecoveryCompareNote",(latest.activity||"Recovery")+" · completed "+formatReadingTime(latest.completed_at||latest.completedAt)+". Each metric is scaled independently; labels show actual values.");
+    setText(canvasId === "analyticsRecoveryCompareChart" ? "analyticsRecoveryCompareBadge" : "analyticsDaySessionCount",ranked.filter(s=>s.comparison).length+" comparisons");
+    setText(noteId,(latest.activity||"Recovery")+" · completed "+formatReadingTime(latest.completed_at||latest.completedAt)+". Each metric is scaled independently; labels show actual values.");
     const top=18,left=57,right=12,rowH=(h-38)/metrics.length;
     metrics.forEach((m,i)=>{
       const y=top+i*rowH;
@@ -6526,8 +6867,8 @@ function drawAnalyticsRecoveryComparison(sessions) {
     });
 }
 
-function renderAnalyticsDayActivity(faces,recoveries) {
-    const list=$("analyticsDayActivityList");
+function renderAnalyticsDayActivity(faces,recoveries,targetId = "analyticsDayActivityList") {
+    const list=$(targetId);
     if(!list)return;
     list.replaceChildren();
     const activities=[
@@ -6549,6 +6890,41 @@ function renderAnalyticsDayActivity(faces,recoveries) {
 $("analyticsDayDate").value = localCalendarDate();
 $("analyticsDayDate").max = localCalendarDate();
 $("analyticsDayDate").addEventListener("change", () => loadAnalyticsDay());
+
+
+document.querySelectorAll("[data-analytics-tab]").forEach(button => {
+    button.addEventListener("click", () => {
+        analyticsActiveTab = button.dataset.analyticsTab;
+        document.querySelectorAll("[data-analytics-tab]").forEach(tab => {
+            const active = tab === button;
+            tab.classList.toggle("active", active);
+            tab.setAttribute("aria-selected", String(active));
+        });
+        document.querySelectorAll("[data-analytics-panel]").forEach(panel => {
+            const active = panel.dataset.analyticsPanel === analyticsActiveTab;
+            panel.hidden = !active;
+            panel.classList.toggle("active", active);
+        });
+        if (analyticsActiveTab === "session") {
+            setTimeout(() => drawAnalyticsSessionTimeline(
+                analyticsDayData?.readings || [],
+                analyticsDayData?.face_summaries || []
+            ), 60);
+        }
+        if (analyticsActiveTab === "day") {
+            setTimeout(() => {
+                drawAnalyticsDayOverview(analyticsDayData);
+                drawAnalyticsRecoveryComparison(analyticsDayData?.recovery_sessions || [], "analyticsRecoveryCompareDayChart", "analyticsRecoveryDayNote");
+            }, 60);
+        }
+        if (analyticsActiveTab === "trends") setTimeout(drawAnalyticsCharts, 60);
+    });
+});
+
+$("analyticsSessionList")?.addEventListener("click", event => {
+    const item = event.target.closest("[data-analytics-session-id]");
+    if (item) selectAnalyticsSession(item.dataset.analyticsSessionId);
+});
 
 function cssVariable(name) {
     return getComputedStyle(document.documentElement)

@@ -3849,6 +3849,15 @@ def daily_analytics(
             """,
             (user_id, start_value, end_value),
         ).fetchall()
+        local_monitoring_sessions = db.execute(
+            """
+            SELECT *
+            FROM summaries
+            WHERE user_id = ? AND period_end >= ? AND period_end < ?
+            ORDER BY period_end ASC
+            """,
+            (user_id, start_value, end_value),
+        ).fetchall()
 
     readings_by_id = {}
     for row in local_readings:
@@ -3990,6 +3999,26 @@ def daily_analytics(
         key=lambda item: str(item.get("occurred_at") or ""),
     )
 
+    monitoring_sessions_by_id = {
+        str(item["summary_id"]): dict(item)
+        for item in local_monitoring_sessions
+    }
+    cloud_monitoring_sessions = firestore_read_collection_between(
+        ("users", user_id, "summaries"),
+        "period_end",
+        start_value,
+        end_value,
+    )
+    for item in cloud_monitoring_sessions:
+        summary_id = str(item.get("summary_id") or item.get("document_id") or "")
+        if summary_id:
+            item.setdefault("summary_id", summary_id)
+            monitoring_sessions_by_id.setdefault(summary_id, item)
+    monitoring_sessions = sorted(
+        monitoring_sessions_by_id.values(),
+        key=lambda item: str(item.get("period_end") or ""),
+    )
+
     scored = [
         float(item["stress_score"])
         for item in readings
@@ -4005,6 +4034,7 @@ def daily_analytics(
         "face_summaries": face_summaries,
         "recovery_sessions": recoveries,
         "high_stress_events": events,
+        "monitoring_sessions": monitoring_sessions,
         "summary": {
             "reading_count": len(readings),
             "scored_reading_count": len(scored),
@@ -4012,6 +4042,7 @@ def daily_analytics(
             "highest_stress_score": max(scored) if scored else None,
             "face_scan_count": len(face_summaries),
             "recovery_count": len(recoveries),
+            "monitoring_session_count": len(monitoring_sessions),
         },
     }
 

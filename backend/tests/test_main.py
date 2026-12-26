@@ -2936,6 +2936,24 @@ def test_daily_analytics_returns_complete_local_day_and_distinguishes_face_blink
             )
         db.execute(
             """
+            INSERT INTO summaries (
+                summary_id, user_id, period_start, period_end,
+                reading_count, reliable_reading_count,
+                avg_heart_rate, avg_hrv, avg_gsr, avg_skin_temperature,
+                avg_stress_score, peak_stress_score, peak_stress_at,
+                high_stress_event_count, created_at
+            ) VALUES (
+                'interval-day-1', ?, '2026-12-26T06:00:00+00:00',
+                '2026-12-26T06:10:00+00:00',
+                2, 2, 71, 42, 1700, 33.1, 76, 82,
+                '2026-12-26T06:09:00+00:00', 1,
+                '2026-12-26T06:10:00+00:00'
+            )
+            """,
+            (user_id,),
+        )
+        db.execute(
+            """
             INSERT INTO blink_summaries (
                 summary_id, user_id, blink_count, duration_seconds,
                 blinks_per_minute, recorded_at
@@ -2971,6 +2989,9 @@ def test_daily_analytics_returns_complete_local_day_and_distinguishes_face_blink
     assert body["summary"]["highest_stress_score"] == 82.0
     assert body["summary"]["face_scan_count"] == 1
     assert body["summary"]["recovery_count"] == 1
+
+    assert body["summary"]["monitoring_session_count"] == 1
+    assert body["monitoring_sessions"][0]["avg_stress_score"] == 76.0
     assert body["face_summaries"][0]["blinks_per_minute"] == 15.0
     comparison = body["recovery_sessions"][0]["comparison"]
     assert comparison["stress_score"]["before"] == 82

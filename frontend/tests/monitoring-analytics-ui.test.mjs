@@ -57,3 +57,15 @@ test("Analytics includes a full-day date picker, live day timeline and recovery 
  assert.match(html,/30-second refresh/);
  assert.match(html,/Face blink rate is a face-scan measurement, not a face stress score/);
 });
+
+test("Analytics follows the three-panel mockup layout with session list, detail, day summary and trends tabs",()=>{
+ for(const id of ["analyticsDayDate","analyticsSessionList","analyticsSelectedSessionTitle","analyticsLatestStressScore","analyticsSessionDetailChart","analyticsFaceBlinkRate","analyticsRecoveryCompareChart","analyticsDayOverviewChart","analyticsPanel-session","analyticsPanel-day","analyticsPanel-trends"])
+  assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
+ for(const tab of ["Session Analysis","Day Summary","Trends"])assert.match(analytics,new RegExp(tab));
+ assert.match(html,/function renderAnalyticsSessionList\(sessions\)/);
+ assert.match(html,/function renderAnalyticsSessionDetail\(data, sessions\)/);
+ assert.match(html,/function drawAnalyticsSessionTimeline\(readings, faces\)/);
+ assert.match(html,/data-analytics-tab/);
+ assert.match(html,/Hardware monitoring/);
+ assert.match(html,/Blink rate is descriptive camera data/);
+});
