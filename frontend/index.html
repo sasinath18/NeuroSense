@@ -5639,7 +5639,7 @@ function renderAnalyticsRecords(summaryPayload, eventPayload) {
     });
 }
 
-$("calibrateBaselineBtn").addEventListener("click",async()=>{
+$("calibrateBaselineBtn")?.addEventListener("click",async()=>{
     if(!hasPrivateApiAccess()){showToast("Sign in before calibration.");return;}
     const btn=$("calibrateBaselineBtn");btn.disabled=true;btn.textContent="Calibrating...";
     try{const result=await apiRequest("/api/baseline/calibrate?lookback_minutes=10",{method:"POST"});renderBaselineStatus({baseline:result.baseline});showToast("Baseline calibrated using "+result.baseline.sample_count+" readings.");await refreshBackendData();}

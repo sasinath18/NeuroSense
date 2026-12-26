@@ -31,6 +31,10 @@ test("The old My Monitoring overview cards and separate chart panels are removed
  for(const obsolete of ["monitorReadingCount","monitorStressCount","monitorRecoveryCount","monitorSummaryList","monitorHeartChart","monitorHrvChart","monitorGsrChart","monitorBlinkChart","monitorAccelChart","monitorGyroChart","monitorDeviceList","calibrateBaselineBtn","monitorReadingsBody","monitorTimeline","monitorRefreshBtn"])
   assert.doesNotMatch(monitoring,new RegExp('id="'+obsolete+'"'));
 });
+test("Removed Monitoring controls have no direct event bindings",()=>{
+ assert.doesNotMatch(html, /\$\("calibrateBaselineBtn"\)\.addEventListener/);
+ assert.doesNotMatch(html, /\$\("monitorRefreshBtn"\)\.addEventListener/);
+});
 test("Analytics remains a separate page with its range filter and chart targets",()=>{
  for(const id of ["analyticsRangeSelect","analyticsRefreshBtn","analyticsRangeLabel","analyticsReadingCount","analyticsLastUpdated","averageHeartRate","averageHrv","averageGsr","analyticsSessionCount","analyticsHeartChart","analyticsHrvChart","analyticsGsrChart","analyticsTempChart","analyticsHeartStatus","analyticsHrvStatus","analyticsGsrStatus","analyticsTempStatus","highStressCountBadge","highStressEventList"])
   assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
