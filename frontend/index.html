@@ -2572,6 +2572,8 @@
         .analytics-panel-heading h2{font-size:19px;margin-top:4px}
         .analytics-panel-heading p{margin-top:5px}
         .analytics-session-layout{display:grid;grid-template-columns:minmax(225px,.72fr) minmax(0,2fr);gap:14px;align-items:start}
+        .analytics-session-layout.is-empty{grid-template-columns:minmax(0,1fr)}
+        .analytics-session-layout.is-empty .analytics-session-rail{display:none}
         .analytics-session-rail{padding:17px;min-width:0}
         .analytics-session-list{display:grid;gap:8px;margin-top:13px;max-height:620px;overflow:auto}
         .analytics-session-item{display:grid;gap:5px;text-align:left;width:100%;padding:12px;border:1px solid var(--border);border-radius:11px;background:var(--surface-2);color:var(--text);cursor:pointer}
@@ -6581,8 +6583,11 @@ function formatSessionPeriod(session) {
 function renderAnalyticsSessionList(sessions) {
     const list = $("analyticsSessionList");
     if (!list) return;
+    const layout = list.closest(".analytics-session-layout");
+    const hasSessions = Array.isArray(sessions) && sessions.length > 0;
+    layout?.classList.toggle("is-empty", !hasSessions);
     list.replaceChildren();
-    if (!sessions.length) {
+    if (!hasSessions) {
         const empty = document.createElement("p");
         empty.className = "muted small";
         empty.textContent = "No completed monitoring intervals were saved for this date. Daily readings and face/recovery activity remain available in Day Summary.";
