@@ -2669,39 +2669,6 @@
                 <article class="card metric-card">
 
                     <div class="metric-top">
-                        <span class="muted small">Heart Rate</span>
-                        <span class="metric-icon">♥</span>
-                    </div>
-
-                    <div class="metric-value">
-                        <span id="heartRateValue">--</span>
-                        <span class="metric-unit">BPM</span>
-                    </div>
-
-                    <div id="heartRateFoot" class="metric-foot">No wearable reading yet</div>
-
-                </article>
-
-
-                <article class="card metric-card">
-
-                    <div class="metric-top">
-                        <span class="muted small">HRV</span>
-                        <span class="metric-icon">⌁</span>
-                    </div>
-
-                    <div class="metric-value">
-                        <span id="hrvValue">--</span>
-                        <span class="metric-unit">ms</span>
-                    </div>
-
-                    <div id="hrvFoot" class="metric-foot">No wearable reading yet</div>
-
-                </article>
-
-                <article class="card metric-card">
-
-                    <div class="metric-top">
                         <span class="muted small">GSR</span>
                         <span class="metric-icon">〰</span>
                     </div>
@@ -2716,22 +2683,6 @@
                 </article>
 
 
-                <article class="card metric-card">
-
-                    <div class="metric-top">
-                        <span class="muted small">Skin Temperature · Not configured</span>
-                        <span class="metric-icon">♨</span>
-                    </div>
-
-                    <div class="metric-value">
-                        <span id="temperatureValue">--</span>
-                        <span class="metric-unit">°C</span>
-                    </div>
-
-                    <div id="temperatureFoot" class="metric-foot">No wearable reading yet</div>
-
-                </article>
-
             </div>
 
 
@@ -2740,8 +2691,6 @@
                 <!-- LEFT COLUMN -->
 
                 <div>
-
-                    <div id="dashboardCameraSlot" class="dashboard-camera-slot"></div>
 
                     <article class="card chart-card">
 
@@ -5774,11 +5723,10 @@ const pageTitles = {
 
 
 function placeFaceCameraPanel(pageName) {
+    if (pageName !== "face") return;
+
     const panel = $("faceCameraCard");
-    const destinationId = pageName === "face"
-        ? "faceCameraSlot"
-        : "dashboardCameraSlot";
-    const destination = $(destinationId);
+    const destination = $("faceCameraSlot");
 
     if (panel && destination && panel.parentElement !== destination) {
         destination.appendChild(panel);
