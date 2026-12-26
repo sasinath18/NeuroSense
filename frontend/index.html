@@ -759,35 +759,6 @@
             min-height: 143px;
         }
 
-        .motion-card {
-            grid-column: span 2;
-        }
-
-        .motion-axis-grid {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 9px 12px;
-            margin-top: 13px;
-        }
-
-        .motion-axis-grid span {
-            display: block;
-            color: var(--muted);
-            font-size: 11px;
-        }
-
-        .motion-axis-grid strong {
-            display: inline-block;
-            margin-top: 2px;
-            font-size: 17px;
-            font-weight: 700;
-            font-variant-numeric: tabular-nums;
-        }
-
-        .motion-card .metric-foot {
-            margin-top: 12px;
-        }
-
         .metric-top {
             display: flex;
             justify-content: space-between;
@@ -2759,24 +2730,6 @@
 
                     <div id="temperatureFoot" class="metric-foot">No wearable reading yet</div>
 
-                </article>
-
-                <article class="card metric-card motion-card">
-                    <div class="metric-top">
-                        <span class="muted small">Motion Sensor · MPU6050</span>
-                        <span class="metric-icon">⌁</span>
-                    </div>
-                    <div class="motion-axis-grid">
-                        <div><span>Accel X</span><strong id="motionAccelXValue">--</strong><small> g</small></div>
-                        <div><span>Accel Y</span><strong id="motionAccelYValue">--</strong><small> g</small></div>
-                        <div><span>Accel Z</span><strong id="motionAccelZValue">--</strong><small> g</small></div>
-                        <div><span>Gyro X</span><strong id="motionGyroXValue">--</strong><small> °/s</small></div>
-                        <div><span>Gyro Y</span><strong id="motionGyroYValue">--</strong><small> °/s</small></div>
-                        <div><span>Gyro Z</span><strong id="motionGyroZValue">--</strong><small> °/s</small></div>
-                    </div>
-                    <div id="motionSensorFoot" class="metric-foot">
-                        No MPU6050 data received yet.
-                    </div>
                 </article>
 
             </div>
