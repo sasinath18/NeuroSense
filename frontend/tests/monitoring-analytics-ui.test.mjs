@@ -45,3 +45,15 @@ test("Analytics filtering stays independent from Monitoring's time range",()=>{
  assert.match(html,/function analyticsReadingsForField\(field\)/);assert.match(html,/function analyticsChartSeriesForField\(field\)/);
  assert.match(html,/function drawAnalyticsCharts\(\)/);assert.match(html,/analyticsRangeDays = nextRange/);
 });
+
+test("Analytics includes a full-day date picker, live day timeline and recovery comparison",()=>{
+ for(const id of ["analyticsDayDate","analyticsDayMode","analyticsLatestStressScore","analyticsDayOverviewChart","analyticsRecoveryCompareChart","analyticsDayActivityList","analyticsDayReadingCount","analyticsDayFaceCount","analyticsDayRecoveryCount"])
+  assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
+ assert.match(analytics,/Complete daily signal timeline/);
+ assert.match(analytics,/from midnight to midnight/);
+ assert.match(html,/function loadAnalyticsDay\(\)/);
+ assert.match(html,/function drawAnalyticsDayOverview\(data\)/);
+ assert.match(html,/function drawAnalyticsRecoveryComparison\(sessions\)/);
+ assert.match(html,/30-second refresh/);
+ assert.match(html,/Face blink rate is a face-scan measurement, not a face stress score/);
+});

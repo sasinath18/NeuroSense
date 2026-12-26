@@ -2905,3 +2905,104 @@ def test_existing_sqlite_sensor_table_gets_additive_mpu6050_columns(
         "accel_x_g", "accel_y_g", "accel_z_g",
         "gyro_x_dps", "gyro_y_dps", "gyro_z_dps",
     }.issubset(columns)
+
+
+def test_daily_analytics_returns_complete_local_day_and_distinguishes_face_blinks(client):
+    user_id = "daily-analytics-user"
+    # Browser timezone offset -330 means UTC+05:30. The selected local day
+    # therefore begins at 18:30Z on the previous UTC date.
+    samples = [
+        ("before-day", "2026-12-25T18:29:59+00:00", 60.0),
+        ("day-start", "2026-12-25T18:30:00+00:00", 71.0),
+        ("day-end", "2026-12-26T18:29:59+00:00", 82.0),
+        ("after-day", "2026-12-26T18:30:00+00:00", 90.0),
+    ]
+    with api.db_connection() as db:
+        for reading_id, timestamp, score in samples:
+            db.execute(
+                """
+                INSERT INTO sensor_readings (
+                    id, user_id, device_id, timestamp, received_at,
+                    heart_rate_bpm, hrv_ms, gsr_raw, skin_temperature_c,
+                    accel_x_g, accel_y_g, accel_z_g,
+                    gyro_x_dps, gyro_y_dps, gyro_z_dps,
+                    signal_quality, source, ibi_ms_json,
+                    stress_score, stress_probability, stress_status
+                ) VALUES (?, ?, 'test-device', ?, ?, 70, 42, 1700, 33.1,
+                          0.1, 0.2, 0.3, 1, 2, 3,
+                          'good', 'wearable', NULL, ?, 0.8, 'prediction_available')
+                """,
+                (reading_id, user_id, timestamp, timestamp, score),
+            )
+        db.execute(
+            """
+            INSERT INTO blink_summaries (
+                summary_id, user_id, blink_count, duration_seconds,
+                blinks_per_minute, recorded_at
+            ) VALUES ('face-day-1', ?, 30, 120, 15.0, '2026-12-26T06:00:00+00:00')
+            """,
+            (user_id,),
+        )
+        db.execute(
+            """
+            INSERT INTO recovery_sessions (
+                session_id, user_id, activity, started_at, completed_at,
+                duration_seconds, completed, before_reading_json, after_reading_json
+            ) VALUES (
+                'recovery-day-1', ?, 'breathing',
+                '2026-12-26T07:00:00+00:00', '2026-12-26T07:02:00+00:00',
+                120, 1,
+                '{"timestamp":"2026-12-26T06:59:00+00:00","heart_rate_bpm":80,"stress_score":82,"accel_x_g":0.1,"accel_y_g":0.2,"accel_z_g":0.3}',
+                '{"timestamp":"2026-12-26T07:03:00+00:00","heart_rate_bpm":70,"stress_score":45,"accel_x_g":0.0,"accel_y_g":0.1,"accel_z_g":0.2}'
+            )
+            """,
+            (user_id,),
+        )
+
+    response = client.get(
+        "/api/analytics/day?day=2026-12-26&timezone_offset_minutes=-330",
+        headers={"X-Demo-User": user_id},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["id"] for item in body["readings"]] == ["day-start", "day-end"]
+    assert body["summary"]["reading_count"] == 2
+    assert body["summary"]["average_stress_score"] == 76.5
+    assert body["summary"]["highest_stress_score"] == 82.0
+    assert body["summary"]["face_scan_count"] == 1
+    assert body["summary"]["recovery_count"] == 1
+    assert body["face_summaries"][0]["blinks_per_minute"] == 15.0
+    comparison = body["recovery_sessions"][0]["comparison"]
+    assert comparison["stress_score"]["before"] == 82
+    assert comparison["stress_score"]["after"] == 45
+    assert comparison["acceleration_magnitude_g"]["before"] is not None
+
+
+def test_recovery_comparison_includes_only_measured_stress_and_motion_values():
+    before = {
+        "timestamp": "2026-12-26T07:00:00+00:00",
+        "heart_rate_bpm": 80,
+        "stress_score": 82,
+        "accel_x_g": 1.0,
+        "accel_y_g": 0.0,
+        "accel_z_g": 0.0,
+        "gyro_x_dps": 0.0,
+        "gyro_y_dps": 1.0,
+        "gyro_z_dps": 0.0,
+    }
+    after = {
+        "timestamp": "2026-12-26T07:05:00+00:00",
+        "heart_rate_bpm": 70,
+        "stress_score": 46,
+        "accel_x_g": 0.0,
+        "accel_y_g": 0.0,
+        "accel_z_g": 1.0,
+        "gyro_x_dps": 0.0,
+        "gyro_y_dps": 0.0,
+        "gyro_z_dps": 2.0,
+    }
+    comparison = api.build_recovery_comparison(before, after)
+    assert comparison["stress_score"]["change"] == -36.0
+    assert comparison["heart_rate_bpm"]["change"] == -10.0
+    assert comparison["acceleration_magnitude_g"]["before"] == 1.0
+    assert comparison["gyroscope_magnitude_dps"]["after"] == 2.0

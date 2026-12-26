@@ -960,6 +960,41 @@ def firestore_read_collection(
         return []
 
 
+def firestore_read_collection_between(
+    collection_path: tuple[str, ...],
+    field_name: str,
+    start_value: str,
+    end_value: str,
+) -> list[dict]:
+    """Read every user-scoped Firestore document whose ISO timestamp is in [start, end)."""
+    if FIRESTORE_CLIENT is None:
+        return []
+    if not collection_path or len(collection_path) % 2 == 0:
+        logger.error("Invalid Firestore collection path: %s", collection_path)
+        return []
+    try:
+        reference = FIRESTORE_CLIENT.collection(collection_path[0])
+        for index, segment in enumerate(collection_path[1:], start=1):
+            if index % 2 == 1:
+                reference = reference.document(segment)
+            else:
+                reference = reference.collection(segment)
+        reference = (
+            reference.where(field_name, ">=", start_value)
+            .where(field_name, "<", end_value)
+            .order_by(field_name, direction=firestore.Query.ASCENDING)
+        )
+        return [
+            {**(document.to_dict() or {}), "document_id": document.id}
+            for document in reference.stream()
+        ]
+    except Exception:
+        logger.exception(
+            "Firestore date-range read failed for %s (%s)",
+            collection_path,
+            field_name,
+        )
+        return []
 
 
 # ============================================================
@@ -3754,6 +3789,233 @@ def sensor_history(
     }
 
 
+@app.get("/api/analytics/day")
+def daily_analytics(
+    day: str = Query(..., min_length=10, max_length=10),
+    timezone_offset_minutes: int = Query(default=0, ge=-840, le=840),
+    user_id: str = Depends(current_user_id),
+):
+    """Return complete, UID-scoped wearable, face-blink and recovery history for one local calendar day."""
+    try:
+        selected_day = datetime.strptime(day, "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="day must use YYYY-MM-DD format.") from exc
+
+    # JavaScript Date.getTimezoneOffset() is UTC minus local time.
+    local_timezone = timezone(-timedelta(minutes=timezone_offset_minutes))
+    local_start = datetime.combine(selected_day, datetime.min.time(), tzinfo=local_timezone)
+    local_end = local_start + timedelta(days=1)
+    start_utc = local_start.astimezone(timezone.utc)
+    end_utc = local_end.astimezone(timezone.utc)
+    start_value = start_utc.isoformat()
+    end_value = end_utc.isoformat()
+
+    with db_connection() as db:
+        local_readings = db.execute(
+            """
+            SELECT * FROM sensor_readings
+            WHERE user_id = ? AND source = 'wearable'
+              AND timestamp >= ? AND timestamp < ?
+            ORDER BY timestamp ASC
+            """,
+            (user_id, start_value, end_value),
+        ).fetchall()
+        local_faces = db.execute(
+            """
+            SELECT summary_id, user_id, blink_count, duration_seconds,
+                   blinks_per_minute, recorded_at
+            FROM blink_summaries
+            WHERE user_id = ? AND recorded_at >= ? AND recorded_at < ?
+            ORDER BY recorded_at ASC
+            """,
+            (user_id, start_value, end_value),
+        ).fetchall()
+        local_recoveries = db.execute(
+            """
+            SELECT session_id, user_id, activity, started_at, completed_at,
+                   duration_seconds, completed, before_reading_json, after_reading_json
+            FROM recovery_sessions
+            WHERE user_id = ? AND started_at >= ? AND started_at < ?
+            ORDER BY started_at ASC
+            """,
+            (user_id, start_value, end_value),
+        ).fetchall()
+        local_events = db.execute(
+            """
+            SELECT event_id, reading_id, stress_probability, occurred_at
+            FROM high_stress_events
+            WHERE user_id = ? AND occurred_at >= ? AND occurred_at < ?
+            ORDER BY occurred_at ASC
+            """,
+            (user_id, start_value, end_value),
+        ).fetchall()
+
+    readings_by_id = {}
+    for row in local_readings:
+        item = dict(row)
+        item["ibi_ms"] = (
+            json.loads(item.pop("ibi_ms_json"))
+            if item.get("ibi_ms_json") else None
+        )
+        readings_by_id[str(item["id"])] = item
+
+    cloud_readings = firestore_read_collection_between(
+        ("users", user_id, "sensor_readings"),
+        "timestamp",
+        start_value,
+        end_value,
+    )
+    for item in cloud_readings:
+        reading_id = str(item.get("id") or item.get("document_id") or "")
+        if not reading_id or str(item.get("source") or "") != "wearable":
+            continue
+        item.setdefault("id", reading_id)
+        readings_by_id.setdefault(reading_id, item)
+    readings = sorted(
+        readings_by_id.values(),
+        key=lambda item: str(item.get("timestamp") or ""),
+    )
+
+    faces_by_id = {
+        str(item["summary_id"]): dict(item)
+        for item in local_faces
+    }
+    cloud_faces = firestore_read_collection_between(
+        ("users", user_id, "blink_summaries"),
+        "recorded_at",
+        start_value,
+        end_value,
+    )
+    for item in cloud_faces:
+        summary_id = str(item.get("summary_id") or item.get("document_id") or "")
+        if summary_id:
+            item.setdefault("summary_id", summary_id)
+            faces_by_id.setdefault(summary_id, item)
+    face_summaries = sorted(
+        faces_by_id.values(),
+        key=lambda item: str(item.get("recorded_at") or ""),
+    )
+
+    # Recovery snapshots are retained locally with each session. For cloud-only
+    # records, retrieve nearby samples so the comparison can be reconstructed.
+    recoveries_by_id = {}
+    for row in local_recoveries:
+        item = dict(row)
+        before = json.loads(item.pop("before_reading_json")) if item.get("before_reading_json") else None
+        after = json.loads(item.pop("after_reading_json")) if item.get("after_reading_json") else None
+        item["comparison"] = build_recovery_comparison(before, after)
+        recoveries_by_id[str(item["session_id"])] = item
+
+    cloud_recoveries = firestore_read_collection_between(
+        ("users", user_id, "recovery_sessions"),
+        "started_at",
+        start_value,
+        end_value,
+    )
+    for item in cloud_recoveries:
+        session_id = str(item.get("session_id") or item.get("document_id") or "")
+        if session_id:
+            item.setdefault("session_id", session_id)
+            recoveries_by_id.setdefault(session_id, item)
+
+    recoveries = sorted(
+        recoveries_by_id.values(),
+        key=lambda item: str(item.get("started_at") or ""),
+    )
+
+    # Rebuild missing recovery comparisons from nearby wearable samples,
+    # including the edge of the previous/next day when a recovery crosses midnight.
+    if any(item.get("comparison") is None for item in recoveries):
+        nearby_start = (start_utc - timedelta(days=1)).isoformat()
+        nearby_end = (end_utc + timedelta(days=1)).isoformat()
+        with db_connection() as db:
+            nearby_local = db.execute(
+                """
+                SELECT * FROM sensor_readings
+                WHERE user_id = ? AND source = 'wearable'
+                  AND timestamp >= ? AND timestamp < ?
+                ORDER BY timestamp ASC
+                """,
+                (user_id, nearby_start, nearby_end),
+            ).fetchall()
+        nearby_by_id = {str(row["id"]): dict(row) for row in nearby_local}
+        nearby_cloud = firestore_read_collection_between(
+            ("users", user_id, "sensor_readings"),
+            "timestamp",
+            nearby_start,
+            nearby_end,
+        )
+        for item in nearby_cloud:
+            key = str(item.get("id") or item.get("document_id") or "")
+            if key:
+                nearby_by_id.setdefault(key, item)
+        nearby = sorted(
+            nearby_by_id.values(),
+            key=lambda item: str(item.get("timestamp") or ""),
+        )
+        for session in recoveries:
+            if session.get("comparison") is not None:
+                continue
+            started_at = str(session.get("started_at") or "")
+            completed_at = str(session.get("completed_at") or "")
+            before_candidates = [
+                reading for reading in nearby
+                if reading.get("timestamp") and reading["timestamp"] <= started_at
+            ]
+            after_candidates = [
+                reading for reading in nearby
+                if reading.get("timestamp") and reading["timestamp"] >= completed_at
+            ]
+            before = before_candidates[-1] if before_candidates else None
+            after = after_candidates[0] if after_candidates else None
+            session["comparison"] = build_recovery_comparison(before, after)
+
+    events_by_id = {
+        str(item["event_id"]): dict(item)
+        for item in local_events
+    }
+    cloud_events = firestore_read_collection_between(
+        ("users", user_id, "high_stress_events"),
+        "occurred_at",
+        start_value,
+        end_value,
+    )
+    for item in cloud_events:
+        event_id = str(item.get("event_id") or item.get("document_id") or "")
+        if event_id:
+            item.setdefault("event_id", event_id)
+            events_by_id.setdefault(event_id, item)
+    events = sorted(
+        events_by_id.values(),
+        key=lambda item: str(item.get("occurred_at") or ""),
+    )
+
+    scored = [
+        float(item["stress_score"])
+        for item in readings
+        if item.get("stress_score") is not None
+        and str(item.get("stress_status") or "") == "prediction_available"
+    ]
+    return {
+        "day": day,
+        "timezone_offset_minutes": timezone_offset_minutes,
+        "start_utc": start_value,
+        "end_utc": end_value,
+        "readings": readings,
+        "face_summaries": face_summaries,
+        "recovery_sessions": recoveries,
+        "high_stress_events": events,
+        "summary": {
+            "reading_count": len(readings),
+            "scored_reading_count": len(scored),
+            "average_stress_score": round(sum(scored) / len(scored), 1) if scored else None,
+            "highest_stress_score": max(scored) if scored else None,
+            "face_scan_count": len(face_summaries),
+            "recovery_count": len(recoveries),
+        },
+    }
+
+
 # ============================================================
 # 19. DEVICE CONNECTION STATUS
 # ============================================================
@@ -4370,37 +4632,72 @@ def acknowledge_device_command(
 # ============================================================
 
 def build_recovery_comparison(before, after) -> dict | None:
-
     if before is None or after is None:
         return None
 
-    comparison = {
-        "before_timestamp": before["timestamp"],
-        "after_timestamp": after["timestamp"]
-    }
+    def read_value(record, field):
+        if isinstance(record, dict):
+            return record.get(field)
+        try:
+            return record[field] if field in record.keys() else None
+        except (AttributeError, KeyError, IndexError, TypeError):
+            return None
 
-    for field in (
+    comparison = {
+        "before_timestamp": read_value(before, "timestamp"),
+        "after_timestamp": read_value(after, "timestamp"),
+    }
+    fields = (
         "heart_rate_bpm",
         "hrv_ms",
         "gsr_raw",
-        "skin_temperature_c"
-    ):
-        before_value = before[field]
-        after_value = after[field]
-
+        "skin_temperature_c",
+        "stress_score",
+        "accel_x_g",
+        "accel_y_g",
+        "accel_z_g",
+        "gyro_x_dps",
+        "gyro_y_dps",
+        "gyro_z_dps",
+    )
+    for field in fields:
+        before_value = read_value(before, field)
+        after_value = read_value(after, field)
         comparison[field] = {
             "before": before_value,
             "after": after_value,
             "change": (
-                round(after_value - before_value, 2)
-                if (
-                    before_value is not None
-                    and after_value is not None
-                )
+                round(float(after_value) - float(before_value), 2)
+                if before_value is not None and after_value is not None
                 else None
-            )
+            ),
         }
 
+    for output_field, axes in (
+        ("acceleration_magnitude_g", ("accel_x_g", "accel_y_g", "accel_z_g")),
+        ("gyroscope_magnitude_dps", ("gyro_x_dps", "gyro_y_dps", "gyro_z_dps")),
+    ):
+        before_axes = [read_value(before, field) for field in axes]
+        after_axes = [read_value(after, field) for field in axes]
+        before_magnitude = (
+            round(float(sum(float(value) ** 2 for value in before_axes) ** 0.5), 3)
+            if all(value is not None for value in before_axes)
+            else None
+        )
+        after_magnitude = (
+            round(float(sum(float(value) ** 2 for value in after_axes) ** 0.5), 3)
+            if all(value is not None for value in after_axes)
+            else None
+        )
+        comparison[output_field] = {
+            "before": before_magnitude,
+            "after": after_magnitude,
+            "change": (
+                round(after_magnitude - before_magnitude, 3)
+                if before_magnitude is not None and after_magnitude is not None
+                else None
+            ),
+        }
     return comparison
 
 
@@ -4450,6 +4747,13 @@ def save_recovery_session(
                 hrv_ms,
                 gsr_raw,
                 skin_temperature_c,
+                accel_x_g,
+                accel_y_g,
+                accel_z_g,
+                gyro_x_dps,
+                gyro_y_dps,
+                gyro_z_dps,
+                stress_score,
                 timestamp
             FROM sensor_readings
             WHERE user_id = ?
@@ -4616,6 +4920,13 @@ def recovery_history(
                         hrv_ms,
                         gsr_raw,
                         skin_temperature_c,
+                        accel_x_g,
+                        accel_y_g,
+                        accel_z_g,
+                        gyro_x_dps,
+                        gyro_y_dps,
+                        gyro_z_dps,
+                        stress_score,
                         timestamp
                     FROM sensor_readings
                     WHERE user_id = ?
