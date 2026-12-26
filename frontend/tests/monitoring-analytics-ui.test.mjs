@@ -58,6 +58,15 @@ test("Analytics includes a full-day date picker, live day timeline and recovery 
  assert.match(analytics,/Blink rate is descriptive camera data/);
 });
 
+test("Analytics empty dates hide the unused session rail and expand the detail area",()=>{
+ assert.match(analytics,/class="analytics-session-layout"/);
+ assert.match(html,/\.analytics-session-layout\.is-empty\{grid-template-columns:minmax\(0,1fr\)\}/);
+ assert.match(html,/\.analytics-session-layout\.is-empty \.analytics-session-rail\{display:none\}/);
+ assert.match(html,/const layout = list\.closest\("\.analytics-session-layout"\)/);
+ assert.match(html,/layout\?\.classList\.toggle\("is-empty", !hasSessions\)/);
+ assert.match(html,/const hasSessions = Array\.isArray\(sessions\) && sessions\.length > 0/);
+});
+
 test("Analytics follows the three-panel mockup layout with session list, detail, day summary and trends tabs",()=>{
  for(const id of ["analyticsDayDate","analyticsSessionList","analyticsSelectedSessionTitle","analyticsLatestStressScore","analyticsSessionDetailChart","analyticsFaceBlinkRate","analyticsRecoveryCompareChart","analyticsDayOverviewChart","analyticsPanel-session","analyticsPanel-day","analyticsPanel-trends"])
   assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
