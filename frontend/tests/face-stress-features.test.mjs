@@ -367,6 +367,17 @@ test("dashboard renders the motion LED indicator without restoring the old motio
     assert.match(script, /excluded from stress score/);
 });
 
+test("motion indicator checks the latest sample on the existing five-second background poll", () => {
+    assert.match(script, /async function pollMotionIndicator\(\)/);
+    assert.match(script, /apiRequest\("\/api\/sensors\/history\?limit=1"\)/);
+    assert.match(script, /motionIndicatorPollInProgress/);
+    assert.match(
+        script,
+        /stressAlertPollTimer = setInterval\([\s\S]*?pollStressAlert\(\);[\s\S]*?pollMotionIndicator\(\);[\s\S]*?5000/
+    );
+    assert.match(script, /!\$\("page-dashboard"\)\?\.classList\.contains\("active"\)/);
+});
+
 
 
 function createMotionChartContext() {

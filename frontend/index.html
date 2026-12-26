@@ -4062,6 +4062,7 @@ let hasRemoteRecoveryHistory = false;
 let dashboardOverview = null;
 let backendRefreshTimer = null;
 let stressAlertPollTimer = null;
+let motionIndicatorPollInProgress = false;
 let apiRefreshInProgress = false;
 let musicMode = "manual";
 let musicTracks = [];
@@ -9487,6 +9488,30 @@ async function pollStressAlert() {
     }
 }
 
+async function pollMotionIndicator() {
+    if (
+        !hasPrivateApiAccess() ||
+        motionIndicatorPollInProgress ||
+        !$("page-dashboard")?.classList.contains("active")
+    ) {
+        return;
+    }
+
+    motionIndicatorPollInProgress = true;
+    try {
+        // ESP32 uploads every five seconds; read only the newest sample for the LED.
+        const history = await apiRequest("/api/sensors/history?limit=1");
+        const latest = Array.isArray(history?.readings)
+            ? history.readings[0] || null
+            : null;
+        updateMotionSensorDisplay(latest);
+    } catch (error) {
+        console.debug("Motion indicator poll unavailable:", error.message);
+    } finally {
+        motionIndicatorPollInProgress = false;
+    }
+}
+
 function dispatchStressNotification(stress, reading) {
     const currentUserId = firebaseCurrentUser?.uid || "signed-out";
     if (currentUserId !== lastStressAlertUserId) {
@@ -9872,7 +9897,10 @@ function initializeApp() {
     }
     if (stressAlertPollTimer === null) {
         stressAlertPollTimer = setInterval(() => {
-            if (!document.hidden && hasPrivateApiAccess()) pollStressAlert();
+            if (!document.hidden && hasPrivateApiAccess()) {
+                pollStressAlert();
+                pollMotionIndicator();
+            }
         }, 5000);
     }
 
