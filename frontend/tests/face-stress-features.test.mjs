@@ -454,13 +454,13 @@ test("MPU6050 motion chart ignores missing and non-finite axis values", () => {
 });
 
 
-test("motion history chart renders separate acceleration and gyroscope trends", () => {
-    assert.match(html, /id="monitorAccelChart"/);
-    assert.match(html, /id="monitorGyroChart"/);
-    assert.match(script, /motionChartSeries\([\s\S]*?\["accel_x_g", "accel_y_g", "accel_z_g"\]/);
-    assert.match(script, /motionChartSeries\([\s\S]*?\["gyro_x_dps", "gyro_y_dps", "gyro_z_dps"\]/);
-    assert.match(script, /monitorAccelBadge/);
-    assert.match(script, /monitorGyroBadge/);
+test("motion history chart renders acceleration and gyroscope as combined trend lanes", () => {
+    assert.match(html, /id="monitorCombinedChart"/);
+    assert.match(script, /makeVectorSeries\("AH","g resultant"[\s\S]*?\["accel_x_g","accel_y_g","accel_z_g"\]/);
+    assert.match(script, /makeVectorSeries\("GTH","°\/s resultant"[\s\S]*?\["gyro_x_dps","gyro_y_dps","gyro_z_dps"\]/);
+    assert.match(script, /Math\.hypot\(\.\.\.axes\)/);
+    assert.doesNotMatch(html, /id="monitorAccelChart"/);
+    assert.doesNotMatch(html, /id="monitorGyroChart"/);
 });
 
 
