@@ -3351,7 +3351,7 @@
    <p class="analytics-day-chart-note">Every signal uses its own scale. Face blink rate remains separate from sensor-based stress estimates.</p>
   </article>
   <div class="analytics-recovery-grid">
-   <article class="card analytics-day-chart-card"><div class="card-header"><div><h3>Daily recovery comparison</h3><p>Before and after the latest recovery with sufficient saved readings.</p></div></div><div class="analytics-recovery-chart-wrap"><canvas id="analyticsRecoveryCompareDayChart" role="img" aria-label="Daily before and after recovery graph"></canvas></div><p id="analyticsRecoveryDayNote" class="muted small">No recovery comparison is available for this date.</p></article>
+   <article class="card analytics-day-chart-card"><div class="card-header"><div><h3>Daily recovery comparison</h3><p>Before and after the latest recovery with sufficient saved readings.</p></div><span id="analyticsRecoveryCompareDayBadge" class="badge">No comparison</span></div><div class="analytics-recovery-chart-wrap"><canvas id="analyticsRecoveryCompareDayChart" role="img" aria-label="Daily before and after recovery graph"></canvas></div><p id="analyticsRecoveryDayNote" class="muted small">No recovery comparison is available for this date.</p></article>
    <article class="card analytics-day-chart-card"><div class="card-header"><div><h3>Daily activity</h3><p>Face scans and completed recovery sessions</p></div></div><div id="analyticsDayActivitySummary" class="analytics-day-activity-list"><p class="muted small">No activity loaded.</p></div></article>
   </div>
   <p id="analyticsDayNoData" class="notice hidden">No saved records were found for this date.</p>
@@ -6525,6 +6525,8 @@ function renderAnalyticsLatestScore(payload) {
     const score = Number(payload?.stress_score);
     const ready = payload?.status === "prediction_available" && Number.isFinite(score);
     setText("analyticsLatestStressScore", ready ? Math.round(score) : "--");
+    const scoreRing = $("analyticsLatestScoreRing");
+    if (scoreRing) scoreRing.style.setProperty("--score-pct", ready ? String(Math.max(0, Math.min(100, score))) : "0");
     setText("analyticsLatestStressLabel", ready ? "Validated estimate" : "Unavailable");
     setText(
         "analyticsLatestStressMeta",
@@ -6726,6 +6728,10 @@ function drawAnalyticsSessionTimeline(readings, faces) {
     ];
     ctx.clearRect(0,0,width,height);
     const muted=cssVariable("--muted"),grid=cssVariable("--grid"),text=cssVariable("--text");
+    const allTimes = lanes.flatMap(lane => lane.values.map(point => new Date(point.at).getTime()).filter(Number.isFinite));
+    const sharedStart = allTimes.length ? Math.min(...allTimes) : 0;
+    const sharedEnd = allTimes.length ? Math.max(...allTimes) : sharedStart + 60000;
+    const sharedSpan = Math.max(sharedEnd - sharedStart, 60000);
     const gap=4,laneH=(height-pad.top-pad.bottom-gap*(lanes.length-1))/lanes.length;
     lanes.forEach((lane,index)=>{
         const y=pad.top+index*(laneH+gap);
@@ -6733,23 +6739,22 @@ function drawAnalyticsSessionTimeline(readings, faces) {
         ctx.fillStyle=text;ctx.textAlign="left";ctx.textBaseline="middle";ctx.font="10px Segoe UI, Arial";ctx.fillText(lane.name,7,y+laneH/2-4);
         ctx.fillStyle=muted;ctx.font="8px Segoe UI, Arial";ctx.fillText(lane.unit,7,y+laneH/2+8);
         if(!lane.values.length){ctx.fillStyle=muted;ctx.textAlign="center";ctx.font="10px Segoe UI, Arial";ctx.fillText("No data",pad.left+plotWidth/2,y+laneH/2);return;}
-        const times=lane.values.map(p=>new Date(p.at).getTime()).filter(Number.isFinite);
-        const first=Math.min(...times),last=Math.max(...times);
-        const span=Math.max(last-first,60000);
         const vals=lane.values.map(p=>p.value);let min=Math.min(...vals),max=Math.max(...vals);
         if(min===max){min-=1;max+=1;}
         const extra=(max-min)*.12;min-=extra;max+=extra;
         ctx.strokeStyle=lane.color;ctx.lineWidth=1.6;ctx.beginPath();
         lane.values.forEach((point,i)=>{
             const at=new Date(point.at).getTime();if(!Number.isFinite(at))return;
-            const x=pad.left+((at-first)/span)*plotWidth;
+            const x=pad.left+((at-sharedStart)/sharedSpan)*plotWidth;
             const yy=y+laneH-((point.value-min)/(max-min))*laneH;
             if(i===0)ctx.moveTo(x,yy);else ctx.lineTo(x,yy);
         });
         ctx.stroke();
     });
-    ctx.fillStyle=muted;ctx.textAlign="center";ctx.textBaseline="top";ctx.font="9px Segoe UI, Arial";
-    ctx.fillText(readings.length ? formatReadingTime(readings[0].timestamp) : "Face scan observations",pad.left+plotWidth/2,height-17);
+    ctx.fillStyle=muted;ctx.textAlign="left";ctx.textBaseline="top";ctx.font="9px Segoe UI, Arial";
+    ctx.fillText(allTimes.length ? new Date(sharedStart).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}) : "No timed observations",pad.left,height-17);
+    ctx.textAlign="right";
+    ctx.fillText(allTimes.length ? new Date(sharedEnd).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}) : "",width-pad.right,height-17);
 }
 
 
@@ -6844,11 +6849,11 @@ function drawAnalyticsRecoveryComparison(sessions, canvasId = "analyticsRecovery
     if(!latest||!metrics.length){
       ctx.fillStyle=muted;ctx.font="12px Segoe UI, Arial";ctx.textAlign="center";ctx.textBaseline="middle";
       ctx.fillText("No measured before-and-after comparison for this day",w/2,h/2);
-      setText(canvasId === "analyticsRecoveryCompareChart" ? "analyticsRecoveryCompareBadge" : "analyticsDaySessionCount","No comparison");
+      setText(canvasId === "analyticsRecoveryCompareChart" ? "analyticsRecoveryCompareBadge" : "analyticsRecoveryCompareDayBadge","No comparison");
       setText(noteId,"This graph appears only when saved sensor readings exist on both sides of a completed recovery.");
       return;
     }
-    setText(canvasId === "analyticsRecoveryCompareChart" ? "analyticsRecoveryCompareBadge" : "analyticsDaySessionCount",ranked.filter(s=>s.comparison).length+" comparisons");
+    setText(canvasId === "analyticsRecoveryCompareChart" ? "analyticsRecoveryCompareBadge" : "analyticsRecoveryCompareDayBadge",ranked.filter(s=>s.comparison).length+" comparisons");
     setText(noteId,(latest.activity||"Recovery")+" · completed "+formatReadingTime(latest.completed_at||latest.completedAt)+". Each metric is scaled independently; labels show actual values.");
     const top=18,left=57,right=12,rowH=(h-38)/metrics.length;
     metrics.forEach((m,i)=>{
