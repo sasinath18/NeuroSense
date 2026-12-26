@@ -55,7 +55,11 @@ def test_face_scan_labels_arousal_as_experimental_and_keeps_stress_unavailable()
     assert len(arousal_cards) == 1
     assert "-- / 9" in arousal_cards[0]
     assert "Optional model" in arousal_cards[0]
-    assert "Face stress estimate: not available." in section
+    assert 'id="faceStressResult"' in section
+    assert 'id="faceStressResultTitle">Stress estimate unavailable</strong>' in section
+    assert "dedicated model" in section
+    assert "participant-held-out evaluation" in section
+    assert "Wearable signals are never used in this result." in section
     assert "R² was -0.042" in section
 
 
