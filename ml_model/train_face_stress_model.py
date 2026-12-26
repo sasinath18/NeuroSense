@@ -38,10 +38,13 @@ LANDMARKER_URL = (
     "face_landmarker/float16/1/face_landmarker.task"
 )
 
-WINDOW_SECONDS = 20.0
-STEP_SECONDS = 5.0
-DEFAULT_SAMPLE_FPS = 5.0
-MIN_WINDOW_COVERAGE = 0.60
+FEATURE_CONTRACT_PATH = Path(__file__).with_name("face_stress_contract.json")
+FEATURE_CONTRACT = json.loads(FEATURE_CONTRACT_PATH.read_text(encoding="utf-8"))
+FEATURE_CONTRACT_VERSION = str(FEATURE_CONTRACT["contract_version"])
+WINDOW_SECONDS = float(FEATURE_CONTRACT["window_seconds"])
+STEP_SECONDS = float(FEATURE_CONTRACT["step_seconds"])
+DEFAULT_SAMPLE_FPS = float(FEATURE_CONTRACT["sample_fps"])
+MIN_WINDOW_COVERAGE = float(FEATURE_CONTRACT["minimum_window_coverage"])
 LABEL_NAMES = {0: "no_stress", 1: "low_stress", 2: "high_stress"}
 
 
@@ -729,6 +732,13 @@ def run(args: argparse.Namespace) -> None:
             f"Only {len(frame)} labelled windows were produced; collect more "
             "released participant videos before training."
         )
+    observed_labels = set(int(value) for value in frame["stress_label"].unique())
+    if observed_labels != set(LABEL_NAMES):
+        missing_labels = sorted(set(LABEL_NAMES) - observed_labels)
+        raise ValueError(
+            "The face-only stress run must contain all documented self-report "
+            f"classes 0/1/2. Missing classes: {missing_labels}. No model was saved."
+        )
 
     output_csv = args.output_csv.resolve()
     output_csv.parent.mkdir(parents=True, exist_ok=True)
@@ -747,6 +757,7 @@ def run(args: argparse.Namespace) -> None:
     joblib.dump({
         "model": final_model,
         "feature_columns": feature_columns,
+        "feature_contract_version": FEATURE_CONTRACT_VERSION,
         "class_names": LABEL_NAMES,
         "feature_extractor": "MediaPipe Face Landmarker blendshapes",
         "window_seconds": args.window_seconds,
@@ -760,6 +771,7 @@ def run(args: argparse.Namespace) -> None:
         "model": "RandomForestClassifier",
         "input_modality": "camera-only MediaPipe facial blendshapes",
         "feature_columns": feature_columns,
+        "feature_contract_version": FEATURE_CONTRACT_VERSION,
         "class_names": LABEL_NAMES,
         "window_seconds": args.window_seconds,
         "step_seconds": args.step_seconds,
@@ -775,6 +787,11 @@ def run(args: argparse.Namespace) -> None:
             for key, value in frame["stress_label"].value_counts().sort_index().items()
         },
         "evaluation": evaluation,
+        "deployment_gates": {
+            "feature_parity": {"status": "pending"},
+            "independent_validation": {"status": "pending"},
+            "probability_calibration": {"status": "pending"},
+        },
         "failed_tasks": failures,
         "important_limitations": [
             "The dataset has limited participant diversity and laboratory task conditions.",

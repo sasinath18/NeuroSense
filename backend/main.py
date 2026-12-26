@@ -47,6 +47,7 @@ from backend.face_arousal import (
     load_face_arousal_model,
     predict_from_video_bytes as predict_face_arousal_from_video_bytes,
 )
+from backend.face_stress import FaceStressService
 from fastapi import (
     Depends, FastAPI, Header, HTTPException, Query, status
 )
@@ -157,6 +158,7 @@ FIRESTORE_CLIENT = None
 STRESS_MODEL = None
 FACE_VALENCE_MODEL = None
 FACE_AROUSAL_MODEL = None
+FACE_STRESS_SERVICE = FaceStressService.from_environment(BASE_DIR)
 # This AFFEC model was trained on stimulus-locked video-phase windows, not
 # arbitrary webcam selfies. Keep live webcam inference disabled until
 # numerical parity and new-user validation have been completed.
@@ -781,6 +783,12 @@ def initialize_face_arousal_model() -> None:
     except Exception:
         FACE_AROUSAL_MODEL = None
         logger.exception("Could not load the experimental face-arousal model.")
+
+
+def initialize_face_stress_model() -> None:
+    """Initialize the dedicated face-only stress model behind strict validation gates."""
+    FACE_STRESS_SERVICE.initialize()
+    logger.info("Face-only stress inference state: %s", FACE_STRESS_SERVICE.status)
 
 
 # ============================================================
@@ -3244,6 +3252,7 @@ async def lifespan(app: FastAPI):
     initialize_ml_model()
     initialize_face_valence_model()
     initialize_face_arousal_model()
+    initialize_face_stress_model()
     configure_telegram_webhook()
 
     task = asyncio.create_task(
@@ -6220,6 +6229,26 @@ def telegram_webhook(
 # 26. FACE SCAN STATUS AND PRIVACY
 # ============================================================
 
+@app.get("/api/face/stress/status")
+def face_stress_status(user_id: str = Depends(current_user_id)):
+    """Return face-only model availability for the authenticated user."""
+    del user_id
+    return FACE_STRESS_SERVICE.status_payload()
+
+
+@app.post("/api/face/stress/predict")
+def predict_face_stress(
+    payload: dict,
+    user_id: str = Depends(current_user_id),
+):
+    """Predict from 120-second facial blendshape windows only."""
+    del user_id
+    try:
+        return FACE_STRESS_SERVICE.predict(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.get("/api/face-scan/status")
 def face_scan_status():
     openface_executable = Path(os.getenv(
@@ -6263,7 +6292,8 @@ def face_scan_status():
         "blink_count_available": True,
         "derived_blink_metrics_can_be_saved_per_user": True,
         "felt_valence_inference": webcam_inference_available,
-        "stress_inference": False,
+        "stress_inference": FACE_STRESS_SERVICE.status == "ready",
+        "face_stress": FACE_STRESS_SERVICE.status_payload(),
         "message": (
             "The rPPG and blink scan remains browser-local. AFFEC was trained "
             "on stimulus-locked video-phase windows (variable duration; "
