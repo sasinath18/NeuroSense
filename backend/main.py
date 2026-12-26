@@ -4775,6 +4775,13 @@ def save_recovery_session(
                 hrv_ms,
                 gsr_raw,
                 skin_temperature_c,
+                accel_x_g,
+                accel_y_g,
+                accel_z_g,
+                gyro_x_dps,
+                gyro_y_dps,
+                gyro_z_dps,
+                stress_score,
                 timestamp
             FROM sensor_readings
             WHERE user_id = ?
@@ -4949,6 +4956,13 @@ def recovery_history(
                         hrv_ms,
                         gsr_raw,
                         skin_temperature_c,
+                        accel_x_g,
+                        accel_y_g,
+                        accel_z_g,
+                        gyro_x_dps,
+                        gyro_y_dps,
+                        gyro_z_dps,
+                        stress_score,
                         timestamp
                     FROM sensor_readings
                     WHERE user_id = ?
