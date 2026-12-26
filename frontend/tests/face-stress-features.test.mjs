@@ -301,8 +301,7 @@ test("stationary fresh MPU6050 readings keep the indicator normal with the LED o
     });
 
     assert.equal(context.motionIndicator.dataset.state, "normal");
-    assert.equal(context.values.get("motionIndicatorTitle"), "Normal");
-    assert.equal(context.values.get("motionIndicatorText"), "Light OFF");
+    assert.equal(context.values.get("motionIndicatorTitle"), "");
 });
 
 test("fresh acceleration movement changes the indicator to green blinking state", () => {
@@ -319,7 +318,6 @@ test("fresh acceleration movement changes the indicator to green blinking state"
 
     assert.equal(context.motionIndicator.dataset.state, "motion");
     assert.equal(context.values.get("motionIndicatorTitle"), "Motion detected");
-    assert.equal(context.values.get("motionIndicatorText"), "Green light blinks");
 });
 
 test("fresh gyroscope movement also activates the motion indicator", () => {
@@ -351,15 +349,13 @@ test("stale movement readings do not keep the green motion LED blinking", () => 
     });
 
     assert.equal(context.motionIndicator.dataset.state, "normal");
-    assert.equal(context.values.get("motionIndicatorTitle"), "Normal");
-    assert.equal(context.values.get("motionIndicatorText"), "Light OFF");
+    assert.equal(context.values.get("motionIndicatorTitle"), "");
 });
 
 test("dashboard renders the motion LED indicator without restoring the old motion metric card", () => {
     assert.match(html, /id="motionIndicator"/);
     assert.match(html, /id="motionIndicatorLed"/);
     assert.match(html, /id="motionIndicatorTitle"/);
-    assert.match(html, /id="motionIndicatorText"/);
     assert.doesNotMatch(html, /id="motionAccelXValue"/);
     assert.doesNotMatch(html, /class="card metric-card motion-card"/);
     assert.match(script, /updateMotionSensorDisplay\(latest\)/);

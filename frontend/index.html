@@ -761,7 +761,7 @@
             display: flex;
             align-items: center;
             gap: 11px;
-            min-width: 178px;
+            min-width: 56px;
             min-height: 54px;
             padding: 9px 14px;
             border: 1px solid var(--border);
@@ -771,6 +771,7 @@
         }
 
         .motion-indicator[data-state="motion"] {
+            min-width: 178px;
             border-color: rgba(34, 197, 94, .42);
             background: rgba(34, 197, 94, .055);
         }
@@ -791,9 +792,12 @@
         }
 
         .motion-indicator-copy {
-            display: grid;
-            gap: 3px;
+            display: none;
             min-width: 0;
+        }
+
+        .motion-indicator[data-state="motion"] .motion-indicator-copy {
+            display: grid;
         }
 
         .motion-indicator-copy strong {
@@ -2810,8 +2814,7 @@
                               class="motion-indicator-led"
                               aria-hidden="true"></span>
                         <div class="motion-indicator-copy">
-                            <strong id="motionIndicatorTitle">Normal</strong>
-                            <span id="motionIndicatorText">Light OFF</span>
+                            <strong id="motionIndicatorTitle"></strong>
                         </div>
                     </div>
                     <button class="secondary-btn" data-go="monitoring">
@@ -4544,8 +4547,8 @@ function setMotionIndicatorState(motionDetected) {
     if (indicator) {
         indicator.dataset.state = motionDetected ? "motion" : "normal";
     }
-    setText("motionIndicatorTitle", motionDetected ? "Motion detected" : "Normal");
-    setText("motionIndicatorText", motionDetected ? "Green light blinks" : "Light OFF");
+    // Keep the normal state icon-only; show a label only when motion is detected.
+    setText("motionIndicatorTitle", motionDetected ? "Motion detected" : "");
 }
 
 function isMotionDetected(reading) {
