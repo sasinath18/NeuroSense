@@ -3358,8 +3358,8 @@
  </section>
 
  <section class="analytics-tab-panel" id="analyticsPanel-trends" data-analytics-panel="trends" hidden>
-  <div class="analytics-panel-heading"><div><div class="eyebrow">SIGNAL TRENDS</div><h2>Measurement trends</h2><p class="muted small">Inspect the saved physiological history for the selected date range.</p></div>
-   <label class="analytics-range-control"><span class="muted small">Trend window</span><select id="analyticsRangeSelect" class="form-control"><option value="1">Last 24 hours</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select></label>
+  <div class="analytics-panel-heading"><div><div class="eyebrow">SIGNAL TRENDS</div><h2>Measurement trends</h2><p class="muted small">Inspect the saved physiological history for the selected date range.</p><p id="analyticsRangeLabel" class="muted small">Last 7 days</p></div>
+   <div class="analytics-trend-controls"><span id="analyticsReadingCount" class="badge">0 readings</span><label class="analytics-range-control"><span class="muted small">Trend window</span><select id="analyticsRangeSelect" class="form-control"><option value="1">Last 24 hours</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select></label></div>
   </div>
   <div class="analytics-summary">
    <article class="card analytics-summary-card"><div class="analytics-summary-top"><span class="analytics-summary-icon heart">♥</span><span class="muted small">Pulse</span></div><div class="muted small">Average heart rate</div><div class="summary-value" id="averageHeartRate">-- BPM</div><p class="muted small">Wearable records</p></article>
