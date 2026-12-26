@@ -99,8 +99,8 @@ jobs:
           PY
           node --check /tmp/neurosense-frontend.js
 
-      - name: Test browser-local FaceScan feature windows
-        run: node --test frontend/tests/face-stress-features.test.mjs
+      - name: Test frontend behaviour and page contracts
+        run: node --test frontend/tests/*.test.mjs
 
       - name: Run backend tests
         run: |

@@ -2530,6 +2530,47 @@
         @media(max-width:1050px){.monitoring-hero{grid-template-columns:1fr}.monitoring-control-panel{align-items:stretch;flex-direction:column}.monitoring-controls{justify-content:flex-start}.monitoring-charts-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
         @media(max-width:760px){.monitoring-page-shell{gap:17px}.monitoring-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.monitoring-summary-list,.monitoring-charts-grid,.monitoring-insights-grid,.monitoring-data-grid{grid-template-columns:1fr}.monitoring-controls{display:grid;grid-template-columns:1fr 1fr}.monitoring-range-control,.monitoring-interval-control{width:100%}.monitoring-save-interval{width:100%;grid-column:1/-1}.monitoring-account-actions{align-items:stretch}.monitoring-account-actions button{width:100%}.monitoring-baseline-tools{align-items:stretch}.monitoring-baseline-tools button{width:100%}}
         @media(max-width:420px){.monitoring-controls{grid-template-columns:1fr}.monitoring-hero-account,.monitoring-insight-card,.monitoring-data-card{padding:14px}}
+
+        /* Analytics page redesign */
+        .analytics-page-shell{display:grid;gap:21px}
+        .analytics-hero{display:flex;align-items:center;justify-content:space-between;gap:20px}
+        .analytics-hero .section-title{margin-top:6px}
+        .analytics-hero .section-subtitle{margin-top:8px;max-width:650px}
+        .analytics-hero-meta{display:flex;align-items:center;gap:11px;max-width:260px;padding:14px 16px;border:1px solid var(--border);border-radius:14px;background:var(--surface)}
+        .analytics-hero-meta strong{font-size:12px}
+        .analytics-hero-meta p{margin-top:4px}
+        .analytics-live-dot{width:10px;height:10px;flex:0 0 10px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px rgba(53,185,139,.12)}
+        .analytics-status-banner{margin:0}
+        .analytics-control-panel{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 18px;border:1px solid var(--border);border-radius:15px;background:var(--surface)}
+        .analytics-control-panel strong{display:block;margin-top:4px;font-size:14px}
+        .analytics-control-panel p{margin-top:4px}
+        .analytics-control-actions{display:flex;align-items:flex-end;gap:10px}
+        .analytics-range-control{display:grid;gap:5px;width:min(190px,100%)}
+        .analytics-range-control .form-control{min-height:42px}
+        .analytics-control-actions button{min-height:42px;white-space:nowrap}
+        .analytics-overview-section,.analytics-chart-section{display:grid;gap:13px}
+        .analytics-section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:14px}
+        .analytics-section-heading h2{font-size:17px;margin-top:3px}
+        .analytics-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:0}
+        .analytics-summary-card{min-width:0;padding:16px;min-height:138px}
+        .analytics-summary-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:11px}
+        .analytics-summary-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:10px;background:var(--surface-2);font-weight:800}
+        .analytics-summary-icon.heart{color:var(--red);background:rgba(225,112,133,.12)}
+        .analytics-summary-icon.hrv{color:var(--accent-hover);background:var(--accent-soft)}
+        .analytics-summary-icon.gsr{color:var(--yellow);background:rgba(231,182,91,.12)}
+        .analytics-summary-icon.recovery{color:var(--green);background:rgba(53,185,139,.12)}
+        .analytics-summary-card .summary-value{font-size:25px;margin-top:7px;line-height:1.15}
+        .analytics-summary-card p{margin-top:5px}
+        .analytics-charts-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+        .analytics-chart-card{min-width:0;padding:17px}
+        .analytics-chart-card .chart-wrap{height:245px}
+        .analytics-events-card{display:grid;gap:13px;padding:18px}
+        .analytics-event-list{display:grid;gap:8px;padding-left:20px;color:var(--text);font-size:12px;line-height:1.6}
+        .analytics-event-list li{padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--surface-2)}
+        .analytics-disclaimer{color:var(--muted);font-size:11px;line-height:1.6;padding-bottom:10px}
+        @media(max-width:1050px){.analytics-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+        @media(max-width:760px){.analytics-hero{align-items:stretch;flex-direction:column}.analytics-hero-meta{max-width:none}.analytics-control-panel{align-items:stretch;flex-direction:column}.analytics-control-actions{display:grid;grid-template-columns:1fr auto}.analytics-range-control{width:100%}.analytics-summary,.analytics-charts-grid{grid-template-columns:1fr}.analytics-chart-card .chart-wrap{height:220px}}
+        @media(max-width:420px){.analytics-control-actions{grid-template-columns:1fr}.analytics-control-actions button{width:100%}.analytics-summary-card,.analytics-chart-card,.analytics-events-card{padding:14px}}
 </style>
 </head>
 
@@ -3076,110 +3117,41 @@
         =============================================== -->
 
         <section id="page-analytics" class="page">
-
-            <div class="page-heading">
-                <div class="eyebrow">Performance overview</div>
-                <h1 class="section-title">Analytics</h1>
-                <p class="section-subtitle">
-                    Explore timestamped physiological readings returned by the NeuroSense backend.
-                </p>
-            </div>
-
-            <div id="analyticsStatusBanner" class="demo-banner" role="status">
-                <span><strong>BACKEND DATA</strong> · <span id="analyticsStatusText">Waiting for authenticated readings.</span></span>
-            </div>
-
-            <div class="analytics-summary">
-
-                <article class="card">
-                    <div class="muted small">Average Heart Rate</div>
-                    <div class="summary-value" id="averageHeartRate">-- BPM</div>
-                </article>
-
-                <article class="card">
-                    <div class="muted small">Average HRV</div>
-                    <div class="summary-value" id="averageHrv">-- ms</div>
-                </article>
-
-                <article class="card">
-                    <div class="muted small">Recorded sessions</div>
-                    <div class="summary-value" id="analyticsSessionCount">0</div>
-                </article>
-
-            </div>
-
-            <div class="analytics-grid">
-
-                <article class="card">
-                    <div class="card-header">
-                        <div>
-                            <h3>Heart Rate History</h3>
-                            <p>Backend wearable history</p>
-                        </div>
-                        <span class="badge" id="analyticsHeartStatus">No data</span>
-                    </div>
-                    <div class="chart-wrap">
-                        <canvas id="analyticsHeartChart"
-                                role="img"
-                                aria-label="Wearable heart rate history chart"></canvas>
-                    </div>
-                </article>
-
-                <article class="card">
-                    <div class="card-header">
-                        <div>
-                            <h3>HRV History</h3>
-                            <p>Backend wearable history</p>
-                        </div>
-                        <span class="badge" id="analyticsHrvStatus">No data</span>
-                    </div>
-                    <div class="chart-wrap">
-                        <canvas id="analyticsHrvChart"
-                                role="img"
-                                aria-label="Wearable HRV history chart"></canvas>
-                    </div>
-                </article>
-
-                <article class="card">
-                    <div class="card-header">
-                        <div>
-                            <h3>GSR raw ADC History</h3>
-                            <p>Backend wearable history</p>
-                        </div>
-                    </div>
-                    <div class="chart-wrap">
-                        <canvas id="analyticsGsrChart"
-                                role="img"
-                                aria-label="Wearable GSR raw ADC history chart"></canvas>
-                    </div>
-                </article>
-
-                
-
-                <article class="card">
-                    <div class="card-header">
-                        <div>
-                            <h3>Skin Temperature History</h3>
-                            <p>Backend wearable history · surface temperature</p>
-                        </div>
-                    </div>
-                    <div class="chart-wrap">
-                        <canvas id="analyticsTempChart"
-                                role="img"
-                                aria-label="Wearable skin temperature history chart"></canvas>
-                    </div>
-                </article>
-
-            </div>
-
-            <div class="analytics-grid" style="margin-top:17px;grid-template-columns:1fr">
-                <article class="card">
-                    <div class="card-header"><div><h3>High-stress Events</h3><p>Experimental model event history</p></div><span class="badge" id="highStressCountBadge">0 events</span></div>
-                    <ul id="highStressEventList" class="muted small" style="padding-left:20px"><li>No high-stress events recorded.</li></ul>
-                </article>
-            </div>
-
-        </section>
+<div class="analytics-page-shell">
+ <header class="analytics-hero">
+  <div><div class="eyebrow">YOUR DATA, MADE CLEAR</div><h1 class="section-title">Analytics</h1><p class="section-subtitle">Explore your recorded physiological trends and review changes across a selected time range.</p></div>
+  <div class="analytics-hero-meta"><span class="analytics-live-dot" aria-hidden="true"></span><div><strong>Connected data view</strong><p class="muted small">Values come from your NeuroSense account records.</p></div></div>
+ </header>
+ <div id="analyticsStatusBanner" class="demo-banner analytics-status-banner" role="status"><span><strong>BACKEND DATA</strong> · <span id="analyticsStatusText">Waiting for authenticated readings.</span></span></div>
+ <section class="analytics-control-panel" aria-label="Analytics filters">
+  <div><div class="eyebrow">DATE RANGE</div><strong>Choose the period to analyse</strong><p id="analyticsRangeLabel" class="muted small">Last 7 days</p></div>
+  <div class="analytics-control-actions">
+   <label class="analytics-range-control"><span class="muted small">Show data from</span><select id="analyticsRangeSelect" class="form-control"><option value="1">Last 24 hours</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select></label>
+   <button id="analyticsRefreshBtn" class="secondary-btn" type="button">Refresh data</button>
+  </div>
+ </section>
+ <section class="analytics-overview-section" aria-label="Analytics summary">
+  <div class="analytics-section-heading"><div><div class="eyebrow">SUMMARY</div><h2>At a glance</h2></div><span id="analyticsReadingCount" class="badge">0 readings</span></div>
+  <div class="analytics-summary">
+   <article class="card analytics-summary-card"><div class="analytics-summary-top"><span class="analytics-summary-icon heart">♥</span><span class="muted small">Pulse</span></div><div class="muted small">Average heart rate</div><div class="summary-value" id="averageHeartRate">-- BPM</div><p class="muted small">From recorded wearable samples</p></article>
+   <article class="card analytics-summary-card"><div class="analytics-summary-top"><span class="analytics-summary-icon hrv">⌁</span><span class="muted small">Variability</span></div><div class="muted small">Average HRV</div><div class="summary-value" id="averageHrv">-- ms</div><p class="muted small">Pulse-interval estimate</p></article>
+   <article class="card analytics-summary-card"><div class="analytics-summary-top"><span class="analytics-summary-icon gsr">≈</span><span class="muted small">Electrodermal</span></div><div class="muted small">Average GSR</div><div class="summary-value" id="averageGsr">-- raw</div><p class="muted small">Raw ADC count · not µS</p></article>
+   <article class="card analytics-summary-card"><div class="analytics-summary-top"><span class="analytics-summary-icon recovery">↗</span><span class="muted small">Wellness</span></div><div class="muted small">Recorded sessions</div><div class="summary-value" id="analyticsSessionCount">0</div><p class="muted small">Recovery sessions in this period</p></article>
+  </div>
+ </section>
+ <section class="analytics-chart-section" aria-label="Physiological history charts">
+  <div class="analytics-section-heading"><div><div class="eyebrow">PHYSIOLOGICAL TRENDS</div><h2>Signal history</h2><p class="muted small">Charts update when you change the selected date range.</p></div><span id="analyticsLastUpdated" class="muted small">No readings yet</span></div>
+  <div class="analytics-charts-grid">
+   <article class="card analytics-chart-card"><div class="card-header"><div><h3>Heart rate</h3><p>Beats per minute</p></div><span class="badge" id="analyticsHeartStatus">No data</span></div><div class="chart-wrap"><canvas id="analyticsHeartChart" role="img" aria-label="Wearable heart rate history chart"></canvas></div></article>
+   <article class="card analytics-chart-card"><div class="card-header"><div><h3>Heart-rate variability</h3><p>Milliseconds · derived from pulse intervals</p></div><span class="badge" id="analyticsHrvStatus">No data</span></div><div class="chart-wrap"><canvas id="analyticsHrvChart" role="img" aria-label="Wearable HRV history chart"></canvas></div></article>
+   <article class="card analytics-chart-card"><div class="card-header"><div><h3>GSR history</h3><p>Raw ADC counts · not calibrated conductance</p></div><span class="badge" id="analyticsGsrStatus">No data</span></div><div class="chart-wrap"><canvas id="analyticsGsrChart" role="img" aria-label="Wearable GSR raw ADC history chart"></canvas></div></article>
+   <article class="card analytics-chart-card"><div class="card-header"><div><h3>Skin temperature</h3><p>Surface temperature · not core body temperature</p></div><span class="badge" id="analyticsTempStatus">No data</span></div><div class="chart-wrap"><canvas id="analyticsTempChart" role="img" aria-label="Wearable skin temperature history chart"></canvas></div></article>
+  </div>
+ </section>
+ <section class="card analytics-events-card"><div class="analytics-section-heading"><div><div class="eyebrow">EVENT REVIEW</div><h2>Elevated-stress events</h2><p class="muted small">Experimental model event history — not a clinical assessment.</p></div><span class="badge" id="highStressCountBadge">0 events</span></div><ul id="highStressEventList" class="analytics-event-list"><li>No high-stress events recorded.</li></ul></section>
+ <p class="analytics-disclaimer">NeuroSense analytics are experimental wellness information. GSR values are raw ADC counts until calibrated; HRV is pulse-interval-derived; skin temperature is a surface measurement. These trends are not medical diagnoses.</p>
+</div>
+</section>
 
 
         <!-- ==============================================
@@ -3962,6 +3934,8 @@ let monitoringBlinkSummaries = [];
 let monitoringSummaries = [];
 let personalMonitoringProfile = null;
 let monitoringRangeDays = 7;
+let analyticsRangeDays = 7;
+let analyticsEvents = [];
 let monitoringIntervalValue = 10;
 let monitoringIntervalUnit = "minutes";
 
@@ -5481,13 +5455,20 @@ function renderBaselineStatus(payload) {
 }
 
 function renderAnalyticsRecords(summaryPayload, eventPayload) {
-    const events = Array.isArray(eventPayload?.events) ? eventPayload.events : [];
+    const incoming = Array.isArray(eventPayload?.events) ? eventPayload.events : analyticsEvents;
+    analyticsEvents = incoming;
+    const cutoff = Date.now() - analyticsRangeDays * 24 * 60 * 60 * 1000;
+    const events = analyticsEvents.filter(item => {
+        if (!item.occurred_at) return true;
+        const timestamp = new Date(item.occurred_at).getTime();
+        return Number.isFinite(timestamp) && timestamp >= cutoff;
+    });
     $("highStressCountBadge").textContent = events.length + " events";
     const el = $("highStressEventList");
     el.replaceChildren();
     if (!events.length) {
         const li = document.createElement("li");
-        li.textContent = "No high-stress events recorded.";
+        li.textContent = "No high-stress events in this period.";
         el.appendChild(li);
     }
     events.forEach(item => {
@@ -6022,8 +6003,30 @@ function chartSeriesForField(field) {
     };
 }
 
+function analyticsReadingsForField(field) {
+    const cutoff = Date.now() - analyticsRangeDays * 24 * 60 * 60 * 1000;
+    return readingsForField(field).filter(reading => {
+        const timestamp = new Date(reading.timestamp).getTime();
+        return Number.isFinite(timestamp) && timestamp >= cutoff;
+    });
+}
+
+function analyticsChartSeriesForField(field) {
+    const rows = analyticsReadingsForField(field);
+    return {
+        data: rows.map(row => Number(row[field])),
+        labels: rows.map(row => {
+            const date = new Date(row.timestamp);
+            return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString([], {
+                month: "short",
+                day: "numeric"
+            }) + " " + date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        })
+    };
+}
+
 function averageForField(field) {
-    const values = readingsForField(field).map(row => Number(row[field]));
+    const values = analyticsReadingsForField(field).map(row => Number(row[field]));
     if (!values.length) return null;
     return values.reduce((total, value) => total + value, 0) / values.length;
 }
@@ -6031,26 +6034,67 @@ function averageForField(field) {
 function updateAnalyticsSummaries() {
     const averageHr = averageForField("heart_rate_bpm");
     const averageHrv = averageForField("hrv_ms");
+    const averageGsr = averageForField("gsr_raw");
+    const cutoff = Date.now() - analyticsRangeDays * 24 * 60 * 60 * 1000;
+    const periodReadings = sensorHistory.filter(reading => {
+        const timestamp = new Date(reading.timestamp).getTime();
+        return Number.isFinite(timestamp) && timestamp >= cutoff;
+    });
+    const sessions = hasRemoteRecoveryHistory ? apiRecoveryHistory : recoverySessions;
+    const periodSessions = sessions.filter(item => {
+        const rawDate = item.completedAt || item.completed_at || item.startedAt || item.started_at;
+        if (!rawDate) return false;
+        const timestamp = new Date(rawDate).getTime();
+        return Number.isFinite(timestamp) && timestamp >= cutoff;
+    });
+    const latest = [...periodReadings].sort((a,b) =>
+        new Date(b.timestamp) - new Date(a.timestamp)
+    )[0];
 
-    setText(
-        "averageHeartRate",
-        averageHr === null ? "-- BPM" : `${averageHr.toFixed(1)} BPM`
-    );
-    setText(
-        "averageHrv",
-        averageHrv === null ? "-- ms" : `${averageHrv.toFixed(1)} ms`
-    );
-    setText(
-        "analyticsSessionCount",
-        String(hasRemoteRecoveryHistory ? apiRecoveryHistory.length : recoverySessions.length)
-    );
+    setText("averageHeartRate", averageHr === null ? "-- BPM" : `${averageHr.toFixed(1)} BPM`);
+    setText("averageHrv", averageHrv === null ? "-- ms" : `${averageHrv.toFixed(1)} ms`);
+    setText("averageGsr", averageGsr === null ? "-- raw" : `${averageGsr.toFixed(0)} raw`);
+    setText("analyticsSessionCount", String(periodSessions.length));
+    setText("analyticsReadingCount", periodReadings.length + " readings");
+    setText("analyticsRangeLabel", analyticsRangeDays === 1 ? "Last 24 hours" : `Last ${analyticsRangeDays} days`);
+    setText("analyticsLastUpdated", latest?.timestamp ? "Latest · " + formatReadingTime(latest.timestamp) : "No readings in this period");
     setText(
         "analyticsStatusText",
-        sensorHistory.length
-            ? `${sensorHistory.length} wearable readings loaded.`
-            : "No authenticated wearable readings are available yet."
+        periodReadings.length
+            ? `${periodReadings.length} wearable readings in the selected period.`
+            : "No authenticated wearable readings are available in this period."
     );
 }
+
+function drawAnalyticsCharts() {
+    const heart = analyticsChartSeriesForField("heart_rate_bpm");
+    const hrv = analyticsChartSeriesForField("hrv_ms");
+    const gsr = analyticsChartSeriesForField("gsr_raw");
+    const temperature = analyticsChartSeriesForField("skin_temperature_c");
+
+    drawLineChart("analyticsHeartChart", [{ data: heart.data }], { labels: heart.labels });
+    drawLineChart("analyticsHrvChart", [{ data: hrv.data }], { labels: hrv.labels });
+    drawLineChart("analyticsGsrChart", [{ data: gsr.data }], { labels: gsr.labels });
+    drawLineChart("analyticsTempChart", [{ data: temperature.data }], { labels: temperature.labels, decimals: 1 });
+
+    setText("analyticsHeartStatus", heart.data.length ? heart.data.length + " readings" : "No data");
+    setText("analyticsHrvStatus", hrv.data.length ? hrv.data.length + " readings" : "No data");
+    setText("analyticsGsrStatus", gsr.data.length ? gsr.data.length + " readings" : "No data");
+    setText("analyticsTempStatus", temperature.data.length ? temperature.data.length + " readings" : "No data");
+}
+
+$("analyticsRangeSelect").addEventListener("change", event => {
+    const nextRange = Number(event.target.value);
+    if (![1, 7, 30].includes(nextRange)) return;
+    analyticsRangeDays = nextRange;
+    updateAnalyticsSummaries();
+    drawAnalyticsCharts();
+    renderAnalyticsRecords(null, { events: analyticsEvents });
+});
+
+$("analyticsRefreshBtn").addEventListener("click", () => {
+    refreshBackendData();
+});
 
 
 function cssVariable(name) {
@@ -6245,29 +6289,12 @@ function drawAllCharts() {
         { data: hrv.data }
     ], { labels: hrv.labels });
 
-    drawLineChart("analyticsHeartChart", [
-        { data: heart.data }
-    ], { labels: heart.labels });
-
-    drawLineChart("analyticsHrvChart", [
-        { data: hrv.data }
-    ], { labels: hrv.labels });
-
-    drawLineChart("analyticsGsrChart", [
-        { data: gsr.data }
-    ], { labels: gsr.labels });
-
-    drawLineChart("analyticsTempChart", [
-        { data: temperature.data }
-    ], { labels: temperature.labels, decimals: 1 });
+    drawAnalyticsCharts();
 
     const hasHeart = heart.data.length > 0;
     const hasHrv = hrv.data.length > 0;
-
     setText("heartChartStatus", hasHeart ? `${heart.data.length} readings` : "Waiting for data");
     setText("hrvChartStatus", hasHrv ? `${hrv.data.length} readings` : "Waiting for data");
-    setText("analyticsHeartStatus", hasHeart ? `${heart.data.length} readings` : "No data");
-    setText("analyticsHrvStatus", hasHrv ? `${hrv.data.length} readings` : "No data");
 }
 
 
