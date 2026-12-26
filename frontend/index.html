@@ -748,6 +748,14 @@
             margin-bottom: 21px;
         }
 
+        .dashboard-heading-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
         .metric-grid {
             display: grid;
             grid-template-columns: repeat(4, minmax(0,1fr));
@@ -2656,9 +2664,15 @@
                     </p>
                 </div>
 
-                <button class="secondary-btn" data-go="monitoring">
-                    Open My Monitoring →
-                </button>
+                <div class="dashboard-heading-actions">
+                    <span id="motionDetectionStatus" class="badge">
+                        <span class="dot yellow"></span>
+                        Motion detection · Waiting for ESP32
+                    </span>
+                    <button class="secondary-btn" data-go="monitoring">
+                        Open My Monitoring →
+                    </button>
+                </div>
 
             </div>
 
@@ -4451,6 +4465,13 @@ function updateMotionSensorDisplay(reading) {
         if (valid) hasMotionData = true;
         setText(elementId, valid ? Number(value).toFixed(decimals) : "--");
     });
+
+    const status = $("motionDetectionStatus");
+    if (status) {
+        status.innerHTML = hasMotionData
+            ? '<span class="dot green"></span> Motion data received'
+            : '<span class="dot yellow"></span> Motion detection · Waiting for ESP32';
+    }
 
     if (!hasMotionData) {
         setText(
