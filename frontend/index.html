@@ -2358,7 +2358,36 @@
             .monitoring-account-actions { align-items: flex-start; flex-direction: column; }
         }
 
-    </style>
+    
+        .monitoring-baseline-tools {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            flex-wrap: wrap;
+            padding: 12px 0;
+            margin: 8px 0 12px;
+            border-top: 1px solid var(--border);
+            border-bottom: 1px solid var(--border);
+        }
+        .monitoring-baseline-copy {
+            display: grid;
+            gap: 5px;
+            min-width: 0;
+        }
+        .monitoring-baseline-tools button {
+            flex: 0 0 auto;
+        }
+        @media (max-width: 600px) {
+            .monitoring-baseline-tools {
+                align-items: stretch;
+            }
+            .monitoring-baseline-tools button {
+                width: 100%;
+            }
+        }
+
+</style>
 </head>
 
 <body>
@@ -2878,60 +2907,10 @@
 
                     
 
-                    <article class="card" style="margin-top:17px">
-                        <div class="card-header"><div><h3>Personal Baseline</h3><p>Calibrate from recent wearable readings</p></div><span class="badge" id="baselineStatusBadge">Not calibrated</span></div>
-                        <p id="baselineStatusText" class="muted small">At least 10 good/moderate wearable readings from the last 10 minutes are required.</p>
-                        <p id="baselineCalibratedAt" class="muted small">No calibration recorded.</p>
-                        <button id="calibrateBaselineBtn" class="secondary-btn" type="button">Calibrate baseline · last 10 minutes</button>
-                    </article>
-                    <article class="card" style="margin-top:17px">
-                        <div class="card-header"><div><h3>Personal Stress Learning</h3><p>Build a reference from your own readings</p></div><span class="badge" id="personalLearningBadge">Collecting</span></div>
-                        <p id="personalLearningStatus" class="muted small">Collect reliable wearable readings across at least two different days.</p>
-                        <p id="personalLearningDetails" class="muted small">Three days are recommended before considering the personal reference stable.</p>
-                        <p id="personalBlinkLearningDetails" class="muted small">Camera blink reference: awaiting completed camera scans.</p>
-                    </article>
+                    
+                    
 
-                    <article class="card" style="margin-top:17px">
-
-                        <div class="card-header">
-                            <div>
-                                <h3>Quick Actions</h3>
-                                <p>Wellness features</p>
-                            </div>
-                        </div>
-
-                        <div class="quick-actions">
-
-                            <button class="quick-action"
-                                    data-go="recovery">
-                                <span class="action-symbol">◎</span>
-                                <span>
-                                    <strong>Guided breathing</strong>
-                                    <small>Start a breathing session</small>
-                                </span>
-                            </button>
-
-                            <button class="quick-action"
-                                    data-go="face">
-                                <span class="action-symbol">◉</span>
-                                <span>
-                                    <strong>Face Scan</strong>
-                                    <small>Optional camera preview</small>
-                                </span>
-                            </button>
-
-                            <button class="quick-action"
-                                    data-go="history">
-                                <span class="action-symbol">◷</span>
-                                <span>
-                                    <strong>Recovery history</strong>
-                                    <small>Review completed sessions</small>
-                                </span>
-                            </button>
-
-                        </div>
-
-                    </article>
+                    
 
                 </div>
 
@@ -3111,6 +3090,14 @@
                     <div class="card-header">
                         <div><h3>Personal Stress Reference</h3><p>Recent baseline-learning progress</p></div>
                         <span class="badge" id="monitorLearningBadge">Collecting</span>
+                    </div>
+                    <div class="monitoring-baseline-tools">
+                        <div class="monitoring-baseline-copy">
+                            <span class="badge" id="baselineStatusBadge">Not calibrated</span>
+                            <p id="baselineStatusText" class="muted small">At least 10 good/moderate wearable readings from the last 10 minutes are required.</p>
+                            <p id="baselineCalibratedAt" class="muted small">No calibration recorded.</p>
+                        </div>
+                        <button id="calibrateBaselineBtn" class="secondary-btn" type="button">Calibrate baseline · last 10 minutes</button>
                     </div>
                     <div class="monitoring-learning-stat">
                         <strong id="monitorLearningDays">0 / 3</strong>
