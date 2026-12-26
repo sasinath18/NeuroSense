@@ -741,9 +741,9 @@
 
         .dashboard-heading-row {
             display: flex;
-            justify-content: space-between;
+            justify-content: flex-start;
             align-items: flex-end;
-            gap: 15px;
+            gap: 24px;
             flex-wrap: wrap;
             margin-bottom: 21px;
         }
@@ -2772,23 +2772,7 @@
                     <div id="temperatureFoot" class="metric-foot">No wearable reading yet</div>
                 </article>
 
-                <article class="card metric-card motion-card">
-                    <div class="metric-top">
-                        <span class="muted small">Motion Sensor · MPU6050</span>
-                        <span class="metric-icon">⌁</span>
-                    </div>
-                    <div class="motion-axis-grid">
-                        <div><span>Accel X</span><strong id="motionAccelXValue">--</strong><small> g</small></div>
-                        <div><span>Accel Y</span><strong id="motionAccelYValue">--</strong><small> g</small></div>
-                        <div><span>Accel Z</span><strong id="motionAccelZValue">--</strong><small> g</small></div>
-                        <div><span>Gyro X</span><strong id="motionGyroXValue">--</strong><small> °/s</small></div>
-                        <div><span>Gyro Y</span><strong id="motionGyroYValue">--</strong><small> °/s</small></div>
-                        <div><span>Gyro Z</span><strong id="motionGyroZValue">--</strong><small> °/s</small></div>
-                    </div>
-                    <div id="motionSensorFoot" class="metric-foot">
-                        No MPU6050 data received yet.
-                    </div>
-                </article>
+                
 
             </div>
 
