@@ -2472,64 +2472,54 @@
         }
 
 
-        .monitoring-page-shell{display:grid;gap:22px}
-        .monitoring-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(310px,.82fr);align-items:stretch;gap:18px}
-        .monitoring-hero-copy{padding:8px 2px;align-self:center}
-        .monitoring-hero-copy .section-title{margin-top:7px}
-        .monitoring-hero-copy .section-subtitle{max-width:650px;margin-top:9px}
-        .monitoring-hero-account{display:grid;gap:14px;padding:17px;border:1px solid var(--border);border-radius:16px;background:linear-gradient(135deg,var(--surface),var(--surface-2));min-width:0}
-        .monitoring-account-main{display:flex;align-items:center;gap:13px;min-width:0}
-        .monitoring-account-mark{display:grid;place-items:center;flex:0 0 46px;width:46px;height:46px;border-radius:14px;background:var(--accent-soft);color:var(--accent-hover);font-size:19px;font-weight:800}
-        .monitoring-account-details h2{font-size:16px;margin-top:3px}
-        .monitoring-account-details p{margin-top:3px;overflow-wrap:anywhere}
-        .monitoring-account-actions{display:flex;align-items:center;justify-content:space-between;flex-direction:row;flex-wrap:wrap;gap:10px}
-        .monitoring-uid-details{margin-top:7px;font-size:11px}
-        .monitoring-uid-details summary{color:var(--muted);cursor:pointer}
-        .monitoring-uid-line{margin-top:5px}
-        .monitoring-control-panel{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:17px 18px;border:1px solid var(--border);border-radius:15px;background:var(--surface)}
-        .monitoring-control-intro{display:flex;align-items:center;gap:12px;min-width:220px}
-        .monitoring-control-intro strong{font-size:14px}
-        .monitoring-control-intro p{margin-top:4px}
-        .monitoring-control-icon{display:grid;place-items:center;width:40px;height:40px;flex:0 0 40px;border-radius:12px;background:var(--accent-soft);color:var(--accent-hover);font-size:21px}
-        .monitoring-controls{align-items:flex-end}
-        .monitoring-control-panel .form-control{min-height:42px}
-        .monitoring-save-interval{min-height:42px;white-space:nowrap}
-        .monitoring-overview-section{display:grid;gap:12px}
-        .monitoring-section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:14px}
-        .monitoring-section-heading h2,.monitoring-panel-heading h2{font-size:17px;margin-top:3px}
-        .monitoring-section-note{color:var(--muted);font-size:11px}
-        .monitoring-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:0}
-        .monitoring-metric-card{min-height:132px;padding:16px}
-        .monitoring-metric-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
-        .monitoring-metric-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:10px;background:var(--surface-2);color:var(--accent-hover);font-size:14px;font-weight:800}
-        .monitoring-metric-icon.heart{color:var(--red);background:rgba(225,112,133,.12)}
-        .monitoring-metric-icon.stress{color:var(--yellow);background:rgba(231,182,91,.12)}
-        .monitoring-metric-icon.recovery{color:var(--green);background:rgba(53,185,139,.12)}
-        .monitoring-metric-icon.face{color:var(--accent-hover);background:var(--accent-soft)}
-        .monitoring-metric-value{margin-top:5px;font-size:29px;line-height:1.1}
-        .monitoring-summary-card{display:grid;gap:14px;margin:0}
-        .monitoring-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:14px}
-        .monitoring-summary-list{grid-template-columns:repeat(2,minmax(0,1fr))}
-        .monitoring-summary-row{padding:14px;border-radius:12px}
-        .monitoring-chart-section{display:grid;gap:13px}
-        .monitoring-charts-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-        .monitoring-chart-card{min-width:0;padding:17px}
-        .monitoring-chart-card .chart-wrap{height:220px}
-        .monitoring-insights-grid,.monitoring-data-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:stretch}
-        .monitoring-insight-card,.monitoring-data-card{min-width:0;padding:18px}
-        .monitoring-insight-card{display:grid;align-content:start;gap:14px}
-        .monitoring-baseline-tools{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:13px;background:var(--surface-2);border:1px solid var(--border);border-radius:12px}
-        .monitoring-baseline-copy{min-width:0;display:grid;gap:5px}
-        .monitoring-learning-stat{margin:0}
-        .monitoring-progress-track{margin:9px 0}
-        .monitoring-data-card{overflow:hidden}
-        .monitoring-data-card .monitoring-panel-heading{margin-bottom:14px}
-        .monitoring-table-wrap{max-width:100%;overflow-x:auto}
-        .monitoring-disclaimer{color:var(--muted);font-size:11px;line-height:1.6;padding:2px 1px 10px}
-        @media(min-width:1450px){.monitoring-charts-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-        @media(max-width:1050px){.monitoring-hero{grid-template-columns:1fr}.monitoring-control-panel{align-items:stretch;flex-direction:column}.monitoring-controls{justify-content:flex-start}.monitoring-charts-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-        @media(max-width:760px){.monitoring-page-shell{gap:17px}.monitoring-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.monitoring-summary-list,.monitoring-charts-grid,.monitoring-insights-grid,.monitoring-data-grid{grid-template-columns:1fr}.monitoring-controls{display:grid;grid-template-columns:1fr 1fr}.monitoring-range-control,.monitoring-interval-control{width:100%}.monitoring-save-interval{width:100%;grid-column:1/-1}.monitoring-account-actions{align-items:stretch}.monitoring-account-actions button{width:100%}.monitoring-baseline-tools{align-items:stretch}.monitoring-baseline-tools button{width:100%}}
-        @media(max-width:420px){.monitoring-controls{grid-template-columns:1fr}.monitoring-hero-account,.monitoring-insight-card,.monitoring-data-card{padding:14px}}
+        .monitoring-page-shell{display:grid;gap:20px}
+        .monitoring-page-header{display:grid;gap:5px;padding:2px 1px}
+        .monitoring-page-header .section-title{margin-top:3px}
+        .monitoring-control-panel{display:flex;align-items:flex-end;gap:18px;padding:18px 20px;border:1px solid var(--border);border-radius:15px;background:var(--surface)}
+        .monitoring-control-panel .monitoring-controls{display:flex;align-items:flex-end;gap:12px;flex:1;flex-wrap:wrap}
+        .monitoring-control-panel label{display:grid;gap:7px;min-width:180px;color:var(--muted);font-size:12px}
+        .monitoring-control-panel .monitoring-range-control{flex:1 1 220px}
+        .monitoring-control-panel .monitoring-interval-control{flex:0 1 330px}
+        .monitoring-control-panel .form-control{min-height:44px}
+        .monitoring-control-panel .monitoring-interval-fields{display:grid;grid-template-columns:minmax(90px,.72fr) minmax(130px,1fr);gap:9px}
+        .monitoring-control-panel .monitoring-save-interval{min-height:44px;white-space:nowrap}
+        .monitoring-latest-section,.monitoring-live-chart-section{display:grid;gap:12px}
+        .monitoring-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+        .monitoring-section-heading h2{font-size:17px;margin-top:3px}
+        .monitoring-latest-card,.monitoring-live-chart-card{min-width:0;padding:16px 18px;border:1px solid var(--border);border-radius:15px;background:var(--surface)}
+        .monitoring-latest-table-wrap{width:100%;overflow-x:auto}
+        .monitoring-latest-table{width:100%;min-width:620px;border-collapse:collapse}
+        .monitoring-latest-table th,.monitoring-latest-table td{padding:14px 12px;border-bottom:1px solid var(--border);text-align:left;vertical-align:middle}
+        .monitoring-latest-table th{color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.035em;text-transform:uppercase}
+        .monitoring-latest-table tbody tr:last-child td{border-bottom:0}
+        .monitoring-latest-table td:first-child{width:25%}
+        .monitoring-measurement-name{display:flex;align-items:center;gap:10px;font-weight:750}
+        .monitoring-measurement-dot{width:9px;height:9px;flex:0 0 9px;border-radius:50%}
+        .monitoring-measurement-subtitle{display:block;margin:3px 0 0 19px;color:var(--muted);font-size:11px;font-weight:400}
+        .monitoring-latest-value{font-weight:650;font-variant-numeric:tabular-nums}
+        .monitoring-latest-time{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+        .monitoring-live-chart-card{display:grid;gap:12px}
+        .monitoring-live-chart-legend{display:flex;flex-wrap:wrap;gap:10px 18px;padding:0 2px}
+        .monitoring-live-chart-legend-item{display:inline-flex;align-items:center;gap:7px;color:var(--text);font-size:11px;font-weight:650}
+        .monitoring-live-chart-legend-line{width:19px;height:3px;border-radius:4px}
+        .monitoring-live-chart-wrap{position:relative;width:100%;height:540px;min-height:430px}
+        .monitoring-live-chart-wrap canvas{display:block;width:100%;height:100%}
+        .monitoring-live-chart-note{margin:0 2px;color:var(--muted);font-size:11px;line-height:1.6}
+        @media(max-width:760px){
+            .monitoring-page-shell{gap:16px}
+            .monitoring-control-panel{padding:14px;align-items:stretch}
+            .monitoring-control-panel .monitoring-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:11px}
+            .monitoring-control-panel .monitoring-range-control,.monitoring-control-panel .monitoring-interval-control{min-width:0;width:100%}
+            .monitoring-control-panel .monitoring-save-interval{width:100%;grid-column:1/-1}
+            .monitoring-control-panel .monitoring-interval-fields{grid-template-columns:minmax(0,.7fr) minmax(0,1fr)}
+            .monitoring-latest-card,.monitoring-live-chart-card{padding:12px}
+            .monitoring-live-chart-wrap{height:490px;min-height:430px}
+        }
+        @media(max-width:420px){
+            .monitoring-control-panel .monitoring-controls{grid-template-columns:1fr}
+            .monitoring-live-chart-wrap{height:460px;min-height:410px}
+            .monitoring-live-chart-legend{gap:9px 12px}
+        }
 
         /* Analytics page redesign */
         .analytics-page-shell{display:grid;gap:21px}
@@ -3064,57 +3054,77 @@
         =============================================== -->
 
         <section id="page-monitoring" class="page">
-<div class="monitoring-page-shell">
-<header class="monitoring-hero">
- <div class="monitoring-hero-copy"><div class="eyebrow">YOUR PERSONAL SIGNALS</div><h1 class="section-title">My Monitoring</h1><p class="section-subtitle">Your wearable readings, personal references and recovery activity — together in one private view.</p></div>
- <div class="monitoring-hero-account">
-  <div class="monitoring-account-main"><div class="monitoring-account-mark">N</div><div class="monitoring-account-details"><div class="eyebrow">SIGNED-IN ACCOUNT</div><h2 id="monitorAccountName">Sign in required</h2><p id="monitorAccountEmail" class="muted small">Private records are available after Google Sign-In.</p><details class="monitoring-uid-details"><summary>Account reference</summary><div class="monitoring-uid-line"><span class="muted small">Google UID</span><code id="monitorAccountUid">Not authenticated</code></div></details></div></div>
-  <div class="monitoring-account-actions"><span class="badge" id="monitorAccountStatus">Waiting for sign-in</span><button class="secondary-btn" id="monitorRefreshBtn" type="button">Refresh records</button></div>
- </div>
-</header>
-<section class="monitoring-control-panel" aria-label="Monitoring controls">
- <div class="monitoring-control-intro"><div class="monitoring-control-icon" aria-hidden="true">◷</div><div><strong>Monitoring settings</strong><p class="muted small">Choose the history window and how often summaries are saved.</p></div></div>
- <div class="monitoring-controls">
-  <label class="monitoring-range-control"><span class="muted small">History range</span><select id="monitorRangeSelect" class="form-control"><option value="1">Last 24 hours</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select></label>
-  <div class="monitoring-interval-control"><label for="monitorIntervalValue" class="muted small">Save summary every</label><div class="monitoring-interval-fields"><input id="monitorIntervalValue" class="form-control" type="number" min="1" max="86400" step="1" value="10" inputmode="numeric" aria-label="Monitoring interval value"><select id="monitorIntervalUnit" class="form-control" aria-label="Monitoring interval unit"><option value="seconds">Seconds</option><option value="minutes" selected>Minutes</option><option value="hours">Hours</option></select></div></div>
-  <button id="saveMonitoringIntervalBtn" class="primary-btn monitoring-save-interval" type="button">Save interval</button>
- </div>
-</section>
-<section class="monitoring-overview-section" aria-label="Monitoring overview">
- <div class="monitoring-section-heading"><div><div class="eyebrow">AT A GLANCE</div><h2>Activity overview</h2></div><span class="monitoring-section-note">Selected history range</span></div>
- <div class="monitoring-metrics">
-  <article class="card monitoring-metric-card"><div class="monitoring-metric-top"><span class="monitoring-metric-icon heart" aria-hidden="true">♥</span><span class="muted small">Wearable</span></div><div class="muted small">Sensor readings</div><strong id="monitorReadingCount" class="monitoring-metric-value">0</strong><p id="monitorReadingFoot" class="muted small">No readings in this period</p></article>
-  <article class="card monitoring-metric-card"><div class="monitoring-metric-top"><span class="monitoring-metric-icon stress" aria-hidden="true">◉</span><span class="muted small">Experimental</span></div><div class="muted small">Elevated stress events</div><strong id="monitorStressCount" class="monitoring-metric-value">0</strong><p class="muted small">Model-generated event records</p></article>
-  <article class="card monitoring-metric-card"><div class="monitoring-metric-top"><span class="monitoring-metric-icon recovery" aria-hidden="true">↗</span><span class="muted small">Wellness</span></div><div class="muted small">Recovery sessions</div><strong id="monitorRecoveryCount" class="monitoring-metric-value">0</strong><p class="muted small">Completed and recorded sessions</p></article>
-  <article class="card monitoring-metric-card"><div class="monitoring-metric-top"><span class="monitoring-metric-icon face" aria-hidden="true">◎</span><span class="muted small">Camera</span></div><div class="muted small">Face-scan summaries</div><strong id="monitorBlinkCount" class="monitoring-metric-value">0</strong><p class="muted small">Saved blink summaries</p></article>
- </div>
-</section>
-<section class="card monitoring-summary-card"><div class="monitoring-panel-heading"><div><div class="eyebrow">SAVED PERIODS</div><h2>Monitoring summaries</h2><p class="muted small">Sensor summaries recorded using your selected interval.</p></div><span class="badge" id="monitorSummaryCountBadge">0 periods</span></div><div id="monitorSummaryList" class="monitoring-summary-list"><p class="muted small">Your completed monitoring intervals will appear here.</p></div></section>
-<section class="monitoring-chart-section" aria-label="Wearable and face trends"><div class="monitoring-section-heading"><div><div class="eyebrow">YOUR TRENDS</div><h2>Signal history</h2><p class="muted small">Account-specific readings from the selected time range.</p></div></div>
- <div class="monitoring-charts-grid">
-  <article class="card monitoring-chart-card"><div class="card-header"><div><h3>Heart rate</h3><p>Beats per minute</p></div><span class="badge" id="monitorHeartBadge">No data</span></div><div class="chart-wrap"><canvas id="monitorHeartChart" role="img" aria-label="My heart rate history"></canvas></div></article>
-  <article class="card monitoring-chart-card"><div class="card-header"><div><h3>Heart-rate variability</h3><p>Pulse-interval variability · ms</p></div><span class="badge" id="monitorHrvBadge">No data</span></div><div class="chart-wrap"><canvas id="monitorHrvChart" role="img" aria-label="My HRV history"></canvas></div></article>
-  <article class="card monitoring-chart-card"><div class="card-header"><div><h3>GSR history</h3><p>Raw ADC readings · not calibrated conductance</p></div><span class="badge" id="monitorGsrBadge">No data</span></div><div class="chart-wrap"><canvas id="monitorGsrChart" role="img" aria-label="My GSR history"></canvas></div></article>
-  <article class="card monitoring-chart-card"><div class="card-header"><div><h3>Blink-rate trend</h3><p>Browser-computed face-scan summaries</p></div><span class="badge" id="monitorBlinkBadge">No data</span></div><div class="chart-wrap"><canvas id="monitorBlinkChart" role="img" aria-label="My blink rate history"></canvas></div></article>
-  <article class="card monitoring-chart-card"><div class="card-header"><div><h3>Acceleration history</h3><p>MPU6050 X/Y/Z · g</p></div><span class="badge" id="monitorAccelBadge">No data</span></div><div class="chart-wrap"><canvas id="monitorAccelChart" role="img" aria-label="MPU6050 acceleration history across X, Y and Z axes"></canvas></div><div class="motion-chart-legend"><span class="motion-chart-key">X axis</span><span class="motion-chart-key axis-y">Y axis</span><span class="motion-chart-key axis-z">Z axis</span></div></article>
-  <article class="card monitoring-chart-card"><div class="card-header"><div><h3>Gyroscope history</h3><p>MPU6050 angular velocity · °/s</p></div><span class="badge" id="monitorGyroBadge">No data</span></div><div class="chart-wrap"><canvas id="monitorGyroChart" role="img" aria-label="MPU6050 gyroscope history across X, Y and Z axes"></canvas></div><div class="motion-chart-legend"><span class="motion-chart-key">X axis</span><span class="motion-chart-key axis-y">Y axis</span><span class="motion-chart-key axis-z">Z axis</span></div></article>
- </div>
-</section>
-<section class="monitoring-insights-grid" aria-label="Devices and personal reference">
- <article class="card monitoring-insight-card"><div class="monitoring-panel-heading"><div><div class="eyebrow">CONNECTION</div><h2>Wearable devices</h2><p class="muted small">Devices paired to this Google account.</p></div><span class="badge" id="monitorDeviceBadge">0 devices</span></div><div id="monitorDeviceList" class="monitoring-list"><p class="muted small">Sign in to load your paired devices.</p></div></article>
- <article class="card monitoring-insight-card"><div class="monitoring-panel-heading"><div><div class="eyebrow">PERSONAL REFERENCE</div><h2>Build your baseline</h2><p class="muted small">Learn from your own readings over time.</p></div><span class="badge" id="monitorLearningBadge">Collecting</span></div>
-  <div class="monitoring-baseline-tools"><div class="monitoring-baseline-copy"><span class="badge" id="baselineStatusBadge">Not calibrated</span><p id="baselineStatusText" class="muted small">At least 10 good/moderate wearable readings from the last 10 minutes are required.</p><p id="baselineCalibratedAt" class="muted small">No calibration recorded.</p></div><button id="calibrateBaselineBtn" class="secondary-btn" type="button">Calibrate baseline · last 10 minutes</button></div>
-  <div class="monitoring-learning-stat"><strong id="monitorLearningDays">0 / 3</strong><span class="muted small">distinct days observed</span></div><p id="monitorLearningText" class="muted small">Reliable wearable readings from multiple days are needed before a personal reference is available.</p>
-  <div class="monitoring-progress-track"><span id="monitorLearningProgress"></span></div><p id="monitorLearningNotice" class="muted small">Preliminary analysis is a personal reference, not a diagnosis or a newly trained ML model.</p><p id="monitorBlinkLearningNotice" class="muted small">Camera blink reference: awaiting completed scans. It is descriptive and is not used to infer stress.</p>
-  <div class="feedback-label-controls"><p class="muted small">Add context to your latest reliable wearable reading (optional):</p><div class="button-row"><button type="button" class="secondary-btn personal-label-btn" data-personal-label="calm">Calm</button><button type="button" class="secondary-btn personal-label-btn" data-personal-label="stressed">Stressed</button><button type="button" class="secondary-btn personal-label-btn" data-personal-label="active">Physically active</button><button type="button" class="secondary-btn personal-label-btn" data-personal-label="uncertain">Not sure</button></div><p id="personalLabelStatus" class="muted small">Labels help collect your own context; they do not train or activate a stress model automatically.</p></div>
- </article>
-</section>
-<section class="monitoring-data-grid" aria-label="Recent records">
- <article class="card monitoring-data-card"><div class="monitoring-panel-heading"><div><div class="eyebrow">LATEST DATA</div><h2>Recent physiological readings</h2><p class="muted small">Most recent account-specific wearable measurements.</p></div><span class="badge" id="monitorLatestBadge">0 records</span></div><div class="table-wrap monitoring-table-wrap"><table class="monitoring-table"><thead><tr><th>Time</th><th>HR</th><th>HRV</th><th>GSR raw ADC</th><th>Quality</th></tr></thead><tbody id="monitorReadingsBody"><tr><td colspan="5" class="empty-state">No wearable readings available.</td></tr></tbody></table></div></article>
- <article class="card monitoring-data-card"><div class="monitoring-panel-heading"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>Activity timeline</h2><p class="muted small">Stress events, recovery sessions and face scans.</p></div><span class="badge" id="monitorTimelineBadge">0 activities</span></div><div id="monitorTimeline" class="monitoring-timeline"><p class="muted small">Your recorded activity will appear here.</p></div></article>
-</section>
-<p class="monitoring-disclaimer">NeuroSense is an experimental wellness prototype. Stress estimates and physiological trends are not medical diagnoses. Empty sections mean no corresponding records have been saved for this account and time range.</p>
-</div>
+    <div class="monitoring-page-shell">
+        <header class="monitoring-page-header">
+            <div class="eyebrow">LIVE SIGNAL HISTORY</div>
+            <h1 class="section-title">My Monitoring</h1>
+        </header>
+        <section class="monitoring-control-panel" aria-label="Monitoring controls">
+            <div class="monitoring-controls">
+                <label class="monitoring-range-control">
+                    <span>Time range</span>
+                    <select id="monitorRangeSelect" class="form-control">
+                        <option value="1">Last 24 hours</option>
+                        <option value="7" selected>Last 7 days</option>
+                        <option value="30">Last 30 days</option>
+                    </select>
+                </label>
+                <div class="monitoring-interval-control">
+                    <label for="monitorIntervalValue">Monitoring interval</label>
+                    <div class="monitoring-interval-fields">
+                        <input id="monitorIntervalValue" class="form-control" type="number" min="1" max="86400" step="1" value="10" inputmode="numeric" aria-label="Monitoring interval value">
+                        <select id="monitorIntervalUnit" class="form-control" aria-label="Monitoring interval unit">
+                            <option value="seconds">Seconds</option>
+                            <option value="minutes" selected>Minutes</option>
+                            <option value="hours">Hours</option>
+                        </select>
+                    </div>
+                </div>
+                <button id="saveMonitoringIntervalBtn" class="primary-btn monitoring-save-interval" type="button">Save interval</button>
+            </div>
+        </section>
+        <section class="monitoring-latest-section" aria-label="Latest measurements">
+            <div class="monitoring-section-heading">
+                <div><div class="eyebrow">LATEST READINGS</div><h2>Measurements</h2></div>
+                <span class="badge" id="monitorLatestMeasurementStatus">Waiting for readings</span>
+            </div>
+            <article class="monitoring-latest-card">
+                <div class="monitoring-latest-table-wrap">
+                    <table class="monitoring-latest-table">
+                        <thead><tr><th scope="col">Measurement</th><th scope="col">Latest value</th><th scope="col">Recorded at</th></tr></thead>
+                        <tbody id="monitorLatestMeasurementsBody">
+                            <tr><td><span class="monitoring-measurement-name"><span class="monitoring-measurement-dot" style="background:#62a8f5"></span>HR</span><span class="monitoring-measurement-subtitle">Heart rate</span></td><td class="monitoring-latest-value">—</td><td class="monitoring-latest-time">Waiting for reading</td></tr>
+                            <tr><td><span class="monitoring-measurement-name"><span class="monitoring-measurement-dot" style="background:#31c5b6"></span>HRV</span><span class="monitoring-measurement-subtitle">Heart-rate variability</span></td><td class="monitoring-latest-value">—</td><td class="monitoring-latest-time">Waiting for reading</td></tr>
+                            <tr><td><span class="monitoring-measurement-name"><span class="monitoring-measurement-dot" style="background:#85c96b"></span>GSR</span><span class="monitoring-measurement-subtitle">Raw ADC</span></td><td class="monitoring-latest-value">—</td><td class="monitoring-latest-time">Waiting for reading</td></tr>
+                            <tr><td><span class="monitoring-measurement-name"><span class="monitoring-measurement-dot" style="background:#efa14a"></span>BRT</span><span class="monitoring-measurement-subtitle">Blink-rate trend</span></td><td class="monitoring-latest-value">—</td><td class="monitoring-latest-time">Waiting for reading</td></tr>
+                            <tr><td><span class="monitoring-measurement-name"><span class="monitoring-measurement-dot" style="background:#e2c14a"></span>AH</span><span class="monitoring-measurement-subtitle">Acceleration history · X/Y/Z</span></td><td class="monitoring-latest-value">—</td><td class="monitoring-latest-time">Waiting for reading</td></tr>
+                            <tr><td><span class="monitoring-measurement-name"><span class="monitoring-measurement-dot" style="background:#d77983"></span>GTH</span><span class="monitoring-measurement-subtitle">Gyroscope trend · X/Y/Z</span></td><td class="monitoring-latest-value">—</td><td class="monitoring-latest-time">Waiting for reading</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </article>
+        </section>
+        <section class="monitoring-live-chart-section" aria-label="Live measurement trends">
+            <div class="monitoring-section-heading">
+                <div><div class="eyebrow">SCROLL TO EXPLORE</div><h2>Live trend graph</h2></div>
+                <span class="badge" id="monitorCombinedChartStatus">Waiting for data</span>
+            </div>
+            <article class="monitoring-live-chart-card">
+                <div class="monitoring-live-chart-legend" aria-label="Graph measurements">
+                    <span class="monitoring-live-chart-legend-item"><span class="monitoring-live-chart-legend-line" style="background:#62a8f5"></span>HR</span>
+                    <span class="monitoring-live-chart-legend-item"><span class="monitoring-live-chart-legend-line" style="background:#31c5b6"></span>HRV</span>
+                    <span class="monitoring-live-chart-legend-item"><span class="monitoring-live-chart-legend-line" style="background:#85c96b"></span>GSR</span>
+                    <span class="monitoring-live-chart-legend-item"><span class="monitoring-live-chart-legend-line" style="background:#efa14a"></span>BRT</span>
+                    <span class="monitoring-live-chart-legend-item"><span class="monitoring-live-chart-legend-line" style="background:#e2c14a"></span>AH</span>
+                    <span class="monitoring-live-chart-legend-item"><span class="monitoring-live-chart-legend-line" style="background:#d77983"></span>GTH</span>
+                </div>
+                <div class="monitoring-live-chart-wrap">
+                    <canvas id="monitorCombinedChart" role="img" aria-label="Live time-series graph with separate HR, HRV, GSR, blink rate, acceleration and gyroscope lanes"></canvas>
+                </div>
+                <p class="monitoring-live-chart-note">The horizontal axis shows time. Each measurement has its own vertical lane and scale because the six readings use different units. New saved readings appear automatically when monitoring history refreshes.</p>
+            </article>
+        </section>
+    </div>
 </section>
 
 
@@ -5147,65 +5157,212 @@ function motionChartSeries(readings, fields) {
 }
 
 
-function drawIndividualMonitoringCharts() {
-    const readings = getMonitoringReadings()
-        .sort((a,b) => new Date(a.timestamp) - new Date(b.timestamp));
-    const labels = readings.map(item => formatReadingTime(item.timestamp));
-    const chartFields = [
-        ["heart_rate_bpm", "monitorHeartChart", "monitorHeartBadge", 0],
-        ["hrv_ms", "monitorHrvChart", "monitorHrvBadge", 1],
-        ["gsr_raw", "monitorGsrChart", "monitorGsrBadge", 0]
+function isFiniteMeasurement(value) {
+    return value !== null && value !== undefined && value !== "" &&
+        Number.isFinite(Number(value));
+}
+
+function latestMonitoringReading(items, timestampField, valueField) {
+    return [...(Array.isArray(items) ? items : [])]
+        .filter(item => item && item[timestampField] &&
+            isFiniteMeasurement(item[valueField]) &&
+            Number.isFinite(new Date(item[timestampField]).getTime()))
+        .sort((a,b) => new Date(b[timestampField])-new Date(a[timestampField]))[0] || null;
+}
+
+function latestMonitoringVector(items, fields) {
+    return [...(Array.isArray(items) ? items : [])]
+        .filter(item => item && item.timestamp &&
+            fields.every(field => isFiniteMeasurement(item[field])) &&
+            Number.isFinite(new Date(item.timestamp).getTime()))
+        .sort((a,b) => new Date(b.timestamp)-new Date(a.timestamp))[0] || null;
+}
+
+function formatExactReadingTime(value) {
+    if (!value) return "—";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "—";
+    return date.toLocaleString([], {
+        day:"2-digit",month:"short",year:"numeric",
+        hour:"2-digit",minute:"2-digit",second:"2-digit"
+    });
+}
+
+function formatMonitoringAxisValue(reading,fields,labels,unit,decimals) {
+    if (!reading || !fields.every(field=>isFiniteMeasurement(reading[field]))) return "—";
+    return fields.map((field,index)=>labels[index]+" "+Number(reading[field]).toFixed(decimals)).join(" · ")+" "+unit;
+}
+
+function renderLatestMonitoringMeasurements() {
+    const body=$("monitorLatestMeasurementsBody");
+    if (!body) return;
+    const readings=getMonitoringReadings();
+    const latestHeart=latestMonitoringReading(readings,"timestamp","heart_rate_bpm");
+    const latestHrv=latestMonitoringReading(readings,"timestamp","hrv_ms");
+    const latestGsr=latestMonitoringReading(readings,"timestamp","gsr_raw");
+    const cutoff=Date.now()-monitoringRangeDays*24*60*60*1000;
+    const blinkItems=monitoringBlinkSummaries.filter(item=>
+        item&&item.recorded_at&&new Date(item.recorded_at).getTime()>=cutoff&&isFiniteMeasurement(item.blinks_per_minute)
+    );
+    const latestBlink=[...blinkItems].sort((a,b)=>new Date(b.recorded_at)-new Date(a.recorded_at))[0]||null;
+    const latestAccel=latestMonitoringVector(readings,["accel_x_g","accel_y_g","accel_z_g"]);
+    const latestGyro=latestMonitoringVector(readings,["gyro_x_dps","gyro_y_dps","gyro_z_dps"]);
+    const rows=[
+        {code:"HR",name:"Heart rate",color:"#62a8f5",value:latestHeart?displayValue(latestHeart.heart_rate_bpm)+" bpm":"—",time:latestHeart?.timestamp},
+        {code:"HRV",name:"Heart-rate variability",color:"#31c5b6",value:latestHrv?displayValue(latestHrv.hrv_ms,1)+" ms":"—",time:latestHrv?.timestamp},
+        {code:"GSR",name:"Raw ADC",color:"#85c96b",value:latestGsr?displayValue(latestGsr.gsr_raw)+" raw ADC":"—",time:latestGsr?.timestamp},
+        {code:"BRT",name:"Blink-rate trend",color:"#efa14a",value:latestBlink?displayValue(latestBlink.blinks_per_minute,1)+" blinks/min":"—",time:latestBlink?.recorded_at},
+        {code:"AH",name:"Acceleration history · X/Y/Z",color:"#e2c14a",value:formatMonitoringAxisValue(latestAccel,["accel_x_g","accel_y_g","accel_z_g"],["X","Y","Z"],"g",3),time:latestAccel?.timestamp},
+        {code:"GTH",name:"Gyroscope trend · X/Y/Z",color:"#d77983",value:formatMonitoringAxisValue(latestGyro,["gyro_x_dps","gyro_y_dps","gyro_z_dps"],["X","Y","Z"],"°/s",2),time:latestGyro?.timestamp}
     ];
-    chartFields.forEach(([field, canvasId, badgeId, decimals]) => {
-        const pairs = readings.filter(item =>
-            item[field] !== null && item[field] !== undefined && Number.isFinite(Number(item[field]))
-        );
-        const pairLabels = pairs.map(item => formatReadingTime(item.timestamp));
-        drawLineChart(canvasId, [{ data: pairs.map(item => Number(item[field])) }], {
-            labels: pairLabels,
-            decimals
+    body.replaceChildren();
+    rows.forEach(item=>{
+        const row=document.createElement("tr");
+        const measurement=document.createElement("td");
+        const name=document.createElement("span");
+        name.className="monitoring-measurement-name";
+        const dot=document.createElement("span");
+        dot.className="monitoring-measurement-dot";
+        dot.style.background=item.color;
+        const code=document.createElement("span");
+        code.textContent=item.code;
+        name.append(dot,code);
+        const subtitle=document.createElement("span");
+        subtitle.className="monitoring-measurement-subtitle";
+        subtitle.textContent=item.name;
+        measurement.append(name,subtitle);
+        const value=document.createElement("td");
+        value.className="monitoring-latest-value";
+        value.textContent=item.value;
+        const time=document.createElement("td");
+        time.className="monitoring-latest-time";
+        time.textContent=item.time?formatExactReadingTime(item.time):"Waiting for reading";
+        row.append(measurement,value,time);
+        body.appendChild(row);
+    });
+    setText("monitorLatestMeasurementStatus",rows.filter(item=>item.time).length+" / 6 available");
+}
+
+function buildCombinedMonitoringSeries() {
+    const readings=getMonitoringReadings();
+    const cutoff=Date.now()-monitoringRangeDays*24*60*60*1000;
+    const makeSensorSeries=(label,unit,color,field,digits)=>({
+        label,unit,color,
+        points:readings.filter(item=>item.timestamp&&isFiniteMeasurement(item[field]))
+            .map(item=>({time:new Date(item.timestamp).getTime(),value:Number(item[field]),display:Number(item[field]).toFixed(digits)}))
+            .filter(point=>Number.isFinite(point.time)).sort((a,b)=>a.time-b.time)
+    });
+    const makeVectorSeries=(label,unit,color,fields,digits)=>({
+        label,unit,color,
+        points:readings.filter(item=>item.timestamp&&fields.every(field=>isFiniteMeasurement(item[field])))
+            .map(item=>{
+                const axes=fields.map(field=>Number(item[field]));
+                const magnitude=Math.hypot(...axes);
+                return {time:new Date(item.timestamp).getTime(),value:magnitude,display:magnitude.toFixed(digits)};
+            })
+            .filter(point=>Number.isFinite(point.time)&&Number.isFinite(point.value)).sort((a,b)=>a.time-b.time)
+    });
+    const blinkPoints=monitoringBlinkSummaries.filter(item=>
+        item&&item.recorded_at&&new Date(item.recorded_at).getTime()>=cutoff&&isFiniteMeasurement(item.blinks_per_minute)
+    ).map(item=>({time:new Date(item.recorded_at).getTime(),value:Number(item.blinks_per_minute),display:Number(item.blinks_per_minute).toFixed(1)}))
+     .filter(point=>Number.isFinite(point.time)).sort((a,b)=>a.time-b.time);
+    return [
+        makeSensorSeries("HR","bpm","#62a8f5","heart_rate_bpm",0),
+        makeSensorSeries("HRV","ms","#31c5b6","hrv_ms",1),
+        makeSensorSeries("GSR","raw ADC","#85c96b","gsr_raw",0),
+        {label:"BRT",unit:"blinks/min",color:"#efa14a",points:blinkPoints},
+        makeVectorSeries("AH","g resultant","#e2c14a",["accel_x_g","accel_y_g","accel_z_g"],3),
+        makeVectorSeries("GTH","°/s resultant","#d77983",["gyro_x_dps","gyro_y_dps","gyro_z_dps"],2)
+    ];
+}
+
+function drawMonitoringLiveChart() {
+    const canvas=$("monitorCombinedChart");
+    if (!canvas) return;
+    const rect=canvas.getBoundingClientRect();
+    if (rect.width<50||rect.height<50) return;
+    const dpr=Math.max(1,window.devicePixelRatio||1);
+    canvas.width=Math.round(rect.width*dpr);
+    canvas.height=Math.round(rect.height*dpr);
+    const ctx=canvas.getContext("2d");
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    const width=rect.width,height=rect.height;
+    const pad={left:78,right:18,top:18,bottom:42};
+    const plotWidth=Math.max(20,width-pad.left-pad.right);
+    const plotHeight=Math.max(20,height-pad.top-pad.bottom);
+    const lanes=buildCombinedMonitoringSeries();
+    const now=Date.now();
+    const rangeStart=now-monitoringRangeDays*24*60*60*1000;
+    const rangeEnd=now;
+    const gridColor=cssVariable("--grid")||"rgba(130,150,175,.18)";
+    const textColor=cssVariable("--muted")||"#8792a5";
+    const mainColor=cssVariable("--text")||"#e8edf5";
+    ctx.clearRect(0,0,width,height);
+    ctx.font="11px Segoe UI, Arial";
+    ctx.textBaseline="middle";
+    for(let tick=0;tick<=4;tick++){
+        const x=pad.left+plotWidth*tick/4;
+        ctx.beginPath();ctx.strokeStyle=gridColor;ctx.lineWidth=1;ctx.setLineDash([4,5]);
+        ctx.moveTo(x,pad.top);ctx.lineTo(x,pad.top+plotHeight);ctx.stroke();ctx.setLineDash([]);
+        const time=new Date(rangeStart+(rangeEnd-rangeStart)*tick/4);
+        const label=monitoringRangeDays===1
+            ?time.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})
+            :time.toLocaleDateString([],{month:"short",day:"numeric"});
+        ctx.fillStyle=textColor;ctx.textAlign="center";ctx.fillText(label,x,height-19);
+    }
+    const laneHeight=plotHeight/lanes.length;
+    let totalPoints=0;
+    lanes.forEach((series,index)=>{
+        const laneTop=pad.top+index*laneHeight;
+        const laneBottom=laneTop+laneHeight;
+        const laneCenter=laneTop+laneHeight/2;
+        const points=series.points.filter(point=>point.time>=rangeStart&&point.time<=rangeEnd);
+        totalPoints+=points.length;
+        ctx.beginPath();ctx.strokeStyle=gridColor;ctx.lineWidth=1;ctx.setLineDash([3,5]);
+        ctx.moveTo(pad.left,laneBottom);ctx.lineTo(width-pad.right,laneBottom);ctx.stroke();ctx.setLineDash([]);
+        ctx.fillStyle=series.color;ctx.textAlign="left";ctx.font="700 11px Segoe UI, Arial";
+        ctx.fillText(series.label,8,laneCenter-5);
+        ctx.fillStyle=textColor;ctx.font="10px Segoe UI, Arial";ctx.fillText(series.unit,8,laneCenter+10);
+        if(!points.length){
+            ctx.fillStyle=textColor;ctx.font="11px Segoe UI, Arial";ctx.textAlign="left";
+            ctx.fillText("Waiting for data",pad.left+10,laneCenter);
+            return;
+        }
+        let min=Math.min(...points.map(point=>point.value));
+        let max=Math.max(...points.map(point=>point.value));
+        if(min===max){const span=Math.max(Math.abs(min)*0.04,0.01);min-=span;max+=span;}
+        const padding=(max-min)*0.12;min-=padding;max+=padding;
+        const top=laneTop+laneHeight*0.18;
+        const bottom=laneBottom-laneHeight*0.18;
+        const mapped=points.map(point=>({...point,
+            x:pad.left+((point.time-rangeStart)/(rangeEnd-rangeStart))*plotWidth,
+            y:bottom-((point.value-min)/(max-min))*(bottom-top)
+        }));
+        ctx.beginPath();ctx.strokeStyle=series.color;ctx.lineWidth=2.2;ctx.lineJoin="round";ctx.lineCap="round";
+        mapped.forEach((point,pointIndex)=>{if(pointIndex===0)ctx.moveTo(point.x,point.y);else ctx.lineTo(point.x,point.y);});
+        ctx.stroke();
+        const markerStep=Math.max(1,Math.ceil(mapped.length/45));
+        mapped.forEach((point,pointIndex)=>{
+            if(pointIndex%markerStep!==0&&pointIndex!==mapped.length-1)return;
+            ctx.beginPath();ctx.arc(point.x,point.y,2.6,0,Math.PI*2);ctx.fillStyle=series.color;ctx.fill();
         });
-        setText(badgeId, pairs.length ? pairs.length + " readings" : "No data");
+        ctx.fillStyle=textColor;ctx.font="9px Segoe UI, Arial";ctx.textAlign="right";
+        const digits=["HRV","AH","GTH"].includes(series.label)?1:0;
+        ctx.fillText(max.toFixed(digits),pad.left-8,top+3);
+        ctx.fillText(min.toFixed(digits),pad.left-8,bottom-3);
     });
+    ctx.save();ctx.translate(11,pad.top+plotHeight/2);ctx.rotate(-Math.PI/2);
+    ctx.fillStyle=textColor;ctx.font="10px Segoe UI, Arial";ctx.textAlign="center";
+    ctx.fillText("Measurements",0,0);ctx.restore();
+    ctx.fillStyle=mainColor;ctx.font="11px Segoe UI, Arial";ctx.textAlign="center";
+    ctx.fillText("Time",pad.left+plotWidth/2,height-3);
+    setText("monitorCombinedChartStatus",totalPoints
+        ?totalPoints+" plotted readings · refreshes every 30 seconds"
+        :"Waiting for readings");
+}
 
-    const acceleration = motionChartSeries(
-        readings,
-        ["accel_x_g", "accel_y_g", "accel_z_g"]
-    );
-    drawLineChart("monitorAccelChart", acceleration.series, {
-        labels: acceleration.labels,
-        decimals: 3
-    });
-    setText(
-        "monitorAccelBadge",
-        acceleration.count ? acceleration.count + " readings" : "No data"
-    );
-
-    const gyroscope = motionChartSeries(
-        readings,
-        ["gyro_x_dps", "gyro_y_dps", "gyro_z_dps"]
-    );
-    drawLineChart("monitorGyroChart", gyroscope.series, {
-        labels: gyroscope.labels,
-        decimals: 2
-    });
-    setText(
-        "monitorGyroBadge",
-        gyroscope.count ? gyroscope.count + " readings" : "No data"
-    );
-
-    const cutoff = Date.now() - monitoringRangeDays * 24 * 60 * 60 * 1000;
-    const blinkItems = monitoringBlinkSummaries.filter(item =>
-        item.recorded_at && new Date(item.recorded_at).getTime() >= cutoff &&
-        Number.isFinite(Number(item.blinks_per_minute))
-    ).sort((a,b) => new Date(a.recorded_at) - new Date(b.recorded_at));
-    drawLineChart("monitorBlinkChart", [{
-        data: blinkItems.map(item => Number(item.blinks_per_minute))
-    }], {
-        labels: blinkItems.map(item => formatReadingTime(item.recorded_at)),
-        decimals: 1
-    });
-    setText("monitorBlinkBadge", blinkItems.length ? blinkItems.length + " scans" : "No data");
+function drawIndividualMonitoringCharts() {
+    drawMonitoringLiveChart();
 }
 
 function renderMonitoringSummaries() {
@@ -5258,23 +5415,7 @@ function renderMonitoringSummaries() {
 
 function renderIndividualMonitoring() {
     if (!$("page-monitoring")) return;
-    updateMonitoringIdentity();
-    renderMonitoringSummaries();
-    const readings = getMonitoringReadings();
-    const stressCount = monitoringCountSince(monitoringEvents, "occurred_at");
-    const recoveryCount = monitoringCountSince(apiRecoveryHistory, "completedAt");
-    const blinkCount = monitoringCountSince(monitoringBlinkSummaries, "recorded_at");
-    setText("monitorReadingCount", String(readings.length));
-    setText("monitorReadingFoot", readings.length
-        ? "Wearable readings in the selected period"
-        : "No wearable readings in this period");
-    setText("monitorStressCount", String(stressCount));
-    setText("monitorRecoveryCount", String(recoveryCount));
-    setText("monitorBlinkCount", String(blinkCount));
-    renderMonitoringDevices();
-    renderMonitoringReadingsTable(readings);
-    renderMonitoringTimeline();
-    updateMonitoringLearning();
+    renderLatestMonitoringMeasurements();
     drawIndividualMonitoringCharts();
 }
 
@@ -5903,19 +6044,6 @@ $("saveMonitoringIntervalBtn").addEventListener("click", async () => {
     }
 });
 
-$("monitorRefreshBtn").addEventListener("click", async () => {
-    const button = $("monitorRefreshBtn");
-    button.disabled = true;
-    button.textContent = "Refreshing...";
-    try {
-        await refreshBackendData();
-        showToast("Your monitoring records have been refreshed.");
-    } finally {
-        button.disabled = false;
-        button.textContent = "Refresh records";
-    }
-});
-
 document.addEventListener("keydown", event => {
     if (event.key === "Escape") setSidebarOpen(false);
 });
@@ -6304,6 +6432,7 @@ function drawAllCharts() {
     ], { labels: hrv.labels });
 
     drawAnalyticsCharts();
+    if ($("page-monitoring")?.classList.contains("active")) drawIndividualMonitoringCharts();
 
     const hasHeart = heart.data.length > 0;
     const hasHrv = hrv.data.length > 0;
@@ -6318,6 +6447,7 @@ window.addEventListener("resize", () => {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
         drawAllCharts();
+        if ($("page-monitoring")?.classList.contains("active")) drawIndividualMonitoringCharts();
         if (cameraStream) sizeFaceOverlay();
     }, 150);
 });

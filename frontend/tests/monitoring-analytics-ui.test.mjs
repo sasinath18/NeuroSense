@@ -2,74 +2,42 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const html = readFileSync("frontend/index.html", "utf8");
-
-function pageBetween(startMarker, endMarker) {
-    const start = html.indexOf(startMarker);
-    const end = html.indexOf(endMarker, start);
-    assert.ok(start >= 0 && end > start, `Page boundaries not found: ${startMarker}`);
-    return html.slice(start, end);
+const html=readFileSync("frontend/index.html","utf8");
+function pageBetween(startMarker,endMarker){
+ const start=html.indexOf(startMarker),end=html.indexOf(endMarker,start);
+ assert.ok(start>=0&&end>start,"Page boundaries not found: "+startMarker);
+ return html.slice(start,end);
 }
+const monitoring=pageBetween('<section id="page-monitoring" class="page">','<section id="page-analytics" class="page">');
+const analytics=pageBetween('<section id="page-analytics" class="page">','<section id="page-face" class="page">');
 
-const monitoring = pageBetween(
-    '<section id="page-monitoring" class="page">',
-    '<section id="page-analytics" class="page">'
-);
-const analytics = pageBetween(
-    '<section id="page-analytics" class="page">',
-    '<section id="page-face" class="page">'
-);
-
-test("My Monitoring retains every live data and control binding", () => {
-    const ids = [
-        "monitorAccountName","monitorAccountEmail","monitorAccountUid","monitorAccountStatus",
-        "monitorRefreshBtn","monitorRangeSelect","monitorIntervalValue","monitorIntervalUnit",
-        "saveMonitoringIntervalBtn","monitorReadingCount","monitorReadingFoot","monitorStressCount",
-        "monitorRecoveryCount","monitorBlinkCount","monitorSummaryCountBadge","monitorSummaryList",
-        "monitorHeartBadge","monitorHeartChart","monitorHrvBadge","monitorHrvChart","monitorGsrBadge",
-        "monitorGsrChart","monitorBlinkBadge","monitorBlinkChart","monitorAccelBadge","monitorAccelChart",
-        "monitorGyroBadge","monitorGyroChart","monitorDeviceBadge","monitorDeviceList","monitorLearningBadge",
-        "baselineStatusBadge","baselineStatusText","baselineCalibratedAt","calibrateBaselineBtn",
-        "monitorLearningDays","monitorLearningText","monitorLearningProgress","monitorLearningNotice",
-        "monitorBlinkLearningNotice","personalLabelStatus","monitorLatestBadge","monitorReadingsBody",
-        "monitorTimelineBadge","monitorTimeline"
-    ];
-    for (const id of ids) {
-        assert.equal((monitoring.match(new RegExp(`id="${id}"`, "g")) || []).length, 1, id);
-    }
-    assert.match(monitoring, /data-personal-label="calm"/);
-    assert.match(monitoring, /data-personal-label="stressed"/);
-    assert.match(monitoring, /monitoring-charts-grid/);
+test("My Monitoring keeps the date range and manual interval controls",()=>{
+ for(const id of ["monitorRangeSelect","monitorIntervalValue","monitorIntervalUnit","saveMonitoringIntervalBtn"])
+  assert.equal((monitoring.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
+ assert.match(monitoring,/Time range/);assert.match(monitoring,/Monitoring interval/);assert.match(monitoring,/Save interval/);
 });
-
-test("Analytics has a real range selector and all history chart targets", () => {
-    for (const id of [
-        "analyticsRangeSelect","analyticsRefreshBtn","analyticsRangeLabel",
-        "analyticsReadingCount","analyticsLastUpdated","averageHeartRate","averageHrv",
-        "averageGsr","analyticsSessionCount","analyticsHeartChart","analyticsHrvChart",
-        "analyticsGsrChart","analyticsTempChart","analyticsHeartStatus","analyticsHrvStatus",
-        "analyticsGsrStatus","analyticsTempStatus","highStressCountBadge","highStressEventList"
-    ]) {
-        assert.equal((analytics.match(new RegExp(`id="${id}"`, "g")) || []).length, 1, id);
-    }
-    assert.match(analytics, /Last 24 hours/);
-    assert.match(analytics, /Last 7 days/);
-    assert.match(analytics, /Last 30 days/);
-    assert.match(analytics, /Raw ADC counts/);
+test("My Monitoring shows six latest measurements and their recorded times",()=>{
+ assert.equal((monitoring.match(/<tr><td><span class="monitoring-measurement-name"/g)||[]).length,6);
+ for(const label of ["HR","HRV","GSR","BRT","AH","GTH"])assert.match(monitoring,new RegExp(">"+label+"<"));
+ assert.match(monitoring,/monitorLatestMeasurementsBody/);assert.match(monitoring,/Latest value/);assert.match(monitoring,/Recorded at/);
 });
-
-test("Analytics range filter updates aggregates, chart series and event history", () => {
-    assert.match(html, /function analyticsReadingsForField\(field\)/);
-    assert.match(html, /function analyticsChartSeriesForField\(field\)/);
-    assert.match(html, /function drawAnalyticsCharts\(\)/);
-    assert.match(html, /analyticsRangeDays = nextRange/);
-    assert.match(html, /renderAnalyticsRecords\(null, \{ events: analyticsEvents \}\)/);
-    assert.match(html, /const cutoff = Date\.now\(\) - analyticsRangeDays \* 24 \* 60 \* 60 \* 1000/);
+test("The live trend graph is below the measurement table and uses six time lanes",()=>{
+ assert.ok(monitoring.indexOf("monitorLatestMeasurementsBody")<monitoring.indexOf("monitorCombinedChart"));
+ assert.match(monitoring,/aria-label="Live measurement trends"/);assert.match(monitoring,/id="monitorCombinedChart"/);
+ assert.match(html,/function buildCombinedMonitoringSeries\(\)/);assert.match(html,/function drawMonitoringLiveChart\(\)/);
+ assert.match(html,/Math\.hypot\(\.\.\.axes\)/);assert.match(html,/refreshes every 30 seconds/);
 });
-
-test("Analytics filtering does not replace the independent Monitoring history range", () => {
-    assert.match(html, /let monitoringRangeDays = 7;/);
-    assert.match(html, /let analyticsRangeDays = 7;/);
-    assert.match(html, /function getMonitoringReadings\(\)/);
-    assert.match(html, /function drawIndividualMonitoringCharts\(\)/);
+test("The old My Monitoring overview cards and separate chart panels are removed",()=>{
+ for(const obsolete of ["monitorReadingCount","monitorStressCount","monitorRecoveryCount","monitorSummaryList","monitorHeartChart","monitorHrvChart","monitorGsrChart","monitorBlinkChart","monitorAccelChart","monitorGyroChart","monitorDeviceList","calibrateBaselineBtn","monitorReadingsBody","monitorTimeline","monitorRefreshBtn"])
+  assert.doesNotMatch(monitoring,new RegExp('id="'+obsolete+'"'));
+});
+test("Analytics remains a separate page with its range filter and chart targets",()=>{
+ for(const id of ["analyticsRangeSelect","analyticsRefreshBtn","analyticsRangeLabel","analyticsReadingCount","analyticsLastUpdated","averageHeartRate","averageHrv","averageGsr","analyticsSessionCount","analyticsHeartChart","analyticsHrvChart","analyticsGsrChart","analyticsTempChart","analyticsHeartStatus","analyticsHrvStatus","analyticsGsrStatus","analyticsTempStatus","highStressCountBadge","highStressEventList"])
+  assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
+ assert.match(analytics,/Last 24 hours/);assert.match(analytics,/Last 7 days/);assert.match(analytics,/Last 30 days/);assert.match(analytics,/Raw ADC counts/);
+});
+test("Analytics filtering stays independent from Monitoring's time range",()=>{
+ assert.match(html,/let monitoringRangeDays = 7;/);assert.match(html,/let analyticsRangeDays = 7;/);
+ assert.match(html,/function analyticsReadingsForField\(field\)/);assert.match(html,/function analyticsChartSeriesForField\(field\)/);
+ assert.match(html,/function drawAnalyticsCharts\(\)/);assert.match(html,/analyticsRangeDays = nextRange/);
 });
