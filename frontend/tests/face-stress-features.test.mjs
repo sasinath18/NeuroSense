@@ -301,7 +301,7 @@ test("stationary fresh MPU6050 readings keep the indicator normal with the LED o
     });
 
     assert.equal(context.motionIndicator.dataset.state, "normal");
-    assert.equal(context.values.get("motionIndicatorTitle"), "");
+    assert.equal(context.values.get("motionIndicatorTitle"), "Motion detected");
 });
 
 test("fresh acceleration movement changes the indicator to green blinking state", () => {
@@ -349,7 +349,7 @@ test("stale movement readings do not keep the green motion LED blinking", () => 
     });
 
     assert.equal(context.motionIndicator.dataset.state, "normal");
-    assert.equal(context.values.get("motionIndicatorTitle"), "");
+    assert.equal(context.values.get("motionIndicatorTitle"), "Motion detected");
 });
 
 test("dashboard renders the motion LED indicator without restoring the old motion metric card", () => {
