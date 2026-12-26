@@ -51,6 +51,7 @@ data/face_stress_windows.csv
 ml_model/assets/*.task
 ml_model/face_stress_model.joblib
 ml_model/face_stress_evaluation.json
+ml_model/face_stress_validation.json
 ml_model/emowork_face_stress_rf.joblib
 ml_model/emowork_face_stress_evaluation.json
 ml_model/face_valence/*.joblib

@@ -83,7 +83,7 @@ jobs:
 
       - name: Validate firmware Python syntax
         run: |
-          python -m py_compile firmware/esp32_firmware.py ml_model/train_face_stress_model.py backend/face_valence.py backend/face_arousal.py
+          python -m py_compile firmware/esp32_firmware.py ml_model/train_face_stress_model.py backend/face_valence.py backend/face_arousal.py backend/face_stress.py
 
       - name: Validate frontend JavaScript syntax
         run: |
@@ -104,7 +104,7 @@ jobs:
 
       - name: Run backend tests
         run: |
-          python -m pytest backend/tests/test_main.py backend/tests/test_face_stress_training.py backend/tests/test_recovery_features.py backend/tests/test_face_valence.py backend/tests/test_face_arousal.py backend/tests/test_frontend_face_scan.py backend/tests/test_firmware_configuration.py -v
+          python -m pytest backend/tests/test_main.py backend/tests/test_face_stress_training.py backend/tests/test_face_stress_prediction.py backend/tests/test_recovery_features.py backend/tests/test_face_valence.py backend/tests/test_face_arousal.py backend/tests/test_frontend_face_scan.py backend/tests/test_firmware_configuration.py -v
 
   openface-docker-smoke:
     name: Build OpenFace image and run sample extraction

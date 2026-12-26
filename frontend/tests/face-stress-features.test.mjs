@@ -484,9 +484,9 @@ function createFaceStressPredictionContext(statusPayload) {
 
 function validFaceStressWindows() {
     return Array.from({ length: 21 }, (_, index) => ({
-        start_seconds: index * 5,
-        end_seconds: index * 5 + 20,
-        sample_count: 60,
+        startSeconds: index * 5,
+        endSeconds: index * 5 + 20,
+        sampleCount: 60,
         features: {
             blendshape_jawOpen_mean: 0.2,
             blendshape_jawOpen_std: 0.05
@@ -524,6 +524,14 @@ test("FaceScan submits only facial windows after the backend reports a ready mod
     assert.equal(sent.duration_seconds, 120);
     assert.equal(sent.windows.length, 21);
     assert.deepEqual(Object.keys(sent), ["duration_seconds", "windows"]);
+    assert.deepEqual(
+        Object.keys(sent.windows[0]).sort(),
+        ["end_seconds", "features", "sample_count", "start_seconds"]
+    );
+    assert.equal(sent.windows[0].start_seconds, 0);
+    assert.equal(sent.windows[1].start_seconds, 5);
+    assert.equal(sent.windows[20].end_seconds, 120);
+    assert.equal(sent.windows[0].sample_count, 60);
     assert.equal(
         sent.windows.every(window =>
             Object.keys(window.features).every(name => name.startsWith("blendshape_"))

@@ -7488,11 +7488,17 @@ async function fetchFaceStressPrediction(windows, durationSeconds, request = api
                 "The validated face-only stress model is not available."
         };
     }
+    const apiWindows = windows.map(window => ({
+        start_seconds: window.startSeconds,
+        end_seconds: window.endSeconds,
+        sample_count: window.sampleCount,
+        features: window.features
+    }));
     return request("/api/face/stress/predict", {
         method: "POST",
         body: JSON.stringify({
             duration_seconds: durationSeconds,
-            windows
+            windows: apiWindows
         })
     });
 }

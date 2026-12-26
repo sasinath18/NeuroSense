@@ -288,3 +288,41 @@ local rPPG, while the face-stress feature windows are not consumed by a trained
 model. Numerical parity against an authorised participant video, model loading,
 confidence/quality abstention, independent validation and a separate face-only
 prediction path remain pending. Raw frames must remain local to the browser.
+
+
+## Runtime FaceScan inference contract and enablement gates
+
+The canonical window schema is checked in at `ml_model/face_stress_contract.json`:
+5 Hz MediaPipe blendshape samples, 20-second windows, 5-second step,
+population mean/std, 60% minimum coverage and 21 windows from a 120-second
+scan. Browser and Python features must match before inference can be enabled.
+The browser submits only derived numerical facial windows after the backend
+status endpoint confirms a validated model is ready. Raw camera frames are
+never sent to the face-stress endpoint; submitted feature windows are not stored.
+
+The backend face-stress service is separate from the wearable WESAD model and
+from AFFEC valence/arousal. It remains unavailable unless the trained artifact
+matches this exact contract, the LOSO report covers every labelled window, and a
+private local `face_stress_validation.json` matches the artifact SHA-256 and
+records passed gates for feature parity, independent-user validation and
+probability calibration. Inference is additionally disabled unless
+`NEUROSENSE_FACE_STRESS_ENABLED=true` is set. The model, evaluation report and
+validation JSON are private deployment files and must not be committed to Git.
+
+The previously audited AFFEC / DevEmo material contains facial features, but its
+targets are felt/perceived valence-arousal and expression categories, not
+self-reported stress. These labels must not be relabelled as stress. The
+EmpathicSchool trainer stops when documented stress classes, usable windows or
+complete participant-held-out evaluation are missing. Training success alone
+does not pass the runtime validation gates.
+
+When authorised EmpathicSchool stress-labelled video/label pairs are available
+locally, train with:
+
+```bash
+python ml_model/train_face_stress_model.py --dataset-root data/empathicschool
+```
+
+Review aggregate class counts, failed tasks, complete LOSO metrics and unseen-
+participant performance before preparing the private validation JSON. Do not
+mark a validation gate passed merely because training completed.
