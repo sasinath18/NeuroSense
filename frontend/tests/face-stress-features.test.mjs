@@ -35,7 +35,7 @@ const optionalSensorFunction = sourceBetween(
 );
 const motionDisplayFunction = sourceBetween(
     script,
-    "function updateMotionSensorDisplay(",
+    "const MOTION_ACCELERATION_DEVIATION_THRESHOLD_G = 0.12;",
     "function clearLiveSensorDisplay("
 );
 const motionChartSeriesFunction = sourceBetween(
@@ -229,8 +229,11 @@ test("dashboard routes missing GSR and temperature fields through optional senso
 
 function createMotionDisplayContext() {
     const values = new Map();
+    const motionIndicator = { dataset: { state: "normal" } };
     const context = {
         values,
+        motionIndicator,
+        $: (id) => id === "motionIndicator" ? motionIndicator : null,
         setText: (id, value) => values.set(id, value),
         formatReadingTime: (value) => value ? "formatted " + value : "None",
     };
@@ -284,10 +287,83 @@ test("missing MPU6050 readings show unavailable status without stale values", ()
 });
 
 
-test("dashboard renders MPU6050 data as telemetry, not a stress-model input", () => {
-    assert.match(html, /id="motionAccelXValue"/);
-    assert.match(html, /id="motionGyroZValue"/);
+
+test("stationary fresh MPU6050 readings keep the indicator normal with the LED off", () => {
+    const context = createMotionDisplayContext();
+    context.updateMotionSensorDisplay({
+        accel_x_g: 0,
+        accel_y_g: 0,
+        accel_z_g: 1,
+        gyro_x_dps: 0,
+        gyro_y_dps: 0,
+        gyro_z_dps: 0,
+        received_at: new Date().toISOString(),
+    });
+
+    assert.equal(context.motionIndicator.dataset.state, "normal");
+    assert.equal(context.values.get("motionIndicatorTitle"), "Normal");
+    assert.equal(context.values.get("motionIndicatorText"), "Light OFF");
+});
+
+test("fresh acceleration movement changes the indicator to green blinking state", () => {
+    const context = createMotionDisplayContext();
+    context.updateMotionSensorDisplay({
+        accel_x_g: 0.65,
+        accel_y_g: 0,
+        accel_z_g: 1,
+        gyro_x_dps: 0,
+        gyro_y_dps: 0,
+        gyro_z_dps: 0,
+        received_at: new Date().toISOString(),
+    });
+
+    assert.equal(context.motionIndicator.dataset.state, "motion");
+    assert.equal(context.values.get("motionIndicatorTitle"), "Motion detected");
+    assert.equal(context.values.get("motionIndicatorText"), "Green light blinks");
+});
+
+test("fresh gyroscope movement also activates the motion indicator", () => {
+    const context = createMotionDisplayContext();
+    context.updateMotionSensorDisplay({
+        accel_x_g: 0,
+        accel_y_g: 0,
+        accel_z_g: 1,
+        gyro_x_dps: 18,
+        gyro_y_dps: 0,
+        gyro_z_dps: 0,
+        received_at: new Date().toISOString(),
+    });
+
+    assert.equal(context.motionIndicator.dataset.state, "motion");
+    assert.equal(context.values.get("motionIndicatorTitle"), "Motion detected");
+});
+
+test("stale movement readings do not keep the green motion LED blinking", () => {
+    const context = createMotionDisplayContext();
+    context.updateMotionSensorDisplay({
+        accel_x_g: 0.65,
+        accel_y_g: 0,
+        accel_z_g: 1,
+        gyro_x_dps: 0,
+        gyro_y_dps: 0,
+        gyro_z_dps: 0,
+        received_at: new Date(Date.now() - 120000).toISOString(),
+    });
+
+    assert.equal(context.motionIndicator.dataset.state, "normal");
+    assert.equal(context.values.get("motionIndicatorTitle"), "Normal");
+    assert.equal(context.values.get("motionIndicatorText"), "Light OFF");
+});
+
+test("dashboard renders the motion LED indicator without restoring the old motion metric card", () => {
+    assert.match(html, /id="motionIndicator"/);
+    assert.match(html, /id="motionIndicatorLed"/);
+    assert.match(html, /id="motionIndicatorTitle"/);
+    assert.match(html, /id="motionIndicatorText"/);
+    assert.doesNotMatch(html, /id="motionAccelXValue"/);
+    assert.doesNotMatch(html, /class="card metric-card motion-card"/);
     assert.match(script, /updateMotionSensorDisplay\(latest\)/);
+    assert.match(script, /isMotionDetected\(reading\)/);
     assert.match(script, /excluded from stress score/);
 });
 

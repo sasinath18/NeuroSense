@@ -741,11 +741,96 @@
 
         .dashboard-heading-row {
             display: flex;
-            justify-content: flex-start;
+            justify-content: space-between;
             align-items: flex-end;
             gap: 24px;
             flex-wrap: wrap;
             margin-bottom: 21px;
+        }
+
+        .dashboard-heading-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-left: auto;
+        }
+
+        .motion-indicator {
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            min-width: 178px;
+            min-height: 54px;
+            padding: 9px 14px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--surface);
+            transition: border-color .2s ease, background-color .2s ease;
+        }
+
+        .motion-indicator[data-state="motion"] {
+            border-color: rgba(34, 197, 94, .42);
+            background: rgba(34, 197, 94, .055);
+        }
+
+        .motion-indicator-led {
+            width: 14px;
+            height: 14px;
+            flex: 0 0 14px;
+            border-radius: 50%;
+            background: #64748b;
+            box-shadow: 0 0 0 4px rgba(100, 116, 139, .14);
+        }
+
+        .motion-indicator[data-state="motion"] .motion-indicator-led {
+            background: #22c55e;
+            box-shadow: 0 0 0 4px rgba(34, 197, 94, .16), 0 0 13px rgba(34, 197, 94, .62);
+            animation: motion-led-blink .85s ease-in-out infinite;
+        }
+
+        .motion-indicator-copy {
+            display: grid;
+            gap: 3px;
+            min-width: 0;
+        }
+
+        .motion-indicator-copy strong {
+            color: var(--text);
+            font-size: 13px;
+            line-height: 1.2;
+            white-space: nowrap;
+        }
+
+        .motion-indicator-copy span {
+            color: var(--muted);
+            font-size: 11px;
+            line-height: 1.2;
+            white-space: nowrap;
+        }
+
+        @keyframes motion-led-blink {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: .28; transform: scale(.88); }
+        }
+
+        @media (max-width: 760px) {
+            .dashboard-heading-row {
+                align-items: stretch;
+            }
+
+            .dashboard-heading-actions {
+                width: 100%;
+                justify-content: flex-start;
+                margin-left: 0;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .motion-indicator[data-state="motion"] .motion-indicator-led {
+                animation: none;
+            }
         }
 
         .motion-card {
@@ -2714,9 +2799,25 @@
                     </p>
                 </div>
 
-                <button class="secondary-btn" data-go="monitoring">
-                    Open My Monitoring →
-                </button>
+                <div class="dashboard-heading-actions">
+                    <div id="motionIndicator"
+                         class="motion-indicator"
+                         data-state="normal"
+                         role="status"
+                         aria-live="polite"
+                         aria-atomic="true">
+                        <span id="motionIndicatorLed"
+                              class="motion-indicator-led"
+                              aria-hidden="true"></span>
+                        <div class="motion-indicator-copy">
+                            <strong id="motionIndicatorTitle">Normal</strong>
+                            <span id="motionIndicatorText">Light OFF</span>
+                        </div>
+                    </div>
+                    <button class="secondary-btn" data-go="monitoring">
+                        Open My Monitoring →
+                    </button>
+                </div>
 
             </div>
 
@@ -4433,6 +4534,66 @@ async function refreshPublicSystemStatus() {
     }
 }
 
+const MOTION_ACCELERATION_DEVIATION_THRESHOLD_G = 0.12;
+const MOTION_GYROSCOPE_MAGNITUDE_THRESHOLD_DPS = 15;
+const MOTION_READING_MAX_AGE_MS = 45000;
+
+function setMotionIndicatorState(motionDetected) {
+    const indicator = $("motionIndicator");
+    if (indicator) {
+        indicator.dataset.state = motionDetected ? "motion" : "normal";
+    }
+    setText("motionIndicatorTitle", motionDetected ? "Motion detected" : "Normal");
+    setText("motionIndicatorText", motionDetected ? "Green light blinks" : "Light OFF");
+}
+
+function isMotionDetected(reading) {
+    if (!reading) return false;
+
+    // Use the server receipt time first so device-clock drift cannot create false motion.
+    const rawTimestamp = reading.received_at || reading.timestamp;
+    const timestampMs = typeof rawTimestamp === "number"
+        ? (rawTimestamp < 1e12 ? rawTimestamp * 1000 : rawTimestamp)
+        : Date.parse(rawTimestamp || "");
+    if (!Number.isFinite(timestampMs)) return false;
+
+    const readingAgeMs = Date.now() - timestampMs;
+    if (readingAgeMs < -5000 || readingAgeMs > MOTION_READING_MAX_AGE_MS) {
+        return false;
+    }
+
+    const acceleration = ["accel_x_g", "accel_y_g", "accel_z_g"]
+        .map(field => reading[field]);
+    const gyroscope = ["gyro_x_dps", "gyro_y_dps", "gyro_z_dps"]
+        .map(field => reading[field]);
+    const hasAcceleration = acceleration.every(value =>
+        value !== null && value !== undefined && Number.isFinite(Number(value))
+    );
+    const hasGyroscope = gyroscope.every(value =>
+        value !== null && value !== undefined && Number.isFinite(Number(value))
+    );
+
+    if (hasAcceleration) {
+        const accelerationMagnitude = Math.hypot(...acceleration.map(Number));
+        // Ignore an all-zero/uninitialised sensor payload.
+        if (
+            accelerationMagnitude >= 0.5 &&
+            Math.abs(accelerationMagnitude - 1) >= MOTION_ACCELERATION_DEVIATION_THRESHOLD_G
+        ) {
+            return true;
+        }
+    }
+
+    if (hasGyroscope) {
+        const gyroscopeMagnitude = Math.hypot(...gyroscope.map(Number));
+        if (gyroscopeMagnitude >= MOTION_GYROSCOPE_MAGNITUDE_THRESHOLD_DPS) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 function updateMotionSensorDisplay(reading) {
     const fields = [
         ["motionAccelXValue", "accel_x_g", 3],
@@ -4451,6 +4612,8 @@ function updateMotionSensorDisplay(reading) {
         if (valid) hasMotionData = true;
         setText(elementId, valid ? Number(value).toFixed(decimals) : "--");
     });
+
+    setMotionIndicatorState(isMotionDetected(reading));
 
     if (!hasMotionData) {
         setText(
