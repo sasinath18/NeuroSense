@@ -10,7 +10,15 @@ First prepare the WESAD-derived dataset using the authorized WESAD release:
 python ml_model/preprocess_wesad.py
 ```
 
-Then evaluate each participant as a held-out test fold:
+The wearable trainer requires a valid `participant_id` column and at least four
+participants. It refuses missing/blank participant IDs and never falls back to a
+random record-level split. This prevents windows from the same person appearing
+in both training and the holdout set.
+
+After training the deployable artifact, evaluate each participant as a separate
+held-out fold:
+
+Then train the wearable model with a strict participant-held-out split:
 
 ```bash
 python ml_model/evaluate_wesad_loso.py \
