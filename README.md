@@ -168,7 +168,7 @@ Package the three private files only after all gates pass:
 python ml_model/package_face_stress_artifacts.py
 ```
 
-The command validates the model contract, complete LOSO report, model checksum and all three validation gates. It writes `data/local/face_stress_artifacts.zip` and prints the ZIP SHA-256. It does not train, validate or enable a model.
+The command validates the model contract, complete LOSO report, unique held-out participant folds, out-of-fold Brier/log-loss/ECE diagnostics, model checksum and all three validation gates. The raw probability diagnostics are not post-hoc calibration and do not prove confidence is reliable. It writes `data/local/face_stress_artifacts.zip` and prints the ZIP SHA-256. It does not train, validate or enable a model.
 
 Upload that ZIP to a maintainer-controlled Google Drive location and create a Viewer sharing link. Configure these Render environment variables:
 
