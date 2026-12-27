@@ -56,9 +56,16 @@ def build_ready_service(tmp_path, probabilities=(0.05, 0.15, 0.80), minimum_conf
     evaluation_path.write_text(json.dumps({
         "dataset_name": "EmpathicSchool",
         "feature_columns": FEATURE_COLUMNS,
+        "feature_contract_version": "1.0.0",
+        "window_seconds": 20.0,
+        "step_seconds": 5.0,
         "evaluation": {
             "validation": "Leave-One-Subject-Out (LOSO)",
             "participants": 5,
+            "folds": [
+                {"held_out_participant": f"S{index + 1}", "test_windows": 20}
+                for index in range(5)
+            ],
             "windows": 100,
             "evaluated_windows": 100,
             "not_evaluated_windows": 0,
