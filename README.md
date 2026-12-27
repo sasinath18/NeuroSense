@@ -156,6 +156,32 @@ unless the product architecture is deliberately changed and the rules are review
 - The free Render service currently uses SQLite and local music storage under `/tmp`; this filesystem is ephemeral. Configure Firebase Storage for durable per-user music uploads and cloud data backup.
 - Telegram emergency alerts require a configured Telegram bot token and a contact who explicitly accepts the invite. This is a check-in feature, not an emergency-response service.
 
+## Optional face-only stress model deployment
+
+The dedicated MediaPipe face-stress model is separate from the wearable model and from the AFFEC felt-valence/arousal experiments. It stays unavailable unless the training artifact, complete participant-held-out evaluation and private independent-validation report match the runtime feature contract.
+
+After an authorised EmpathicSchool training run, complete browser/offline feature-parity testing, independent-user validation and probability calibration. Only a maintainer who has reviewed the evidence should mark all three validation gates as `passed` in the private `face_stress_validation.json`. Its `artifact_sha256` must be the SHA-256 of the exact `face_stress_model.joblib` artifact.
+
+Package the three private files only after all gates pass:
+
+```bash
+python ml_model/package_face_stress_artifacts.py
+```
+
+The command validates the model contract, complete LOSO report, model checksum and all three validation gates. It writes `data/local/face_stress_artifacts.zip` and prints the ZIP SHA-256. It does not train, validate or enable a model.
+
+Upload that ZIP to a maintainer-controlled Google Drive location and create a Viewer sharing link. Configure these Render environment variables:
+
+- `NEUROSENSE_FACE_STRESS_BUNDLE_URL`: HTTPS Google Drive Viewer link for the ZIP.
+- `NEUROSENSE_FACE_STRESS_BUNDLE_SHA256`: exact SHA-256 printed by the packaging command.
+- `NEUROSENSE_FACE_STRESS_ENABLED`: leave `false` until the separate demo/acceptance approval.
+
+At startup, the backend downloads the bundle only from HTTPS Google Drive hosts, verifies the pinned SHA-256, and extracts only the three allow-listed files within size limits. Extra ZIP entries, traversal paths, missing files and checksum mismatches fail closed. The validation JSON must still match the extracted model artifact hash, and the backend independently rechecks LOSO coverage and the three gates.
+
+A Drive Viewer link is link-accessible, not private access control. Use a maintainer-controlled folder and rotate/remove the link when it is no longer needed. SHA-256 protects artifact integrity against unexpected file changes; it does not prove the identity of whoever published the file. Only package and deploy a model artifact produced by a trusted maintainer, because loading a joblib/pickle artifact executes trusted serialized Python objects.
+
+The feature remains disabled by default. Do not enable it for a demonstration simply because a model file exists or the trainer completed; all validation gates and the exact installed artifact must be independently approved first.
+
 ## Face Scan manual QA
 
 Use the [Face Scan Manual QA Checklist](docs/FACESCAN_MANUAL_QA.md) to verify camera permission, the 120-second browser-local scan, blink tracking, the model-pending stress state and stop/privacy behaviour before a prototype demonstration.
