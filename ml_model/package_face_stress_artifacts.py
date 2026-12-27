@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import joblib
+import numpy as np
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL = ROOT_DIR / "ml_model" / "face_stress_model.joblib"
