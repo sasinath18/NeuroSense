@@ -7074,6 +7074,10 @@ window.addEventListener("resize", () => {
     resizeTimer = setTimeout(() => {
         drawAllCharts();
         if ($("page-monitoring")?.classList.contains("active")) drawIndividualMonitoringCharts();
+        if ($("page-analytics")?.classList.contains("active")) {
+            drawAnalyticsDayOverview(analyticsDayData, analyticsBaseline);
+            drawAnalyticsRecoveryComparison(analyticsDayData?.recovery_sessions || []);
+        }
         if (cameraStream) sizeFaceOverlay();
     }, 150);
 });
