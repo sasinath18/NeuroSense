@@ -91,7 +91,7 @@ def validate_artifacts(
     total = int(evaluation_metrics.get("windows", 0))
     evaluated = int(evaluation_metrics.get("evaluated_windows", 0))
     omitted = int(evaluation_metrics.get("not_evaluated_windows", total - evaluated))
-    participants = int(evaluation_metrics.get("participants", report.get("participant_count", 0)))
+    participants = int(evaluation_metrics.get("participants", evaluation.get("participant_count", 0)))
     folds = evaluation_metrics.get("folds")
     held_out_participants = [
         str(fold.get("held_out_participant", "")).strip()
@@ -127,8 +127,8 @@ def validate_artifacts(
         diagnostics_complete = False
 
     try:
-        report_window_seconds = float(report.get("window_seconds", -1))
-        report_step_seconds = float(report.get("step_seconds", -1))
+        report_window_seconds = float(evaluation.get("window_seconds", -1))
+        report_step_seconds = float(evaluation.get("step_seconds", -1))
         bundle_window_seconds = float(model_bundle.get("window_seconds", -2))
         bundle_step_seconds = float(model_bundle.get("step_seconds", -2))
         timing_contract_ok = (
