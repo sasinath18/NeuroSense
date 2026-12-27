@@ -22,7 +22,7 @@ import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import (
-    accuracy_score, classification_report, confusion_matrix, f1_score,
+    accuracy_score, classification_report, confusion_matrix, f1_score, log_loss,
     recall_score,
 )
 from sklearn.model_selection import LeaveOneGroupOut
@@ -565,7 +565,7 @@ def create_classifier() -> Pipeline:
 
 
 def evaluate_loso(frame: pd.DataFrame, feature_columns: list[str]) -> dict[str, Any]:
-    """Evaluate using participant-held-out folds, never random window splits."""
+    """Evaluate class predictions and raw probabilities using participant-held-out folds."""
     x = frame[feature_columns].replace([np.inf, -np.inf], np.nan)
     y = frame["stress_label"].astype(int)
     groups = frame["participant_id"].astype(str)
@@ -574,11 +574,12 @@ def evaluate_loso(frame: pd.DataFrame, feature_columns: list[str]) -> dict[str, 
             f"Only {groups.nunique()} participants are usable. At least four are "
             "required for exploratory LOSO evaluation; more are strongly preferred."
         )
-    if y.nunique() < 2:
-        raise ValueError("At least two stress classes are required.")
+    if not set(y.unique()).issubset({0, 1, 2}) or y.nunique() < 2:
+        raise ValueError("Stress labels must use at least two documented classes from 0/1/2.")
 
     ordered_labels = [0, 1, 2]
     predictions = np.full(len(frame), -1, dtype=int)
+    probabilities = np.full((len(frame), len(ordered_labels)), np.nan, dtype=float)
     folds = []
     for train_idx, test_idx in LeaveOneGroupOut().split(x, y, groups):
         y_train = y.iloc[train_idx]
@@ -587,7 +588,29 @@ def evaluate_loso(frame: pd.DataFrame, feature_columns: list[str]) -> dict[str, 
         model = create_classifier()
         model.fit(x.iloc[train_idx], y_train)
         fold_predictions = model.predict(x.iloc[test_idx])
+        raw_fold_probabilities = np.asarray(
+            model.predict_proba(x.iloc[test_idx]), dtype=float
+        )
+        model_classes = [int(value) for value in model.classes_]
+        aligned_fold_probabilities = np.zeros(
+            (len(test_idx), len(ordered_labels)), dtype=float
+        )
+        for source_index, class_label in enumerate(model_classes):
+            if class_label not in ordered_labels:
+                raise ValueError("A LOSO fold produced an undocumented stress class.")
+            aligned_fold_probabilities[:, ordered_labels.index(class_label)] = (
+                raw_fold_probabilities[:, source_index]
+            )
+        row_sums = aligned_fold_probabilities.sum(axis=1)
+        if (
+            not np.isfinite(aligned_fold_probabilities).all()
+            or (aligned_fold_probabilities < 0).any()
+            or not np.allclose(row_sums, 1.0, atol=1e-6)
+        ):
+            raise ValueError("A LOSO fold produced invalid probability values.")
+
         predictions[test_idx] = fold_predictions
+        probabilities[test_idx] = aligned_fold_probabilities
         folds.append({
             "held_out_participant": str(groups.iloc[test_idx[0]]),
             "train_windows": int(len(train_idx)),
@@ -599,11 +622,69 @@ def evaluate_loso(frame: pd.DataFrame, feature_columns: list[str]) -> dict[str, 
             )),
         })
 
-    valid = predictions >= 0
+    valid = (predictions >= 0) & np.isfinite(probabilities).all(axis=1)
     if not valid.any():
         raise ValueError("LOSO validation produced no valid held-out predictions.")
-    y_true = y.iloc[np.flatnonzero(valid)]
+    y_true = y.iloc[np.flatnonzero(valid)].to_numpy(dtype=int)
     y_pred = predictions[valid]
+    oof_probabilities = probabilities[valid]
+
+    one_hot = np.eye(len(ordered_labels), dtype=float)[y_true]
+    multiclass_brier = float(
+        np.mean(np.sum((oof_probabilities - one_hot) ** 2, axis=1))
+    )
+    raw_log_loss = float(
+        log_loss(y_true, oof_probabilities, labels=ordered_labels)
+    )
+    high_stress_target = (y_true == 2).astype(float)
+    high_stress_brier = float(
+        np.mean((oof_probabilities[:, 2] - high_stress_target) ** 2)
+    )
+
+    # Top-label expected calibration error compares maximum predicted class
+    # probability with held-out classification accuracy in confidence bins.
+    confidence = oof_probabilities.max(axis=1)
+    is_correct = (y_pred == y_true).astype(float)
+    reliability_bins = []
+    expected_calibration_error = 0.0
+    for bin_index in range(10):
+        lower = bin_index / 10
+        upper = (bin_index + 1) / 10
+        selected = (
+            (confidence >= lower) & (confidence <= upper)
+            if bin_index == 9
+            else (confidence >= lower) & (confidence < upper)
+        )
+        count = int(selected.sum())
+        if count == 0:
+            continue
+        mean_confidence = float(confidence[selected].mean())
+        observed_accuracy = float(is_correct[selected].mean())
+        expected_calibration_error += (
+            count / len(confidence)
+        ) * abs(mean_confidence - observed_accuracy)
+        reliability_bins.append({
+            "lower_confidence": lower,
+            "upper_confidence": upper,
+            "count": count,
+            "mean_confidence": mean_confidence,
+            "observed_accuracy": observed_accuracy,
+        })
+
+    probability_diagnostics = {
+        "probability_source": "participant-held-out raw predict_proba",
+        "post_hoc_calibration_applied": False,
+        "multiclass_brier_score": multiclass_brier,
+        "high_stress_probability_brier_score": high_stress_brier,
+        "log_loss": raw_log_loss,
+        "top_label_expected_calibration_error": float(expected_calibration_error),
+        "reliability_bins": reliability_bins,
+        "note": (
+            "These are raw out-of-fold probability diagnostics, not post-hoc "
+            "calibration and not evidence of reliable confidence on new users."
+        ),
+    }
+
     return {
         "validation": "Leave-One-Subject-Out (LOSO)",
         "participants": int(groups.nunique()),
@@ -631,6 +712,7 @@ def evaluate_loso(frame: pd.DataFrame, feature_columns: list[str]) -> dict[str, 
             target_names=[LABEL_NAMES[index] for index in ordered_labels],
             zero_division=0, output_dict=True,
         ),
+        "probability_diagnostics": probability_diagnostics,
         "folds": folds,
         "not_evaluated_windows": int((~valid).sum()),
     }
