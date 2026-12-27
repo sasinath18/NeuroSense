@@ -6453,14 +6453,7 @@ function drawAnalyticsCharts() {
     setText("analyticsTempStatus", temperature.data.length ? temperature.data.length + " readings" : "No data");
 }
 
-$("analyticsRangeSelect").addEventListener("change", event => {
-    const nextRange = Number(event.target.value);
-    if (![1, 7, 30].includes(nextRange)) return;
-    analyticsRangeDays = nextRange;
-    updateAnalyticsSummaries();
-    drawAnalyticsCharts();
-    renderAnalyticsRecords(null, { events: analyticsEvents });
-});
+
 
 $("analyticsRefreshBtn")?.addEventListener("click", () => {
     refreshBackendData();
@@ -6809,61 +6802,6 @@ function drawAnalyticsDayOverview(data, baseline = null) {
     });
 }
 
-function finiteMetric(record, field) {
-    const value = Number(record?.[field]);
-    return record?.[field] !== null && record?.[field] !== undefined && Number.isFinite(value)
-        ? value
-        : null;
-}
-
-function renderAnalyticsDayActivity(faces, recoveries, targetId = "analyticsDayActivityList") {
-    const list = $(targetId);
-    if (!list) return;
-    list.replaceChildren();
-    const activities = [
-        ...(recoveries || []).map(item => ({
-            kind: (item.activity || "Recovery") + " recovery",
-            at: item.completed_at || item.completedAt || item.started_at,
-            detail: (item.completed ? "Completed" : "Not completed") +
-                (item.duration_seconds ? " · " + Math.round(Number(item.duration_seconds)/60) + " min" : "")
-        })),
-        ...(faces || []).map(item => ({
-            kind: "Face scan · blink summary",
-            at: item.recorded_at,
-            detail: finiteMetric(item, "blinks_per_minute") === null
-                ? "Blink rate unavailable"
-                : Number(item.blinks_per_minute).toFixed(1) + " blinks/min"
-        }))
-    ].filter(item => item.at).sort((a,b) => new Date(b.at) - new Date(a.at));
-
-    if (!activities.length) {
-        const empty = document.createElement("p");
-        empty.className = "muted small";
-        empty.textContent = "No face scans or recovery sessions saved for this date.";
-        list.appendChild(empty);
-        return;
-    }
-    activities.forEach(item => {
-        const row = document.createElement("div");
-        row.className = "analytics-day-activity-item";
-        const info = document.createElement("div");
-        const title = document.createElement("strong");
-        title.textContent = item.kind;
-        const detail = document.createElement("small");
-        detail.textContent = item.detail;
-        info.append(title, detail);
-        const time = document.createElement("span");
-        time.className = "muted small";
-        time.textContent = formatReadingTime(item.at);
-        row.append(info, time);
-        list.appendChild(row);
-    });
-}
-
-$("analyticsDayDate").value = localCalendarDate();
-$("analyticsDayDate").max = localCalendarDate();
-$("analyticsDayDate").addEventListener("change", () => loadAnalyticsDay());
-
 function drawAnalyticsRecoveryComparison(sessions, canvasId = "analyticsRecoveryCompareChart", noteId = "analyticsRecoveryCompareNote") {
     const canvas=$(canvasId);
     if(!canvas)return;
@@ -6933,40 +6871,6 @@ $("analyticsDayDate").value = localCalendarDate();
 $("analyticsDayDate").max = localCalendarDate();
 $("analyticsDayDate").addEventListener("change", () => loadAnalyticsDay());
 
-
-document.querySelectorAll("[data-analytics-tab]").forEach(button => {
-    button.addEventListener("click", () => {
-        analyticsActiveTab = button.dataset.analyticsTab;
-        document.querySelectorAll("[data-analytics-tab]").forEach(tab => {
-            const active = tab === button;
-            tab.classList.toggle("active", active);
-            tab.setAttribute("aria-selected", String(active));
-        });
-        document.querySelectorAll("[data-analytics-panel]").forEach(panel => {
-            const active = panel.dataset.analyticsPanel === analyticsActiveTab;
-            panel.hidden = !active;
-            panel.classList.toggle("active", active);
-        });
-        if (analyticsActiveTab === "session") {
-            setTimeout(() => drawAnalyticsSessionTimeline(
-                analyticsDayData?.readings || [],
-                analyticsDayData?.face_summaries || []
-            ), 60);
-        }
-        if (analyticsActiveTab === "day") {
-            setTimeout(() => {
-                drawAnalyticsDayOverview(analyticsDayData);
-                drawAnalyticsRecoveryComparison(analyticsDayData?.recovery_sessions || [], "analyticsRecoveryCompareDayChart", "analyticsRecoveryDayNote");
-            }, 60);
-        }
-        if (analyticsActiveTab === "trends") setTimeout(drawAnalyticsCharts, 60);
-    });
-});
-
-$("analyticsSessionList")?.addEventListener("click", event => {
-    const item = event.target.closest("[data-analytics-session-id]");
-    if (item) selectAnalyticsSession(item.dataset.analyticsSessionId);
-});
 
 function cssVariable(name) {
     return getComputedStyle(document.documentElement)
