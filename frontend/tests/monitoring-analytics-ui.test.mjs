@@ -45,37 +45,36 @@ test("Analytics is a single selected-date whole-day page without session history
 });
 
 test("Day Overview labels all six sensors and shows the available references beside them",()=>{
- for(const label of ["HR","HRV","GSR","BRT","AH","GTH"])assert.match(html,new RegExp('code: "'+label+'"'));
- assert.match(html,/60–100 bpm · resting adult/);
- assert.match(html,/15–20 \\/min · approximate resting/);
- assert.match(html,/Personal baseline needed/);
- assert.match(html,/Raw ADC · personal baseline needed/);
- assert.match(html,/≈1 g when stationary/);
- assert.match(html,/≈0 °\\/s when stationary/);
+ for(const label of ["HR","HRV","GSR","BRT","AH","GTH"]) assert.ok(html.includes('code: "'+label+'"'),label);
+ assert.ok(html.includes("60–100 bpm · resting adult"));
+ assert.ok(html.includes("15–20 /min · approximate resting"));
+ assert.ok(html.includes("Personal baseline needed"));
+ assert.ok(html.includes("Raw ADC · personal baseline needed"));
+ assert.ok(html.includes("≈1 g when stationary"));
+ assert.ok(html.includes("≈0 °/s when stationary"));
 });
 
 test("The full-day chart uses six aligned 24-hour lanes and highlights fixed-reference excursions",()=>{
- assert.match(html,/function drawAnalyticsDayOverview\\(data, baseline = null\\)/);
- assert.match(html,/\\[0, 6, 12, 18, 24\\]/);
- assert.match(html,/outsideColor/);
- assert.match(html,/previous\\.value < lane\\.range\\.min/);
- assert.match(html,/ctx\\.strokeStyle = outside \\? outsideColor : lane\\.color/);
- assert.match(html,/normalFill/);
- assert.match(html,/Personal baseline/);
- assert.match(html,/analyticsBaseline/);
+ assert.ok(html.includes("function drawAnalyticsDayOverview(data, baseline = null)"));
+ assert.ok(html.includes("[0, 6, 12, 18, 24]"));
+ assert.ok(html.includes("outsideColor"));
+ assert.ok(html.includes("previous.value < lane.range.min"));
+ assert.ok(html.includes("ctx.strokeStyle = outside ? outsideColor : lane.color"));
+ assert.ok(html.includes("normalFill"));
+ assert.ok(html.includes("analyticsBaseline"));
 });
 
 test("Date selection loads that complete local day and its personal baseline",()=>{
- assert.match(html,/apiRequest\\("\\/api\\/analytics\\/day\\?" \\+ query\\.toString\\(\\)\\)/);
- assert.match(html,/apiRequest\\("\\/api\\/baseline"\\)/);
- assert.match(html,/timezone_offset_minutes: String\\(new Date\\(selectedDay \\+ "T12:00:00"\\)\\.getTimezoneOffset\\(\\)\\)/);
- assert.match(html,/function renderAnalyticsDay\\(data, isToday\\)/);
- assert.match(html,/loadAnalyticsDay\\(\\);/);
+ assert.ok(html.includes('apiRequest("/api/analytics/day?" + query.toString())'));
+ assert.ok(html.includes('apiRequest("/api/baseline")'));
+ assert.ok(html.includes('timezone_offset_minutes: String(new Date(selectedDay + "T12:00:00").getTimezoneOffset())'));
+ assert.ok(html.includes("function renderAnalyticsDay(data, isToday)"));
+ assert.ok(html.includes('$("analyticsDayDate").addEventListener("change", () => loadAnalyticsDay())'));
 });
 
 test("Day Analytics never substitutes a face score or invents missing sensor data",()=>{
  assert.match(analytics,/Blink rate is not a face-based stress score/);
- assert.match(html,/No saved readings/);
- assert.match(html,/No validated sensor-model stress predictions were saved/);
- assert.match(html,/NeuroSense analytics are experimental wellness information, not medical diagnoses/);
+ assert.ok(html.includes("No saved readings"));
+ assert.ok(html.includes("No validated sensor-model stress predictions were saved"));
+ assert.match(analytics,/NeuroSense analytics are experimental wellness information, not medical diagnoses/);
 });
