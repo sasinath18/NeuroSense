@@ -56,6 +56,17 @@ def create_valid_artifacts(directory: Path):
                 {"held_out_participant": f"S{index + 1}", "test_windows": 30}
                 for index in range(8)
             ],
+            "probability_diagnostics": {
+                "probability_source": "participant-held-out raw predict_proba",
+                "post_hoc_calibration_applied": False,
+                "multiclass_brier_score": 0.4,
+                "high_stress_probability_brier_score": 0.2,
+                "log_loss": 0.8,
+                "top_label_expected_calibration_error": 0.1,
+                "reliability_bins": [
+                    {"lower_confidence": 0.5, "upper_confidence": 0.6, "count": 10}
+                ],
+            },
             "evaluated_windows": 240,
             "not_evaluated_windows": 0,
         },
