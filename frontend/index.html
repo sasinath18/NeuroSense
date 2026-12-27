@@ -6635,7 +6635,7 @@ function renderAnalyticsSessionList(sessions) {
     if (!hasSessions) {
         const empty = document.createElement("p");
         empty.className = "muted small";
-        empty.textContent = "No completed monitoring intervals were saved for this date. Daily readings and face/recovery activity remain available in Day Summary.";
+        empty.textContent = "No completed monitoring intervals were saved for this date. Daily readings and face/recovery activity remain available in Day Overview.";
         list.appendChild(empty);
         analyticsSelectedSessionId = null;
         renderAnalyticsSessionDetail(analyticsDayData, []);
@@ -6684,7 +6684,7 @@ function renderAnalyticsSessionDetail(data, sessions) {
         setText("analyticsSelectedSessionTime", "No monitoring interval summary exists for this date.");
         setText("analyticsSelectedSessionType", "Hardware monitoring");
         setText("analyticsSelectedSessionReadings", readings.length + " day readings");
-        setText("analyticsSelectedSessionSummary", "This view will populate when a monitoring interval is closed and its summary is saved. The Day Summary tab still shows all recorded readings.");
+        setText("analyticsSelectedSessionSummary", "This view will populate when a monitoring interval is closed and its summary is saved. The Day Overview tab still shows all recorded readings.");
         setText("analyticsSessionChartBadge", readings.length + " day samples");
         setText("analyticsFaceStatus", faces.length + " face scans");
         setText("analyticsFaceBlinkRate", faces.length ? Number(faces[faces.length - 1].blinks_per_minute).toFixed(1) : "--");
