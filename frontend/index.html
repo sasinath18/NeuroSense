@@ -3400,7 +3400,7 @@
     <span><i class="analytics-legend-swatch outside"></i>Outside reference</span>
     <span><i class="analytics-legend-swatch baseline"></i>Personal or stationary baseline</span>
    </div>
-   <p class="analytics-daily-chart-note">HR 60–100 bpm and blink rate 15–20/min are approximate resting references, not universal targets. HRV and raw GSR require personal calibration. AH and GTH describe movement, not medical ranges. These references are contextual guides, not medical alarms.</p>
+   <p class="analytics-daily-chart-note">HR 60–100 bpm and blink rate 15–20/min are approximate resting references. HRV 40–70 ms is an illustrative contextual band, not a universal personal range. GSR is raw ADC and needs calibration. AH and GTH describe movement, not medical ranges. These guides are not medical alarms.</p>
   </article>
   <div class="analytics-daily-lower-grid">
    <article class="card analytics-daily-panel">
@@ -6905,10 +6905,8 @@ function drawAnalyticsDayOverview(data, baseline = null) {
         },
         {
             code: "HRV", label: "Heart-rate variability", unit: "ms",
-            reference: finiteMetric(baseline, "hrv_ms") === null
-                ? "Personal baseline needed"
-                : "Personal baseline · " + Number(baseline.hrv_ms).toFixed(1) + " ms",
-            baseline: finiteMetric(baseline, "hrv_ms"),
+            reference: "40–70 ms · illustrative*",
+            range: {min: 40, max: 70},
             points: readings.map(row => ({at: row.timestamp, value: finiteMetric(row, "hrv_ms")})).filter(point => point.value !== null),
             color: "#35c7dc", decimals: 1
         },
