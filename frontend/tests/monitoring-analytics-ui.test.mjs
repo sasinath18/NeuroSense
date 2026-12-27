@@ -35,16 +35,21 @@ test("Removed Monitoring controls have no direct event bindings",()=>{
  assert.doesNotMatch(html, /\$\("calibrateBaselineBtn"\)\.addEventListener/);
  assert.doesNotMatch(html, /\$\("monitorRefreshBtn"\)\.addEventListener/);
 });
-test("Analytics is a single selected-date whole-day page without session history or Trends",()=>{
- for(const id of ["analyticsDayDate","analyticsRefreshBtn","analyticsDayMode","analyticsDayReadingCount","analyticsDayAverageStress","analyticsDayPeakStress","analyticsDayFaceCount","analyticsDayRecoveryCount","analyticsDayOverviewChart","analyticsRecoveryCompareChart","analyticsDayActivityList","analyticsFaceBlinkAverage","analyticsDayInsight"])
+test("Analytics has exactly Session Overview and Day Overview tabs",()=>{
+ for(const id of ["analyticsSessionTab","analyticsDayTab","analyticsPanel-session","analyticsPanel-day","analyticsDayDate","analyticsRefreshBtn"])
   assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
- assert.doesNotMatch(analytics,/Session history|Monitoring sessions|data-analytics-tab|analyticsPanel-trends|Trend window|Last 7 days/);
- assert.match(analytics,/Select a date/);
- assert.match(analytics,/00:00–24:00/);
- assert.match(analytics,/Whole-day sensor analysis/);
+ assert.match(analytics,/Session Overview/);
+ assert.match(analytics,/Day Overview/);
+ assert.doesNotMatch(analytics,/data-analytics-tab="trends"|analyticsPanel-trends|Trend window|Last 7 days/);
 });
-
-test("Day Overview labels all six sensors and shows the available references beside them",()=>{
+test("Session Overview restores the saved-session graph, score, face details and recovery comparison",()=>{
+ for(const id of ["analyticsSessionList","analyticsSelectedSessionTitle","analyticsLatestStressScore","analyticsSessionDetailChart","analyticsFaceBlinkRate","analyticsSessionRecoveryActivityList","analyticsRecoveryCompareChart"])
+  assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
+ assert.match(analytics,/function renderAnalyticsSessionList\(sessions\)/);
+ assert.match(analytics,/function drawAnalyticsSessionTimeline\(readings, faces\)/);
+ assert.match(analytics,/function renderAnalyticsLatestScore\(payload\)/);
+});
+test("Day Overview labels all six sensors with their contextual references",()=>{
  for(const label of ["HR","HRV","GSR","BRT","AH","GTH"]) assert.ok(html.includes('code: "'+label+'"'),label);
  assert.ok(html.includes("60–100 bpm · resting adult"));
  assert.ok(html.includes("15–20 /min · approximate resting"));
@@ -53,7 +58,6 @@ test("Day Overview labels all six sensors and shows the available references bes
  assert.ok(html.includes("≈1 g when stationary"));
  assert.ok(html.includes("≈0 °/s when stationary"));
 });
-
 test("The full-day chart uses six aligned 24-hour lanes and highlights fixed-reference excursions",()=>{
  assert.ok(html.includes("function drawAnalyticsDayOverview(data, baseline = null)"));
  assert.ok(html.includes("[0, 6, 12, 18, 24]"));
