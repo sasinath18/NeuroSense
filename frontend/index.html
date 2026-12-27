@@ -6725,11 +6725,11 @@ async function loadAnalyticsDay() {
             : "No saved readings, monitoring sessions or recovery activities were found for this date.");
         requestAnimationFrame(() => {
             if (analyticsActiveTab === "session") {
-                drawAnalyticsSessionTimeline(readings, faces, recoveries);
+                const selected=analyticsGetSelectedSession(analyticsDayData);
+                drawAnalyticsSessionTimeline(selected.readings,selected.faces,selected.recoveries,selected.session);
+                drawAnalyticsSessionBeforeAfter(selected.recoveries);
             } else {
                 drawAnalyticsDayOverview(analyticsDayData, analyticsBaseline);
-                drawAnalyticsStressTimeline(readings);
-                drawAnalyticsRecoveryComparison(recoveries, "analyticsRecoveryCompareDayChart", "analyticsRecoveryDayNote");
             }
         });
     } catch (error) {
@@ -7443,11 +7443,11 @@ window.addEventListener("resize", () => {
         if ($("page-monitoring")?.classList.contains("active")) drawIndividualMonitoringCharts();
         if ($("page-analytics")?.classList.contains("active")) {
             if (analyticsActiveTab === "session") {
-                drawAnalyticsSessionTimeline(analyticsDayData?.readings || [], analyticsDayData?.face_summaries || [], analyticsDayData?.recovery_sessions || []);
+                const selected=analyticsGetSelectedSession(analyticsDayData);
+                drawAnalyticsSessionTimeline(selected.readings,selected.faces,selected.recoveries,selected.session);
+                drawAnalyticsSessionBeforeAfter(selected.recoveries);
             } else {
                 drawAnalyticsDayOverview(analyticsDayData, analyticsBaseline);
-                drawAnalyticsStressTimeline(analyticsDayData?.readings || []);
-                drawAnalyticsRecoveryComparison(analyticsDayData?.recovery_sessions || [], "analyticsRecoveryCompareDayChart", "analyticsRecoveryDayNote");
             }
         }
         if (cameraStream) sizeFaceOverlay();
