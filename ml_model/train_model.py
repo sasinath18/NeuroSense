@@ -30,10 +30,7 @@ from sklearn.metrics import (
     confusion_matrix,
     f1_score,
 )
-from sklearn.model_selection import (
-    GroupShuffleSplit,
-    train_test_split,
-)
+from sklearn.model_selection import GroupShuffleSplit
 from sklearn.pipeline import Pipeline
 
 
@@ -230,66 +227,67 @@ def prepare_features(df):
 # ============================================================
 
 def split_dataset(X, y, df):
+    """Create a strict participant-held-out split; never split windows randomly."""
 
-    # Prefer participant-level split to reduce data leakage.
-    if (
-        "participant_id" in df.columns
-        and df["participant_id"].nunique() >= 2
-    ):
-
-        groups = df["participant_id"].fillna(
-            "unknown-participant"
-        )
-
-        splitter = GroupShuffleSplit(
-            n_splits=100,
-            test_size=TEST_SIZE,
-            random_state=RANDOM_STATE
-        )
-
-        for train_idx, test_idx in splitter.split(
-            X, y, groups
-        ):
-
-            if (
-                y.iloc[train_idx].nunique() >= 2
-                and y.iloc[test_idx].nunique() >= 2
-            ):
-
-                print(
-                    "\nParticipant-level split selected."
-                )
-
-                return (
-                    X.iloc[train_idx],
-                    X.iloc[test_idx],
-                    y.iloc[train_idx],
-                    y.iloc[test_idx]
-                )
-
+    if "participant_id" not in df.columns:
         raise ValueError(
-            "Could not create a participant-level split "
-            "containing all required classes. "
-            "Collect more participants or labelled data."
+            "Wearable stress training requires participant_id for a "
+            "participant-held-out split. Record-level fallback is disabled."
         )
 
-    # Fallback: record-level split.
-    print(
-        "\nWARNING: participant_id is unavailable "
-        "or contains only one participant."
-    )
+    participant_ids = df["participant_id"]
+    if participant_ids.isna().any():
+        raise ValueError(
+            "participant_id contains missing values. Resolve subject identity "
+            "before training; unknown participants cannot be grouped safely."
+        )
 
-    print(
-        "Using stratified record-level split. "
-        "This is weaker validation and may overestimate performance."
-    )
+    groups = participant_ids.astype(str).str.strip()
+    if groups.eq("").any():
+        raise ValueError(
+            "participant_id contains empty values. Resolve subject identity "
+            "before training; unknown participants cannot be grouped safely."
+        )
 
-    return train_test_split(
-        X,
-        y,
+    participant_count = int(groups.nunique())
+    if participant_count < 4:
+        raise ValueError(
+            "Participant-held-out training requires at least 4 labelled "
+            f"participants; found {participant_count}."
+        )
+
+    splitter = GroupShuffleSplit(
+        n_splits=100,
         test_size=TEST_SIZE,
         random_state=RANDOM_STATE,
-        stratify=y
+    )
+
+    for train_idx, test_idx in splitter.split(X, y, groups):
+        train_groups = set(groups.iloc[train_idx])
+        test_groups = set(groups.iloc[test_idx])
+        if not train_groups.isdisjoint(test_groups):
+            raise RuntimeError(
+                "Participant leakage detected in wearable train/test split."
+            )
+
+        if (
+            y.iloc[train_idx].nunique() >= 2
+            and y.iloc[test_idx].nunique() >= 2
+        ):
+            print(
+                f"\nParticipant-level split selected "
+                f"({len(train_groups)} train / {len(test_groups)} test participants)."
+            )
+            return (
+                X.iloc[train_idx],
+                X.iloc[test_idx],
+                y.iloc[train_idx],
+                y.iloc[test_idx],
+            )
+
+    raise ValueError(
+        "Could not create a participant-level split containing all required "
+        "classes. Collect more participants or labelled data."
     )
 
 

@@ -46,6 +46,15 @@ def test_loso_evaluates_every_participant_once_without_leakage():
         "accuracy", "balanced_accuracy", "macro_f1"
     ))
 
+    calibration = report["probability_calibration_assessment"]
+    assert calibration["probability_source"] == "out-of-fold RandomForest predict_proba"
+    assert calibration["post_hoc_calibration_applied"] is False
+    assert calibration["stress_class"] == "stress"
+    assert 0 <= calibration["stress_probability_brier_score"] <= 1
+    assert 0 <= calibration["expected_calibration_error"] <= 1
+    assert calibration["log_loss"] > 0
+    assert sum(item["count"] for item in calibration["reliability_bins"]) == len(frame)
+
 
 def test_loso_refuses_missing_participant_id_instead_of_falling_back():
     frame = make_dataset().drop(columns=["participant_id"])

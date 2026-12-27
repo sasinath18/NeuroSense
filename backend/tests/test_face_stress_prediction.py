@@ -56,9 +56,27 @@ def build_ready_service(tmp_path, probabilities=(0.05, 0.15, 0.80), minimum_conf
     evaluation_path.write_text(json.dumps({
         "dataset_name": "EmpathicSchool",
         "feature_columns": FEATURE_COLUMNS,
+        "feature_contract_version": "1.0.0",
+        "window_seconds": 20.0,
+        "step_seconds": 5.0,
         "evaluation": {
             "validation": "Leave-One-Subject-Out (LOSO)",
             "participants": 5,
+            "folds": [
+                {"held_out_participant": f"S{index + 1}", "test_windows": 20}
+                for index in range(5)
+            ],
+            "probability_diagnostics": {
+                "probability_source": "participant-held-out raw predict_proba",
+                "post_hoc_calibration_applied": False,
+                "multiclass_brier_score": 0.4,
+                "high_stress_probability_brier_score": 0.2,
+                "log_loss": 0.8,
+                "top_label_expected_calibration_error": 0.1,
+                "reliability_bins": [
+                    {"lower_confidence": 0.5, "upper_confidence": 0.6, "count": 10}
+                ],
+            },
             "windows": 100,
             "evaluated_windows": 100,
             "not_evaluated_windows": 0,
@@ -91,6 +109,19 @@ def test_face_stress_is_unavailable_when_no_research_model_is_installed(tmp_path
     assert status["raw_camera_frames_uploaded"] is False
     assert status["features_persisted"] is False
     assert status["wearable_features_used"] is False
+
+
+def test_face_stress_rejects_loso_report_missing_a_participant_fold(tmp_path):
+    service = build_ready_service(tmp_path)
+    report_path = tmp_path / "face_stress_evaluation.json"
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    report["evaluation"]["folds"].pop()
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+
+    service.initialize()
+
+    assert service.status == "loso_validation_incomplete"
+    assert service.status_payload()["inference_available"] is False
 
 
 def test_face_stress_requires_validation_file_before_inference(tmp_path):
