@@ -35,46 +35,47 @@ test("Removed Monitoring controls have no direct event bindings",()=>{
  assert.doesNotMatch(html, /\$\("calibrateBaselineBtn"\)\.addEventListener/);
  assert.doesNotMatch(html, /\$\("monitorRefreshBtn"\)\.addEventListener/);
 });
-test("Analytics remains a separate page with its range filter and chart targets",()=>{
- for(const id of ["analyticsRangeSelect","analyticsRefreshBtn","analyticsRangeLabel","analyticsReadingCount","analyticsLastUpdated","averageHeartRate","averageHrv","averageGsr","analyticsSessionCount","analyticsHeartChart","analyticsHrvChart","analyticsGsrChart","analyticsTempChart","analyticsHeartStatus","analyticsHrvStatus","analyticsGsrStatus","analyticsTempStatus","highStressCountBadge","highStressEventList"])
+test("Analytics is a single selected-date whole-day page without session history or Trends",()=>{
+ for(const id of ["analyticsDayDate","analyticsRefreshBtn","analyticsDayMode","analyticsDayReadingCount","analyticsDayAverageStress","analyticsDayPeakStress","analyticsDayFaceCount","analyticsDayRecoveryCount","analyticsDayOverviewChart","analyticsRecoveryCompareChart","analyticsDayActivityList","analyticsFaceBlinkAverage","analyticsDayInsight"])
   assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
- assert.match(analytics,/Last 24 hours/);assert.match(analytics,/Last 7 days/);assert.match(analytics,/Last 30 days/);assert.match(analytics,/Raw ADC counts/);
-});
-test("Analytics filtering stays independent from Monitoring's time range",()=>{
- assert.match(html,/let monitoringRangeDays = 7;/);assert.match(html,/let analyticsRangeDays = 7;/);
- assert.match(html,/function analyticsReadingsForField\(field\)/);assert.match(html,/function analyticsChartSeriesForField\(field\)/);
- assert.match(html,/function drawAnalyticsCharts\(\)/);assert.match(html,/analyticsRangeDays = nextRange/);
+ assert.doesNotMatch(analytics,/Session history|Monitoring sessions|data-analytics-tab|analyticsPanel-trends|Trend window|Last 7 days/);
+ assert.match(analytics,/Select a date/);
+ assert.match(analytics,/00:00–24:00/);
+ assert.match(analytics,/Whole-day sensor analysis/);
 });
 
-test("Analytics includes a full-day date picker, live day timeline and recovery comparison",()=>{
- for(const id of ["analyticsDayDate","analyticsDayMode","analyticsLatestStressScore","analyticsDayOverviewChart","analyticsRecoveryCompareChart","analyticsDayActivityList","analyticsDayReadingCount","analyticsDayFaceCount","analyticsDayRecoveryCount"])
-  assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
- assert.match(analytics,/Full-day signal timeline/);
- assert.match(analytics,/00:00 — 24:00/);
- assert.match(html,/function loadAnalyticsDay\(\)/);
- assert.match(html,/function drawAnalyticsDayOverview\(data\)/);
- assert.match(html,/function drawAnalyticsRecoveryComparison\(sessions(?:,|\))/);
- assert.match(analytics,/30 seconds/);
- assert.match(analytics,/Blink rate is descriptive camera data/);
+test("Day Overview labels all six sensors and shows the available references beside them",()=>{
+ for(const label of ["HR","HRV","GSR","BRT","AH","GTH"])assert.match(html,new RegExp('code: "'+label+'"'));
+ assert.match(html,/60–100 bpm · resting adult/);
+ assert.match(html,/15–20 \\/min · approximate resting/);
+ assert.match(html,/Personal baseline needed/);
+ assert.match(html,/Raw ADC · personal baseline needed/);
+ assert.match(html,/≈1 g when stationary/);
+ assert.match(html,/≈0 °\\/s when stationary/);
 });
 
-test("Analytics empty dates hide the unused session rail and expand the detail area",()=>{
- assert.match(analytics,/class="analytics-session-layout"/);
- assert.match(html,/\.analytics-session-layout\.is-empty\{grid-template-columns:minmax\(0,1fr\)\}/);
- assert.match(html,/\.analytics-session-layout\.is-empty \.analytics-session-rail\{display:none\}/);
- assert.match(html,/const layout = list\.closest\("\.analytics-session-layout"\)/);
- assert.match(html,/layout\?\.classList\.toggle\("is-empty", !hasSessions\)/);
- assert.match(html,/const hasSessions = Array\.isArray\(sessions\) && sessions\.length > 0/);
+test("The full-day chart uses six aligned 24-hour lanes and highlights fixed-reference excursions",()=>{
+ assert.match(html,/function drawAnalyticsDayOverview\\(data, baseline = null\\)/);
+ assert.match(html,/\\[0, 6, 12, 18, 24\\]/);
+ assert.match(html,/outsideColor/);
+ assert.match(html,/previous\\.value < lane\\.range\\.min/);
+ assert.match(html,/ctx\\.strokeStyle = outside \\? outsideColor : lane\\.color/);
+ assert.match(html,/normalFill/);
+ assert.match(html,/Personal baseline/);
+ assert.match(html,/analyticsBaseline/);
 });
 
-test("Analytics follows the three-panel mockup layout with session list, detail, day summary and trends tabs",()=>{
- for(const id of ["analyticsDayDate","analyticsSessionList","analyticsSelectedSessionTitle","analyticsLatestStressScore","analyticsSessionDetailChart","analyticsFaceBlinkRate","analyticsRecoveryCompareChart","analyticsDayOverviewChart","analyticsPanel-session","analyticsPanel-day","analyticsPanel-trends"])
-  assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
- for(const tab of ["Session Analysis","Day Summary","Trends"])assert.match(analytics,new RegExp(tab));
- assert.match(html,/function renderAnalyticsSessionList\(sessions\)/);
- assert.match(html,/function renderAnalyticsSessionDetail\(data, sessions\)/);
- assert.match(html,/function drawAnalyticsSessionTimeline\(readings, faces\)/);
- assert.match(html,/data-analytics-tab/);
- assert.match(html,/Hardware monitoring/);
- assert.match(html,/Blink rate is descriptive camera data/);
+test("Date selection loads that complete local day and its personal baseline",()=>{
+ assert.match(html,/apiRequest\\("\\/api\\/analytics\\/day\\?" \\+ query\\.toString\\(\\)\\)/);
+ assert.match(html,/apiRequest\\("\\/api\\/baseline"\\)/);
+ assert.match(html,/timezone_offset_minutes: String\\(new Date\\(selectedDay \\+ "T12:00:00"\\)\\.getTimezoneOffset\\(\\)\\)/);
+ assert.match(html,/function renderAnalyticsDay\\(data, isToday\\)/);
+ assert.match(html,/loadAnalyticsDay\\(\\);/);
+});
+
+test("Day Analytics never substitutes a face score or invents missing sensor data",()=>{
+ assert.match(analytics,/Blink rate is not a face-based stress score/);
+ assert.match(html,/No saved readings/);
+ assert.match(html,/No validated sensor-model stress predictions were saved/);
+ assert.match(html,/NeuroSense analytics are experimental wellness information, not medical diagnoses/);
 });
