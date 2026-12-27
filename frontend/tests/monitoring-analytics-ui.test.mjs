@@ -60,12 +60,11 @@ test("Analytics charts use only actual session/day records and validated stress 
  assert.match(html,/prediction_available/);
  assert.ok(html.includes('apiRequest("/api/analytics/day?" + query.toString())'));
  assert.ok(html.includes('timezone_offset_minutes: String(new Date(selectedDay + "T12:00:00").getTimezoneOffset())'));
- assert.match(analytics,/Blink rate is descriptive camera data/);
+ assert.match(analytics,/Face blink rate is descriptive and is not used as a facial stress score/);
 });
 
 test("Day Analytics never substitutes a face score or invents missing sensor data",()=>{
- assert.match(analytics,/Blink rate is not a face-based stress score/);
- assert.ok(html.includes("No saved readings"));
- assert.ok(html.includes("No validated sensor-model stress predictions were saved"));
+ assert.match(analytics,/Face blink rate is descriptive and is not used as a facial stress score/);
+ assert.ok(analytics.includes("No saved wearable readings or face scans were saved for this date."));
  assert.match(analytics,/NeuroSense analytics are experimental wellness information, not medical diagnoses/);
 });
