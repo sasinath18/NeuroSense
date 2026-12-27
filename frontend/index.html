@@ -6605,8 +6605,9 @@ function drawAnalyticsDayOverview(data, baseline = null) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const width = rect.width, height = rect.height;
-    const pad = {left: 206, right: 74, top: 15, bottom: 34};
-    const plotWidth = Math.max(20, width - pad.left - pad.right);
+    const compact = width < 640;
+    const pad = {left: compact ? 166 : 206, right: compact ? 52 : 74, top: 15, bottom: 34};
+    const plotWidth = Math.max(36, width - pad.left - pad.right);
     const readings = Array.isArray(data?.readings) ? data.readings : [];
     const faces = Array.isArray(data?.face_summaries) ? data.face_summaries : [];
     const magnitude = (row, keys) => {
@@ -6724,10 +6725,10 @@ function drawAnalyticsDayOverview(data, baseline = null) {
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         ctx.fillStyle = text;
-        ctx.font = "700 12px Segoe UI, Arial";
-        ctx.fillText(lane.code + " · " + lane.label, 8, laneTop + laneHeight * .35);
+        ctx.font = compact ? "700 10px Segoe UI, Arial" : "700 12px Segoe UI, Arial";
+        ctx.fillText(lane.code + " · " + lane.label, 8, laneTop + laneHeight * .35, pad.left - 18);
         ctx.fillStyle = muted;
-        ctx.font = "10px Segoe UI, Arial";
+        ctx.font = compact ? "9px Segoe UI, Arial" : "10px Segoe UI, Arial";
         ctx.fillText("(" + lane.reference + ")", 8, laneTop + laneHeight * .70, pad.left - 18);
 
         if (!lane.points.length) {
@@ -6777,8 +6778,8 @@ function drawAnalyticsDayOverview(data, baseline = null) {
         const outsideLatest = Boolean(lane.range && (last.value < lane.range.min || last.value > lane.range.max));
         ctx.fillStyle = outsideLatest ? outsideColor : lane.color;
         ctx.textAlign = "right";
-        ctx.font = "700 10px Segoe UI, Arial";
-        ctx.fillText(last.value.toFixed(lane.decimals) + " " + lane.unit, width - 7, laneTop + laneHeight/2);
+        ctx.font = compact ? "700 8px Segoe UI, Arial" : "700 10px Segoe UI, Arial";
+        ctx.fillText(last.value.toFixed(lane.decimals) + " " + lane.unit, width - 5, laneTop + laneHeight/2);
     });
 
     // The same local 24-hour axis is shared by all six sensor lanes.
