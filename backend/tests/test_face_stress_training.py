@@ -672,6 +672,14 @@ def test_empathicschool_loso_evaluates_every_window_with_participant_holdout():
     assert report["not_evaluated_windows"] == 0
     assert len(report["folds"]) == 4
     assert sum(fold["test_windows"] for fold in report["folds"]) == len(frame)
+    diagnostics = report["probability_diagnostics"]
+    assert diagnostics["probability_source"] == "participant-held-out raw predict_proba"
+    assert diagnostics["post_hoc_calibration_applied"] is False
+    assert 0 <= diagnostics["multiclass_brier_score"] <= 2
+    assert 0 <= diagnostics["high_stress_probability_brier_score"] <= 1
+    assert diagnostics["log_loss"] >= 0
+    assert 0 <= diagnostics["top_label_expected_calibration_error"] <= 1
+    assert sum(item["count"] for item in diagnostics["reliability_bins"]) == len(frame)
     require_complete_loso_evaluation(report)
 
 
