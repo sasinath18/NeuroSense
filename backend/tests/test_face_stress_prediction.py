@@ -66,6 +66,17 @@ def build_ready_service(tmp_path, probabilities=(0.05, 0.15, 0.80), minimum_conf
                 {"held_out_participant": f"S{index + 1}", "test_windows": 20}
                 for index in range(5)
             ],
+            "probability_diagnostics": {
+                "probability_source": "participant-held-out raw predict_proba",
+                "post_hoc_calibration_applied": False,
+                "multiclass_brier_score": 0.4,
+                "high_stress_probability_brier_score": 0.2,
+                "log_loss": 0.8,
+                "top_label_expected_calibration_error": 0.1,
+                "reliability_bins": [
+                    {"lower_confidence": 0.5, "upper_confidence": 0.6, "count": 10}
+                ],
+            },
             "windows": 100,
             "evaluated_windows": 100,
             "not_evaluated_windows": 0,
