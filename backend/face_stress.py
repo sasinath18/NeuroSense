@@ -295,6 +295,23 @@ class FaceStressService:
             evaluated = int(evaluation.get("evaluated_windows", 0))
             omitted = int(evaluation.get("not_evaluated_windows", total - evaluated))
             participants = int(evaluation.get("participants", report.get("participant_count", 0)))
+            folds = evaluation.get("folds")
+            held_out = [
+                str(fold.get("held_out_participant", "")).strip()
+                for fold in folds
+                if isinstance(fold, dict)
+            ] if isinstance(folds, list) else []
+            folds_complete = (
+                isinstance(folds, list)
+                and len(folds) == participants
+                and len(set(held_out)) == participants
+                and all(held_out)
+            )
+            timing_contract_ok = (
+                float(report.get("window_seconds", -1)) == WINDOW_SECONDS
+                and float(report.get("step_seconds", -1)) == STEP_SECONDS
+                and report.get("feature_contract_version") == CONTRACT_VERSION
+            )
         except Exception:
             self._fail("evaluation_report_invalid", "The face-only evaluation report is invalid.")
             return
@@ -303,6 +320,8 @@ class FaceStressService:
             or total <= 0 or evaluated != total or omitted != 0 or participants < 4
             or report.get("dataset_name") != EXPECTED_DATASET
             or report.get("feature_columns") != columns
+            or not timing_contract_ok
+            or not folds_complete
         ):
             self._fail("loso_validation_incomplete", "The model has not passed complete participant-held-out evaluation.")
             return
