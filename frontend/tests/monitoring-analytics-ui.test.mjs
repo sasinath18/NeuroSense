@@ -35,36 +35,32 @@ test("Removed Monitoring controls have no direct event bindings",()=>{
  assert.doesNotMatch(html, /\$\("calibrateBaselineBtn"\)\.addEventListener/);
  assert.doesNotMatch(html, /\$\("monitorRefreshBtn"\)\.addEventListener/);
 });
-test("Analytics follows the paired Session and Day Overview layouts",()=>{
+test("Analytics has only the two hand-drawn views",()=>{
  for(const id of ["analyticsSessionTab","analyticsDayTab","analyticsPanel-session","analyticsPanel-day","analyticsDayDate","analyticsRefreshBtn"])
   assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
  assert.match(analytics,/Session Overview/);assert.match(analytics,/Day Overview/);
  assert.doesNotMatch(analytics,/data-analytics-tab="trends"|analyticsPanel-trends/);
 });
-test("Session Overview follows the drawing: six summary cards, one normalized sensor graph and three lower panels",()=>{
- for(const id of ["analyticsSessionTotalSessions","analyticsSessionAverageStress","analyticsSessionPeakStress","analyticsSessionReadingTime","analyticsSessionFaceCount","analyticsSessionRecoveryCount","analyticsSessionDetailChart","analyticsRecoveryBeforeScore","analyticsRecoveryAfterScore","analyticsSessionRecoveryEffect","analyticsSessionFaceBlinkRate","analyticsSessionInsights"])
+test("Session Overview matches the hand sketch: stress and signal summary, session graph, before/after bars and result",()=>{
+ for(const id of ["analyticsSessionStressScore","analyticsSessionStressRing","analyticsSessionHR","analyticsSessionHRV","analyticsSessionGSR","analyticsSessionBRT","analyticsSessionAH","analyticsSessionGTH","analyticsSessionDetailChart","analyticsSessionBeforeAfterChart","analyticsRecoveryBeforeScore","analyticsRecoveryAfterScore","analyticsSessionRecoveryEffect"])
   assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
- assert.match(html,/function drawAnalyticsSessionTimeline\(readings, faces, recoveries = \[\]\)/);
+ assert.match(html,/function analyticsGetSelectedSession\(data\)/);
+ assert.match(html,/function drawAnalyticsSessionTimeline\(readings,faces,recoveries=\[\],session=null\)/);
+ assert.match(html,/function drawAnalyticsSessionBeforeAfter\(recoveries\)/);
+});
+test("Day Overview is one full-width six-signal time graph with the six reference labels",()=>{
+ for(const id of ["analyticsDayOverviewChart","analyticsDayReadingBadge","analyticsDayUpdated"])
+  assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
+ for(const reference of ["60–100 bpm","40–70 ms","Raw ADC · baseline","15–20 /min","≈1 g stationary","≈0 °/s stationary"])
+  assert.ok(analytics.includes(reference),reference);
+ assert.match(html,/function drawAnalyticsDayOverview\(data,baseline=null\)/);
  assert.match(html,/Normalized Value/);
- assert.match(html,/Recovery Start/);
 });
-test("Day Overview follows the drawing and keeps six separately labelled sensor lanes with references",()=>{
- for(const id of ["analyticsDaySummaryDate","analyticsDayAvgStress","analyticsDayPeakStress","analyticsDaySessionCount","analyticsDayFaceCountSummary","analyticsDayRecoveryCountSummary","analyticsDayOverviewChart","analyticsDayStressTimelineChart","analyticsRecoveryCompareDayChart","analyticsDayActivityList","analyticsFaceBlinkAverage","analyticsDayInsight"])
-  assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
- for(const code of ["HR","HRV","GSR","BRT","AH","GTH"])assert.ok(html.includes('code: "'+code+'"'),code);
- assert.ok(html.includes('reference: "40–70 ms · illustrative*"'));
- assert.ok(html.includes("60–100 bpm · resting adult"));
- assert.ok(html.includes("15–20 /min · approximate resting"));
- assert.ok(html.includes("Raw ADC · personal baseline needed"));
- assert.ok(html.includes("≈1 g when stationary"));
- assert.ok(html.includes("≈0 °/s when stationary"));
- assert.match(html,/function drawAnalyticsStressTimeline\(readings\)/);
-});
-test("Session and Day graphs use only saved observations and validated stress predictions",()=>{
+test("Analytics charts use only actual session/day records and validated stress scores",()=>{
  assert.match(html,/prediction_available/);
- assert.match(html,/function renderAnalyticsSessionOverview\(data\)/);
  assert.ok(html.includes('apiRequest("/api/analytics/day?" + query.toString())'));
  assert.ok(html.includes('timezone_offset_minutes: String(new Date(selectedDay + "T12:00:00").getTimezoneOffset())'));
+ assert.match(analytics,/Blink rate is descriptive camera data/);
 });
 
 test("Day Analytics never substitutes a face score or invents missing sensor data",()=>{
