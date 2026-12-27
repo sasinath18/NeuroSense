@@ -44,9 +44,9 @@ def create_valid_artifacts(directory: Path):
     evaluation.write_text(json.dumps({
         "dataset_name": "EmpathicSchool",
         "feature_columns": FEATURE_COLUMNS,
+        "participant_count": 8,
         "evaluation": {
             "validation": "Leave-One-Subject-Out (LOSO)",
-            "participants": 8,
             "windows": 240,
             "evaluated_windows": 240,
             "not_evaluated_windows": 0,
