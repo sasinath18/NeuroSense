@@ -100,6 +100,19 @@ def test_face_stress_is_unavailable_when_no_research_model_is_installed(tmp_path
     assert status["wearable_features_used"] is False
 
 
+def test_face_stress_rejects_loso_report_missing_a_participant_fold(tmp_path):
+    service = build_ready_service(tmp_path)
+    report_path = tmp_path / "face_stress_evaluation.json"
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    report["evaluation"]["folds"].pop()
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+
+    service.initialize()
+
+    assert service.status == "loso_validation_incomplete"
+    assert service.status_payload()["inference_available"] is False
+
+
 def test_face_stress_requires_validation_file_before_inference(tmp_path):
     service = build_ready_service(tmp_path)
     (tmp_path / "face_stress_validation.json").unlink()
