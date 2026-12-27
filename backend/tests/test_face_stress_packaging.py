@@ -45,9 +45,17 @@ def create_valid_artifacts(directory: Path):
         "dataset_name": "EmpathicSchool",
         "feature_columns": FEATURE_COLUMNS,
         "participant_count": 8,
+        "feature_contract_version": "1.0.0",
+        "window_seconds": 20.0,
+        "step_seconds": 5.0,
         "evaluation": {
             "validation": "Leave-One-Subject-Out (LOSO)",
+            "participants": 8,
             "windows": 240,
+            "folds": [
+                {"held_out_participant": f"S{index + 1}", "test_windows": 30}
+                for index in range(8)
+            ],
             "evaluated_windows": 240,
             "not_evaluated_windows": 0,
         },
