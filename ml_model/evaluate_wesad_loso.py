@@ -20,6 +20,7 @@ from sklearn.metrics import (
     classification_report,
     confusion_matrix,
     f1_score,
+    log_loss,
 )
 from sklearn.model_selection import LeaveOneGroupOut
 
@@ -78,6 +79,7 @@ def evaluate_dataframe(frame: pd.DataFrame) -> dict[str, Any]:
     y_true = y.to_numpy()
     y_pred = np.empty(len(y), dtype=object)
     y_pred[:] = None
+    y_probabilities = np.full((len(y), len(classes)), np.nan, dtype=float)
     fold_reports: list[dict[str, Any]] = []
 
     splitter = LeaveOneGroupOut()
@@ -101,7 +103,28 @@ def evaluate_dataframe(frame: pd.DataFrame) -> dict[str, Any]:
         model = training.create_model()
         model.fit(X.iloc[train_indices], y_train)
         predictions = model.predict(X.iloc[test_indices])
+        fold_probabilities = np.asarray(
+            model.predict_proba(X.iloc[test_indices]), dtype=float
+        )
+        model_classes = list(model.classes_)
+        if set(model_classes) != set(classes):
+            raise ValueError(
+                f"Fold {fold_number} probability classes do not match the full dataset classes."
+            )
+        aligned_probabilities = np.column_stack([
+            fold_probabilities[:, model_classes.index(label)]
+            for label in classes
+        ])
+        if (
+            not np.isfinite(aligned_probabilities).all()
+            or (aligned_probabilities < 0).any()
+            or not np.allclose(aligned_probabilities.sum(axis=1), 1.0, atol=1e-6)
+        ):
+            raise ValueError(
+                f"Fold {fold_number} produced invalid out-of-fold probabilities."
+            )
         y_pred[test_indices] = predictions
+        y_probabilities[test_indices] = aligned_probabilities
 
         held_out = sorted(test_groups)[0]
         y_test = y.iloc[test_indices]
@@ -116,10 +139,76 @@ def evaluate_dataframe(frame: pd.DataFrame) -> dict[str, Any]:
             )),
         })
 
-    if any(value is None for value in y_pred):
+    if any(value is None for value in y_pred) or not np.isfinite(y_probabilities).all():
         raise RuntimeError(
-            "LOSO evaluation did not generate a prediction for every record."
+            "LOSO evaluation did not generate a prediction and probability vector for every record."
         )
+
+    # Calibration is assessed on out-of-fold probabilities only. These metrics
+    # describe the current Random Forest probabilities; they do not calibrate
+    # the deployed model or prove that its confidence scores are reliable.
+    class_indices = np.asarray([classes.index(value) for value in y_true], dtype=int)
+    one_hot = np.eye(len(classes), dtype=float)[class_indices]
+    multiclass_brier = float(np.mean(np.sum((y_probabilities - one_hot) ** 2, axis=1)))
+    raw_log_loss = float(log_loss(y_true, y_probabilities, labels=classes))
+
+    stress_candidates = [
+        index for index, label in enumerate(classes)
+        if str(label).strip().lower() in {"1", "stress", "stressed", "high"}
+    ]
+    calibration_assessment: dict[str, Any] = {
+        "probability_source": "out-of-fold RandomForest predict_proba",
+        "post_hoc_calibration_applied": False,
+        "multiclass_brier_score": multiclass_brier,
+        "log_loss": raw_log_loss,
+        "stress_class": None,
+        "stress_probability_brier_score": None,
+        "expected_calibration_error": None,
+        "reliability_bins": [],
+        "note": (
+            "These metrics assess raw out-of-fold probabilities. They do not "
+            "establish probability calibration or authorize user-facing confidence claims."
+        ),
+    }
+    if len(stress_candidates) == 1:
+        stress_index = stress_candidates[0]
+        stress_probability = y_probabilities[:, stress_index]
+        stress_target = (y_true == classes[stress_index]).astype(float)
+        calibration_assessment["stress_class"] = str(classes[stress_index])
+        calibration_assessment["stress_probability_brier_score"] = float(
+            np.mean((stress_probability - stress_target) ** 2)
+        )
+
+        reliability_bins = []
+        expected_calibration_error = 0.0
+        bin_count = 10
+        for bin_index in range(bin_count):
+            lower = bin_index / bin_count
+            upper = (bin_index + 1) / bin_count
+            if bin_index == bin_count - 1:
+                selected = (stress_probability >= lower) & (stress_probability <= upper)
+            else:
+                selected = (stress_probability >= lower) & (stress_probability < upper)
+            count = int(selected.sum())
+            if count == 0:
+                continue
+            mean_probability = float(stress_probability[selected].mean())
+            observed_frequency = float(stress_target[selected].mean())
+            expected_calibration_error += (
+                count / len(stress_target)
+            ) * abs(mean_probability - observed_frequency)
+            reliability_bins.append({
+                "lower_probability": lower,
+                "upper_probability": upper,
+                "count": count,
+                "mean_predicted_probability": mean_probability,
+                "observed_stress_frequency": observed_frequency,
+            })
+
+        calibration_assessment["expected_calibration_error"] = float(
+            expected_calibration_error
+        )
+        calibration_assessment["reliability_bins"] = reliability_bins
 
     overall = {
         "accuracy": float(accuracy_score(y_true, y_pred)),
@@ -155,6 +244,7 @@ def evaluate_dataframe(frame: pd.DataFrame) -> dict[str, Any]:
             str(label): int((y == label).sum()) for label in classes
         },
         "overall": overall,
+        "probability_calibration_assessment": calibration_assessment,
         "per_participant": fold_reports,
         "limitations": [
             "This measures cross-participant performance on WESAD-derived data only.",
