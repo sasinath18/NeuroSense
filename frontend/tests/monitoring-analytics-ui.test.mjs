@@ -45,9 +45,9 @@ test("Analytics has exactly Session Overview and Day Overview tabs",()=>{
 test("Session Overview restores the saved-session graph, score, face details and recovery comparison",()=>{
  for(const id of ["analyticsSessionList","analyticsSelectedSessionTitle","analyticsLatestStressScore","analyticsSessionDetailChart","analyticsFaceBlinkRate","analyticsSessionRecoveryActivityList","analyticsRecoveryCompareChart"])
   assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
- assert.match(analytics,/function renderAnalyticsSessionList\(sessions\)/);
- assert.match(analytics,/function drawAnalyticsSessionTimeline\(readings, faces\)/);
- assert.match(analytics,/function renderAnalyticsLatestScore\(payload\)/);
+ assert.match(html,/function renderAnalyticsSessionList\(sessions\)/);
+ assert.match(html,/function drawAnalyticsSessionTimeline\(readings, faces\)/);
+ assert.match(html,/function renderAnalyticsLatestScore\(payload\)/);
 });
 test("Day Overview labels all six sensors with their contextual references",()=>{
  for(const label of ["HR","HRV","GSR","BRT","AH","GTH"]) assert.ok(html.includes('code: "'+label+'"'),label);
