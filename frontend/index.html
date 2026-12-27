@@ -6593,13 +6593,6 @@ function renderAnalyticsDay(data, isToday) {
     setText("analyticsDayInsight", insight.join(" "));
 }
 
-function finiteMetric(record, field) {
-    const value = Number(record?.[field]);
-    return record?.[field] !== null && record?.[field] !== undefined && Number.isFinite(value)
-        ? value
-        : null;
-}
-
 function drawAnalyticsDayOverview(data, baseline = null) {
     const canvas = $("analyticsDayOverviewChart");
     if (!canvas) return;
