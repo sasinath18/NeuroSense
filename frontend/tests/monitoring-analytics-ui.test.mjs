@@ -41,13 +41,22 @@ test("Analytics has only the two hand-drawn views",()=>{
  assert.match(analytics,/Session Overview/);assert.match(analytics,/Day Overview/);
  assert.doesNotMatch(analytics,/data-analytics-tab="trends"|analyticsPanel-trends/);
 });
-test("Session Overview matches the hand sketch: stress and signal summary, session graph, before/after bars and result",()=>{
- for(const id of ["analyticsSessionStressScore","analyticsSessionStressRing","analyticsSessionHR","analyticsSessionHRV","analyticsSessionGSR","analyticsSessionBRT","analyticsSessionAH","analyticsSessionGTH","analyticsSessionDetailChart","analyticsSessionBeforeAfterChart","analyticsRecoveryBeforeScore","analyticsRecoveryAfterScore","analyticsSessionRecoveryEffect"])
+test("Session Overview keeps Stress Score and replaces Signal Summary with Recovery Suggestion",()=>{
+ for(const id of ["analyticsSessionStressScore","analyticsSessionStressRing","analyticsSessionStressLabel","analyticsSessionStressMeta","analyticsRecoverySuggestionBadge","analyticsRecoverySuggestionIcon","analyticsRecoverySuggestionTitle","analyticsRecoverySuggestionText","analyticsOpenRecoveryBtn","analyticsSessionDetailChart","analyticsSessionBeforeAfterChart","analyticsRecoveryBeforeScore","analyticsRecoveryAfterScore","analyticsSessionRecoveryEffect"])
   assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
+ assert.match(analytics,/Stress Score/);
+ assert.match(analytics,/Recovery Suggestion/);
+ assert.match(analytics,/data-go="recovery"/);
+ assert.doesNotMatch(analytics,/Signal Summary|analytics-signal-summary-grid|analyticsSessionHR|analyticsSessionHRV|analyticsSessionGSR/);
  assert.match(html,/function analyticsGetSelectedSession\(data\)/);
  assert.match(html,/function drawAnalyticsSessionTimeline\(readings,faces,recoveries=\[\],session=null\)/);
  assert.match(html,/function drawAnalyticsSessionBeforeAfter\(recoveries\)/);
+ assert.match(html,/function renderAnalyticsRecoverySuggestion\(score\)/);
+ assert.match(html,/score >= 70/);
+ assert.match(html,/score >= 40/);
+ assert.match(html,/inhale for 4 seconds, hold gently for 4, then exhale for 6/);
 });
+
 test("Day Overview is one full-width six-signal time graph with the six reference labels",()=>{
  for(const id of ["analyticsDayOverviewChart","analyticsDayReadingBadge","analyticsDayUpdated"])
   assert.equal((analytics.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
