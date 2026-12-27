@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ml_model.evaluate_wesad_loso import evaluate_dataframe
+from ml_model.evaluate_wesad_loso import evaluate_dataframe, run
 
 
 def make_dataset(participants: int = 4, records_per_class: int = 8) -> pd.DataFrame:
@@ -68,7 +68,7 @@ def test_loso_refuses_empty_participant_identity():
 
 
 def test_loso_requires_at_least_four_subjects_for_exploratory_evaluation():
-    with pytest.raises(ValueError, match="at least 4 participants"):
+    with pytest.raises(ValueError, match="at least 4 labelled participants"):
         evaluate_dataframe(make_dataset(participants=3))
 
 
@@ -77,3 +77,17 @@ def test_loso_requires_multiple_target_classes():
     frame["stress_label"] = "baseline"
     with pytest.raises(ValueError, match="at least two stress classes"):
         evaluate_dataframe(frame)
+
+
+
+def test_run_loads_explicit_dataset_and_saves_only_evaluation_report(tmp_path):
+    frame = make_dataset(participants=4, records_per_class=4)
+    dataset_path = tmp_path / "stress_dataset.csv"
+    report_path = tmp_path / "local" / "loso.json"
+    frame.to_csv(dataset_path, index=False)
+
+    report = run(dataset_path, report_path)
+
+    assert report_path.is_file()
+    assert report["evaluated_record_count"] == len(frame)
+    assert not (tmp_path / "neurosense_stress_model.joblib").exists()
