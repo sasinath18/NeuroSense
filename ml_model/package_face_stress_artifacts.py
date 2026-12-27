@@ -104,6 +104,28 @@ def validate_artifacts(
         and len(set(held_out_participants)) == participants
         and all(held_out_participants)
     )
+    probability_diagnostics = evaluation_metrics.get("probability_diagnostics")
+    try:
+        diagnostic_values = (
+            float(probability_diagnostics["multiclass_brier_score"]),
+            float(probability_diagnostics["high_stress_probability_brier_score"]),
+            float(probability_diagnostics["log_loss"]),
+            float(probability_diagnostics["top_label_expected_calibration_error"]),
+        )
+        diagnostics_complete = (
+            probability_diagnostics.get("probability_source")
+            == "participant-held-out raw predict_proba"
+            and probability_diagnostics.get("post_hoc_calibration_applied") is False
+            and all(np.isfinite(value) for value in diagnostic_values)
+            and 0 <= diagnostic_values[0] <= 2
+            and 0 <= diagnostic_values[1] <= 1
+            and diagnostic_values[2] >= 0
+            and 0 <= diagnostic_values[3] <= 1
+            and isinstance(probability_diagnostics.get("reliability_bins"), list)
+        )
+    except (KeyError, TypeError, ValueError):
+        diagnostics_complete = False
+
     try:
         report_window_seconds = float(report.get("window_seconds", -1))
         report_step_seconds = float(report.get("step_seconds", -1))
@@ -124,6 +146,7 @@ def validate_artifacts(
         or evaluation_metrics.get("validation") != "Leave-One-Subject-Out (LOSO)"
         or participants < 4
         or not folds_complete
+        or not diagnostics_complete
         or total <= 0
         or evaluated != total
         or omitted != 0
