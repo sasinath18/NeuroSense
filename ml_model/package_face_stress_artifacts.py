@@ -91,7 +91,7 @@ def validate_artifacts(
     total = int(evaluation_metrics.get("windows", 0))
     evaluated = int(evaluation_metrics.get("evaluated_windows", 0))
     omitted = int(evaluation_metrics.get("not_evaluated_windows", total - evaluated))
-    participants = int(evaluation_metrics.get("participants", 0))
+    participants = int(evaluation_metrics.get("participants", report.get("participant_count", 0)))
     if (
         evaluation.get("dataset_name") != "EmpathicSchool"
         or evaluation.get("feature_columns") != feature_columns
