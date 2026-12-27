@@ -65,6 +65,6 @@ test("Analytics charts use only actual session/day records and validated stress 
 
 test("Day Analytics never substitutes a face score or invents missing sensor data",()=>{
  assert.match(analytics,/Face blink rate is descriptive and is not used as a facial stress score/);
- assert.ok(analytics.includes("No saved wearable readings or face scans were saved for this date."));
+ assert.ok(analytics.includes("No saved wearable readings or face scans were found for this date."));
  assert.match(analytics,/NeuroSense analytics are experimental wellness information, not medical diagnoses/);
 });
