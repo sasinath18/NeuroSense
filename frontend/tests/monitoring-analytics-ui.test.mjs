@@ -53,7 +53,7 @@ test("Day Overview labels all six sensors with their contextual references",()=>
  for(const label of ["HR","HRV","GSR","BRT","AH","GTH"]) assert.ok(html.includes('code: "'+label+'"'),label);
  assert.ok(html.includes("60–100 bpm · resting adult"));
  assert.ok(html.includes("15–20 /min · approximate resting"));
- assert.ok(html.includes("HRV 40–70 ms · illustrative*"));
+ assert.ok(html.includes('reference: "40–70 ms · illustrative*"'));
  assert.ok(html.includes("Raw ADC · personal baseline needed"));
  assert.ok(html.includes("≈1 g when stationary"));
  assert.ok(html.includes("≈0 °/s when stationary"));
