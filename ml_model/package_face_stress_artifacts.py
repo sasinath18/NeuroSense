@@ -92,11 +92,38 @@ def validate_artifacts(
     evaluated = int(evaluation_metrics.get("evaluated_windows", 0))
     omitted = int(evaluation_metrics.get("not_evaluated_windows", total - evaluated))
     participants = int(evaluation_metrics.get("participants", report.get("participant_count", 0)))
+    folds = evaluation_metrics.get("folds")
+    held_out_participants = [
+        str(fold.get("held_out_participant", "")).strip()
+        for fold in folds
+        if isinstance(fold, dict)
+    ] if isinstance(folds, list) else []
+    folds_complete = (
+        isinstance(folds, list)
+        and len(folds) == participants
+        and len(set(held_out_participants)) == participants
+        and all(held_out_participants)
+    )
+    try:
+        report_window_seconds = float(report.get("window_seconds", -1))
+        report_step_seconds = float(report.get("step_seconds", -1))
+        bundle_window_seconds = float(model_bundle.get("window_seconds", -2))
+        bundle_step_seconds = float(model_bundle.get("step_seconds", -2))
+        timing_contract_ok = (
+            report_window_seconds == bundle_window_seconds == 20.0
+            and report_step_seconds == bundle_step_seconds == 5.0
+        )
+    except (TypeError, ValueError):
+        timing_contract_ok = False
+
     if (
         evaluation.get("dataset_name") != "EmpathicSchool"
         or evaluation.get("feature_columns") != feature_columns
+        or evaluation.get("feature_contract_version") != model_bundle.get("feature_contract_version")
+        or not timing_contract_ok
         or evaluation_metrics.get("validation") != "Leave-One-Subject-Out (LOSO)"
         or participants < 4
+        or not folds_complete
         or total <= 0
         or evaluated != total
         or omitted != 0
