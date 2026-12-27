@@ -6926,6 +6926,13 @@ function renderAnalyticsSessionFaces(faces) {
     });
 }
 
+function analyticsTimeHour(value) {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime())
+        ? null
+        : date.getHours() + date.getMinutes()/60 + date.getSeconds()/3600;
+}
+
 function drawAnalyticsSessionTimeline(readings, faces, recoveries = []) {
     const canvas = $("analyticsSessionDetailChart");
     if (!canvas) return;
@@ -6946,12 +6953,12 @@ function drawAnalyticsSessionTimeline(readings, faces, recoveries = []) {
             ? Math.hypot(...values.map(Number)) : null;
     };
     const series=[
-        {name:"HR",color:"#fb5267",points:readings.map(r=>({hour:timeHour(r.timestamp),value:finiteMetric(r,"heart_rate_bpm")}))},
-        {name:"HRV",color:"#24c6e5",points:readings.map(r=>({hour:timeHour(r.timestamp),value:finiteMetric(r,"hrv_ms")}))},
-        {name:"GSR",color:"#28cc8b",points:readings.map(r=>({hour:timeHour(r.timestamp),value:finiteMetric(r,"gsr_raw")}))},
-        {name:"BRT",color:"#f5a623",points:faces.map(r=>({hour:timeHour(r.recorded_at),value:finiteMetric(r,"blinks_per_minute")}))},
-        {name:"AH",color:"#9a65f5",points:readings.map(r=>({hour:timeHour(r.timestamp),value:magnitude(r,["accel_x_g","accel_y_g","accel_z_g"])}))},
-        {name:"GTH",color:"#17b7d4",points:readings.map(r=>({hour:timeHour(r.timestamp),value:magnitude(r,["gyro_x_dps","gyro_y_dps","gyro_z_dps"])}))}
+        {name:"HR",color:"#fb5267",points:readings.map(r=>({hour:analyticsTimeHour(r.timestamp),value:finiteMetric(r,"heart_rate_bpm")}))},
+        {name:"HRV",color:"#24c6e5",points:readings.map(r=>({hour:analyticsTimeHour(r.timestamp),value:finiteMetric(r,"hrv_ms")}))},
+        {name:"GSR",color:"#28cc8b",points:readings.map(r=>({hour:analyticsTimeHour(r.timestamp),value:finiteMetric(r,"gsr_raw")}))},
+        {name:"BRT",color:"#f5a623",points:faces.map(r=>({hour:analyticsTimeHour(r.recorded_at),value:finiteMetric(r,"blinks_per_minute")}))},
+        {name:"AH",color:"#9a65f5",points:readings.map(r=>({hour:analyticsTimeHour(r.timestamp),value:magnitude(r,["accel_x_g","accel_y_g","accel_z_g"])}))},
+        {name:"GTH",color:"#17b7d4",points:readings.map(r=>({hour:analyticsTimeHour(r.timestamp),value:magnitude(r,["gyro_x_dps","gyro_y_dps","gyro_z_dps"])}))}
     ];
     series.forEach(item=>item.points=item.points.filter(p=>p.hour!==null&&p.value!==null).sort((a,b)=>a.hour-b.hour));
     ctx.clearRect(0,0,width,height);
@@ -6981,7 +6988,7 @@ function drawAnalyticsSessionTimeline(readings, faces, recoveries = []) {
     });
 
     const recovery=([...recoveries]).filter(r=>r?.started_at).sort((a,b)=>new Date(a.started_at)-new Date(b.started_at))[0];
-    const recoveryHour=recovery?timeHour(recovery.started_at):null;
+    const recoveryHour=recovery?analyticsTimeHour(recovery.started_at):null;
     if(recoveryHour!==null&&recoveryHour>=0&&recoveryHour<=24){
         const x=xFor(recoveryHour);ctx.strokeStyle="#d7e8ff";ctx.lineWidth=1.2;ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(x,pad.top);ctx.lineTo(x,height-pad.bottom);ctx.stroke();ctx.setLineDash([]);
         const label="Recovery Start";ctx.font="10px Segoe UI, Arial";const tagW=ctx.measureText(label).width+16;const tagX=Math.max(pad.left,Math.min(width-pad.right-tagW,x-tagW/2));
@@ -7256,7 +7263,7 @@ function drawAnalyticsStressTimeline(readings) {
     const muted=cssVariable("--muted"),grid=cssVariable("--grid");
     const points=(Array.isArray(readings)?readings:[])
         .filter(row=>row?.stress_status==="prediction_available")
-        .map(row=>({hour:timeHour(row.timestamp),value:finiteMetric(row,"stress_score"),at:row.timestamp}))
+        .map(row=>({hour:analyticsTimeHour(row.timestamp),value:finiteMetric(row,"stress_score"),at:row.timestamp}))
         .filter(point=>point.hour!==null&&point.value!==null&&point.value>=0&&point.value<=100)
         .sort((a,b)=>a.hour-b.hour);
     ctx.clearRect(0,0,w,h);
