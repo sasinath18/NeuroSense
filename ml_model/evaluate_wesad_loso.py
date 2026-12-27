@@ -52,18 +52,19 @@ def evaluate_dataframe(frame: pd.DataFrame) -> dict[str, Any]:
             "participant_id contains empty values. Resolve subject identity "
             "before evaluating; unknown participants cannot be grouped safely."
         )
-    participant_count = int(participant_values.nunique())
-    if participant_count < 4:
-        raise ValueError(
-            f"Strict LOSO evaluation requires at least 4 participants; found {participant_count}."
-        )
-
     if "stress_label" not in frame.columns:
         raise ValueError("Dataset is missing the stress_label target column.")
 
     cleaned = frame.loc[frame["stress_label"].notna()].copy()
     if cleaned.empty:
         raise ValueError("No labelled records are available for evaluation.")
+
+    # Count only participants who contribute labelled records to this run.
+    participant_count = int(cleaned["participant_id"].astype(str).nunique())
+    if participant_count < 4:
+        raise ValueError(
+            f"Strict LOSO evaluation requires at least 4 labelled participants; found {participant_count}."
+        )
     if cleaned["stress_label"].nunique() < 2:
         raise ValueError("LOSO evaluation requires at least two stress classes.")
 
