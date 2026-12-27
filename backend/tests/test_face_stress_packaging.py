@@ -96,6 +96,16 @@ def test_face_stress_packager_refuses_incomplete_loso_report(tmp_path):
         package_artifacts(model, evaluation, validation, tmp_path / "refused.zip")
 
 
+def test_face_stress_packager_refuses_a_missing_held_out_participant_fold(tmp_path):
+    model, evaluation, validation = create_valid_artifacts(tmp_path / "source")
+    report = json.loads(evaluation.read_text())
+    report["evaluation"]["folds"] = report["evaluation"]["folds"][:-1]
+    evaluation.write_text(json.dumps(report), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Complete EmpathicSchool"):
+        package_artifacts(model, evaluation, validation, tmp_path / "refused.zip")
+
+
 def test_face_stress_packager_refuses_unpassed_validation_gate(tmp_path):
     model, evaluation, validation = create_valid_artifacts(tmp_path / "source")
     report = json.loads(validation.read_text())
