@@ -25,10 +25,11 @@ The input CSV must include the participant identity column `participant_id`, all
 - Overall accuracy, balanced accuracy and macro F1.
 - Confusion matrix and per-class precision/recall/F1.
 - Per-participant held-out fold metrics.
+- Out-of-fold probability diagnostics: multiclass/stress Brier scores, log-loss, expected calibration error and reliability bins.
 - Number of participants and evaluated records.
 - A participant-leakage integrity check.
 
-The evaluator **does not retrain or replace** `neurosense_stress_model.joblib`. It writes the report only to the local output path. Keep generated datasets, participant-level predictions and evaluation artifacts out of Git unless there is a specific approved reason to publish them.
+The probability diagnostics describe raw Random Forest `predict_proba` values from held-out participants. They are not post-hoc calibration and do not prove confidence is reliable. The evaluator **does not retrain or replace** `neurosense_stress_model.joblib`. It writes the report only to the local output path. Keep generated datasets, participant-level predictions and evaluation artifacts out of Git unless there is a specific approved reason to publish them.
 
 ## Interpretation
 
