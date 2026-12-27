@@ -786,8 +786,9 @@ def initialize_face_arousal_model() -> None:
 
 
 def initialize_face_stress_model() -> None:
-    """Initialize the dedicated face-only stress model behind strict validation gates."""
-    FACE_STRESS_SERVICE.initialize()
+    """Prepare verified private artifacts, then apply all face-stress validation gates."""
+    if FACE_STRESS_SERVICE.prepare_artifacts():
+        FACE_STRESS_SERVICE.initialize()
     logger.info("Face-only stress inference state: %s", FACE_STRESS_SERVICE.status)
 
 
