@@ -7594,8 +7594,7 @@ window.addEventListener("resize", () => {
         if ($("page-monitoring")?.classList.contains("active")) drawIndividualMonitoringCharts();
         if ($("page-analytics")?.classList.contains("active")) {
             if (analyticsActiveTab === "session") {
-                drawAnalyticsSessionTimeline(analyticsDayData?.readings || [], analyticsDayData?.face_summaries || []);
-                drawAnalyticsRecoveryComparison(analyticsDayData?.recovery_sessions || [], "analyticsRecoveryCompareChart", "analyticsRecoveryCompareNote");
+                drawAnalyticsSessionTimeline(analyticsDayData?.readings || [], analyticsDayData?.face_summaries || [], analyticsDayData?.recovery_sessions || []);
             } else {
                 drawAnalyticsDayOverview(analyticsDayData, analyticsBaseline);
                 drawAnalyticsStressTimeline(analyticsDayData?.readings || []);
