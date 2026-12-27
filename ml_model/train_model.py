@@ -99,15 +99,19 @@ REQUIRED_COLUMNS = (
 # 3. LOAD AND VALIDATE DATASET
 # ============================================================
 
-def load_dataset():
+def load_dataset(data_path: Path | None = None):
 
-    if not DATA_PATH.exists():
+    # Allow evaluation scripts to select an explicit dataset path while
+    # preserving the existing default used by the training command.
+    data_path = Path(data_path) if data_path is not None else DATA_PATH
+
+    if not data_path.exists():
         raise FileNotFoundError(
-            f"\nDataset not found: {DATA_PATH}\n"
+            f"\nDataset not found: {data_path}\n"
             "Add a genuine labelled CSV dataset before training."
         )
 
-    df = pd.read_csv(DATA_PATH)
+    df = pd.read_csv(data_path)
 
     missing = [
         column
