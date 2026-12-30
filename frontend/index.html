@@ -957,6 +957,51 @@
 
         .dashboard-face-analysis-slot {
             min-width: 0;
+            margin-top: 17px;
+        }
+
+        .face-assist-card {
+            gap: 13px;
+        }
+
+        .face-assist-main {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 18px;
+        }
+
+        .face-assist-count {
+            display: grid;
+            gap: 3px;
+            min-width: 0;
+        }
+
+        .face-assist-count strong {
+            color: var(--text);
+            font-size: 38px;
+            line-height: 1.1;
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .face-assist-start {
+            flex: 0 0 auto;
+            min-width: 145px;
+        }
+
+        .face-assist-message {
+            min-height: 16px;
+        }
+
+        @media (max-width: 520px) {
+            .face-assist-main {
+                align-items: flex-start;
+                flex-direction: column;
+            }
+            .face-assist-start {
+                width: 100%;
+            }
         }
 
         .chart-card {
@@ -3343,7 +3388,7 @@
                             <p class="section-subtitle">Keep your ESP32 connected while using face pulse and blink measurements as supplementary context. The wearable model remains the source of the stress score.</p>
                         </div>
                         <div id="dashboardCameraSlot" class="dashboard-camera-slot"></div>
-                        <div id="dashboardFaceAnalysisSlot" class="dashboard-face-analysis-slot"></div>
+
                     </div>
 
                     
@@ -3397,6 +3442,8 @@
                         </div>
 
                     </article>
+
+                    <div id="dashboardFaceAnalysisSlot" class="dashboard-face-analysis-slot"></div>
 
 
         
@@ -3623,8 +3670,8 @@
 
                     <div class="card-header">
                         <div>
-                            <h3>Live Face Scan</h3>
-                            <p>On-device face landmarks · supplementary to your connected ESP32 wearable</p>
+                            <h3>Face Camera</h3>
+                            <p>Camera preview for wearable-assisted blink tracking</p>
                         </div>
 
                         <span id="cameraStatus" class="badge">
@@ -3634,7 +3681,7 @@
                     </div>
 
                     <div id="faceLightingWarning"
-                         class="camera-warning"
+                         class="camera-warning hidden"
                          data-lighting="idle"
                          role="status"
                          aria-live="polite">
@@ -3660,8 +3707,7 @@
                             <div class="camera-icon">◉</div>
                             <strong>Camera is currently disabled</strong>
                             <p>
-                                Select Start Camera to request permission
-                                from your browser.
+                                Select Start Face Assist to turn on the camera and begin blink tracking.
                             </p>
                         </div>
 
@@ -3669,23 +3715,24 @@
 
                     <div class="face-actions">
 
-                        <button id="startCameraBtn" class="primary-btn">
+                        <button id="startCameraBtn" class="primary-btn hidden" type="button" aria-hidden="true" tabindex="-1">
                             Start Camera
                         </button>
 
                         <button id="stopCameraBtn"
                                 class="secondary-btn"
-                                disabled>
-                            Stop Camera
+                                disabled
+                                aria-label="Turn off face camera">
+                            Turn Camera Off
                         </button>
 
                     </div>
 
-                    <p id="cameraMessage" class="muted small"
+                    <p id="cameraMessage" class="muted small hidden"
                        style="margin-top:12px">
                         No camera access has been requested.
                     </p>
-                    <p id="faceArousalCameraStatus" class="muted small"
+                    <p id="faceArousalCameraStatus" class="muted small hidden"
                        role="status" aria-live="polite" style="margin-top:8px">
                         Experimental arousal: waiting for a Face Scan.
                     </p>
@@ -3694,124 +3741,63 @@
                 </div>
 
 
-                <article class="card face-analysis-card">
+                <article class="card face-analysis-card face-assist-card">
 
                     <div class="card-header">
                         <div>
-                            <h3>Face-assisted signals</h3>
-                            <p>Facial pulse estimate (rPPG) · blink tracking · supplementary to wearable readings</p>
+                            <h3>Face Assist</h3>
+                            <p>120-second blink tracking · connected wearable required</p>
                         </div>
-                        <span id="faceRppgStatusBadge" class="badge" data-tone="neutral" style="display:none">Ready</span>
+                        <span id="faceRppgStatusBadge" class="badge" data-tone="neutral">Ready</span>
                     </div>
 
-                    <div class="notice face-stress-notice">
-                        <strong>Wearable-first stress monitoring</strong>
-                        The wearable model remains the source of the NeuroSense stress score. Face-derived pulse and blink measurements are supplementary signals shown alongside wearable readings; they do not independently generate a stress score.
+                    <div class="face-assist-main">
+                        <div class="face-assist-count">
+                            <span class="eyebrow">Total blinks</span>
+                            <strong id="blinkCountValue" aria-live="polite">0</strong>
+                        </div>
+                        <button id="startFaceOnlyScanBtn"
+                                class="primary-btn face-assist-start"
+                                type="button"
+                                aria-pressed="false">
+                            Start Face Assist
+                        </button>
                     </div>
-                    <div id="faceStressResult" class="face-stress-result" data-state="pending" role="status" aria-live="polite">
-                        <div class="face-stress-result-heading">
+
+                    <p id="faceRppgMessage" class="muted small face-assist-message"
+                       role="status" aria-live="polite">
+                        Connect your ESP32 wearable, then start Face Assist.
+                    </p>
+
+                    <div class="hidden" aria-hidden="true">
+                        <div id="faceStressResult" data-state="pending">
                             <strong id="faceStressResultTitle">Wearable model remains primary</strong>
-                            <span id="faceStressResultBadge" class="badge">Supplementary only</span>
+                            <span id="faceStressResultBadge">Supplementary only</span>
+                            <p id="faceStressResultMessage">Face signals are supplementary.</p>
+                            <p id="faceStressResultConfidence" hidden></p>
                         </div>
-                        <p id="faceStressResultMessage" class="muted small">Face pulse and blink measurements provide supplementary context. They are not independently interpreted as stress.</p>
-                        <p id="faceStressResultConfidence" class="muted small" hidden></p>
-                    </div>
-
-                    <div class="face-scan-metrics">
-                        <div class="face-scan-metric">
-                            <span class="muted small">Camera pulse estimate</span>
-                            <strong id="facePulseValue">-- <small>BPM</small></strong>
-                        </div>
-                        <div class="face-scan-metric">
-                            <span class="muted small">Pulse signal quality</span>
-                            <strong id="faceSignalQuality">Not measured</strong>
-                        </div>
-                        <div class="face-scan-metric">
-                            <span class="muted small">Blink detection</span>
-                            <div style="display:flex;align-items:center;gap:12px">
-                                <span id="blinkMotionIndicator" class="blink-motion-indicator" role="img" aria-label="Blink movement indicator"></span>
-                                <strong id="blinkCountValue">0</strong>
-                            </div>
-                            <span id="blinkMotionStatus" class="muted small" aria-live="polite">Waiting for blink</span>
-                        </div>
-                        <div class="face-scan-metric">
-                            <span class="muted small">Blink rate</span>
-                            <strong id="blinkRateValue">0 <small>/ min</small></strong>
-                        </div>
-                        <div class="face-scan-metric">
-                            <span class="muted small">Face arousal estimate</span>
-                            <strong id="faceArousalValue">-- / 9</strong>
-                            <span id="faceArousalStatus" class="muted small">Optional model · not stress</span>
-                        </div>
-                        <div class="face-scan-metric">
-                            <span class="muted small">Scan duration</span>
-                            <strong id="faceScanElapsed">0 / 120 sec</strong>
-                        </div>
-                        <div class="face-scan-metric">
-                            <span class="muted small">Eye tracking quality</span>
-                            <strong id="eyeTrackingQualityValue">--</strong>
-                            <span class="muted small">Both-eye tracking coverage / scan time</span>
-                        </div>
-                    </div>
-
-                    <div class="face-scan-progress" aria-label="Face scan progress">
-                        <div id="faceScanProgressBar" class="face-scan-progress-fill"></div>
-                    </div>
-                    <p id="faceScanProgressText" class="muted small">Ready to start a 120-second scan.</p>
-                    <p id="blinkDetectionStatus" class="muted small" role="status" aria-live="polite">
-                        Blink tracking calibrates to your open-eye shape before counting. Keep both eyes visible and look at the camera.
-                    </p>
-
-                    <div class="face-pulse-chart-wrap">
-                        <div class="card-header">
-                            <div>
-                                <h3>Extracted pulse signal</h3>
-                                <p>Processed RGB variation · not raw video</p>
-                            </div>
-                            <span id="facePulseWindowBadge" class="badge">Waiting</span>
-                        </div>
-                        <canvas id="facePulseChart" role="img" aria-label="Extracted remote photoplethysmography pulse waveform"></canvas>
-                    </div>
-
-                    <label class="face-arousal-consent"
-                           style="display:flex;align-items:flex-start;gap:9px;margin:14px 0 8px;line-height:1.45">
-                        <input id="enableFaceArousalCheckbox" type="checkbox"
-                               style="margin-top:3px;accent-color:var(--accent)">
-                        <span><strong>Enable experimental arousal estimate</strong> (optional)</span>
-                    </label>
-                    <p id="faceArousalConsentNote" class="muted small" style="margin-bottom:12px">
-                        When enabled, a 3.8-second camera clip is uploaded about every 15 seconds during this 120-second scan for OpenFace processing. The temporary clip and extracted CSV are deleted after each request. The rest of the scan remains browser-local.
-                    </p>
-
-                    <div class="face-actions">
-                        <button id="startFaceOnlyScanBtn" class="primary-btn" type="button">
-                            Start 120-second Face Assist
-                        </button>
-                        <button id="stopFaceOnlyScanBtn" class="secondary-btn" type="button" disabled>
-                            Stop Analysis
-                        </button>
-                    </div>
-
-                    <p id="faceRppgMessage" class="muted small" role="status" aria-live="polite">
-                        Connect your ESP32 wearable, start the camera, then begin supplementary face tracking.
-                    </p>
-
-                    <div class="face-actions" style="margin-top:14px">
-                        <span id="faceValenceValue" hidden>--</span>
-                        <button id="runFaceValenceBtn" class="secondary-btn" type="button" disabled>
-                            AFFEC Felt-Valence Test · Validation Pending
-                        </button>
-                        <span id="faceValenceStatus" class="badge" role="status">Validation pending</span>
-                    </div>
-                    <p id="faceValenceMessage" class="muted small" role="status" aria-live="polite">
-                        This optional AFFEC research experiment estimates felt valence, not stress. It stays disabled until the model's stimulus-window feature parity and new-user validation are complete. Browser-local rPPG and blink analysis remain available.
-                    </p>
-                    <p id="faceValenceFrameCount" class="muted small">Valid frames: -- / 40 required</p>
-
-                    <div class="privacy-list" style="margin-top:14px">
-                        <div class="privacy-item"><span class="check">✓</span><span>Face landmarks and blink measurements are processed in this browser.</span></div>
-                        <div class="privacy-item"><span class="check">✓</span><span>The 120-second rPPG/blink scan stays in this browser. If you enable the optional arousal estimate, 3.8-second camera clips are uploaded about every 15 seconds; the backend deletes each temporary video and OpenFace CSV after processing. The separate AFFEC felt-valence test remains a different opt-in experiment.</span></div>
-                        <div class="privacy-item"><span class="check">✓</span><span>Stop Analysis ends the 120-second measurement; Stop Camera switches the webcam off.</span></div>
+                        <strong id="facePulseValue">--</strong>
+                        <strong id="faceSignalQuality">Not measured</strong>
+                        <span id="blinkMotionIndicator"></span>
+                        <span id="blinkMotionStatus">Waiting</span>
+                        <strong id="blinkRateValue">0</strong>
+                        <strong id="faceArousalValue">-- / 9</strong>
+                        <span id="faceArousalStatus">Not enabled</span>
+                        <span id="faceScanElapsed">0 / 120 sec</span>
+                        <strong id="eyeTrackingQualityValue">--</strong>
+                        <div id="faceScanProgressBar"></div>
+                        <p id="faceScanProgressText">Ready</p>
+                        <p id="blinkDetectionStatus">Ready</p>
+                        <span id="facePulseWindowBadge">Waiting</span>
+                        <canvas id="facePulseChart"></canvas>
+                        <input id="enableFaceArousalCheckbox" type="checkbox">
+                        <p id="faceArousalConsentNote"></p>
+                        <button id="stopFaceOnlyScanBtn" type="button" disabled>Stop Analysis</button>
+                        <span id="faceValenceValue"></span>
+                        <button id="runFaceValenceBtn" type="button" disabled>Valence research test</button>
+                        <span id="faceValenceStatus">Disabled</span>
+                        <p id="faceValenceMessage"></p>
+                        <p id="faceValenceFrameCount"></p>
                     </div>
 
                 </article>
@@ -8214,26 +8200,6 @@ function runFaceDetectionLoop() {
                     updateBlinkCounter(landmarks, now);
                 }
 
-                if (faceOnlyScanActive) {
-                    const rppgSample = collectFaceRppgSample(video, landmarks, now);
-                    if (rppgSample) {
-                        faceRppgSamples.push(rppgSample);
-                        if (faceRppgSamples.length > 2200) {
-                            faceRppgSamples.shift();
-                        }
-
-                        const scanElapsed = (now - faceOnlyScanStartedAt) / 1000;
-                        if (
-                            scanElapsed >= FACE_RPPG_WINDOW_SECONDS &&
-                            now - faceLastRppgEstimateAt >= 5000
-                        ) {
-                            faceLastRppgEstimateAt = now;
-                            const pulseResult = estimateFacePulse(faceRppgSamples);
-                            displayFacePulseEstimate(pulseResult);
-                        }
-                    }
-                }
-
                 setFaceScanState(
                     "detected",
                     `Face detected · ${landmarks.length} landmarks · processed on this device.`
@@ -8888,8 +8854,9 @@ function beginFaceOnlyScan() {
     faceOnlyScanActive = true;
     faceOnlyScanStartedAt = performance.now();
     faceLastRppgEstimateAt = 0;
-    beginFaceArousalSampling();
-    $("startFaceOnlyScanBtn").disabled = true;
+    $("startFaceOnlyScanBtn").disabled = false;
+    $("startFaceOnlyScanBtn").textContent = "Stop Face Assist";
+    $("startFaceOnlyScanBtn").setAttribute("aria-pressed", "true");
     $("stopFaceOnlyScanBtn").disabled = false;
     $("facePulseWindowBadge").textContent = "Collecting";
     setFaceRppgStatus("Collecting", "warning");
@@ -8905,50 +8872,65 @@ function beginFaceOnlyScan() {
     }, 250);
 }
 
+let faceAssistStarting = false;
+
 async function startFaceOnlyScan() {
-    if (faceOnlyScanActive) return;
+    if (faceOnlyScanActive || faceAssistStarting) return;
 
-    if (!hasPrivateApiAccess()) {
-        const message = "Sign in and connect your ESP32 wearable before starting Face Assist.";
-        $("faceRppgMessage").textContent = message;
-        setFaceRppgStatus("Wearable required", "warning");
-        showToast(message);
-        return;
-    }
+    faceAssistStarting = true;
+    const button = $("startFaceOnlyScanBtn");
+    button.disabled = true;
+    button.textContent = "Starting…";
 
-    let wearableStatus;
     try {
-        wearableStatus = await apiRequest("/api/device/status");
-    } catch (error) {
-        const message = "Could not verify the ESP32 connection. Reconnect the wearable and try again.";
-        $("faceRppgMessage").textContent = message;
-        setFaceRppgStatus("Connection check failed", "warning");
-        showToast(message);
-        return;
-    }
+        if (!hasPrivateApiAccess()) {
+            const message = "Sign in and connect your ESP32 wearable before starting Face Assist.";
+            $("faceRppgMessage").textContent = message;
+            setFaceRppgStatus("Wearable required", "warning");
+            showToast(message);
+            return;
+        }
 
-    if (!wearableStatus?.connected) {
-        const message = "Connect your ESP32 wearable and wait for a recent sensor reading before starting Face Assist.";
-        $("faceRppgMessage").textContent = message;
-        setFaceRppgStatus("Wearable required", "warning");
-        showToast(message);
-        return;
-    }
+        let wearableStatus;
+        try {
+            wearableStatus = await apiRequest("/api/device/status");
+        } catch (error) {
+            const message = "Could not verify the ESP32 connection. Reconnect the wearable and try again.";
+            $("faceRppgMessage").textContent = message;
+            setFaceRppgStatus("Connection check failed", "warning");
+            showToast(message);
+            return;
+        }
 
-    if (!cameraStream) {
-        await startCamera();
-    }
+        if (!wearableStatus?.connected) {
+            const message = "Connect your ESP32 wearable and wait for a recent sensor reading before starting Face Assist.";
+            $("faceRppgMessage").textContent = message;
+            setFaceRppgStatus("Wearable required", "warning");
+            showToast(message);
+            return;
+        }
 
-    if (!cameraStream || !faceProcessingActive) {
-        $("faceRppgMessage").textContent =
-            "Camera or Face Mesh is not ready. Allow camera access and try again.";
-        setFaceRppgStatus("Camera needed", "warning");
-        return;
-    }
+        if (!cameraStream) {
+            await startCamera();
+        }
 
-    resetFaceOnlyScanUI();
-    await refreshFaceArousalBackendStatus();
-    beginFaceOnlyScan();
+        if (!cameraStream || !faceProcessingActive) {
+            $("faceRppgMessage").textContent =
+                "Camera or Face Mesh is not ready. Allow camera access and try again.";
+            setFaceRppgStatus("Camera needed", "warning");
+            return;
+        }
+
+        resetFaceOnlyScanUI();
+        beginFaceOnlyScan();
+    } finally {
+        faceAssistStarting = false;
+        if (!faceOnlyScanActive) {
+            button.disabled = false;
+            button.textContent = "Start Face Assist";
+            button.setAttribute("aria-pressed", "false");
+        }
+    }
 }
 
 function finishFaceOnlyScan() {
@@ -8960,58 +8942,32 @@ function finishFaceOnlyScan() {
         clearInterval(faceOnlyScanTimer);
         faceOnlyScanTimer = null;
     }
-    stopFaceArousalSampling(false);
+    stopFaceArousalSampling(true);
+
+    const trackedSeconds = faceBlinkTrackedDurationMs / 1000;
+    const completedBlinkCount = faceBlinkCount;
 
     $("startFaceOnlyScanBtn").disabled = false;
+    $("startFaceOnlyScanBtn").textContent = "Start Face Assist";
+    $("startFaceOnlyScanBtn").setAttribute("aria-pressed", "false");
     $("stopFaceOnlyScanBtn").disabled = true;
     $("faceScanProgressBar").style.width = "100%";
-    $("faceScanProgressText").textContent = "120-second Face Scan completed.";
+    $("faceScanProgressText").textContent = "120-second Face Assist completed.";
 
-    const result = estimateFacePulse(faceRppgSamples);
-    displayFacePulseEstimate(result);
-    const elapsedSeconds = Math.min(
-        FACE_RPPG_DURATION_SECONDS,
-        (performance.now() - faceOnlyScanStartedAt) / 1000
-    );
+    if (trackedSeconds >= 30 && faceBlinkCalibration) {
+        void saveBlinkSummary(trackedSeconds);
+        $("faceRppgMessage").textContent =
+            "Completed · " + completedBlinkCount + " blinks detected.";
+        setFaceRppgStatus("Complete", "success");
+    } else {
+        $("faceRppgMessage").textContent =
+            "Tracking was insufficient to save a reliable blink count. Try again with both eyes clearly visible.";
+        setFaceRppgStatus("Limited tracking", "warning");
+    }
+
     faceStressSamples = [];
     faceStressFeatureWindows = [];
-    const trackedSeconds = faceBlinkTrackedDurationMs / 1000;
-    const blinkRate = trackedSeconds > 0
-        ? faceBlinkCount * 60 / trackedSeconds
-        : 0;
-    $("blinkRateValue").innerHTML = trackedSeconds >= 10
-        ? blinkRate.toFixed(1) + ' <small>/ tracked min</small>'
-        : '-- <small>/ min</small>';
-
-    const trackingCoverage = elapsedSeconds > 0
-        ? trackedSeconds / elapsedSeconds
-        : 0;
-    const trackingQuality = trackingCoverage >= 0.80 ? "Good" :
-        trackingCoverage >= 0.55 ? "Moderate" : "Low";
-    if (trackedSeconds >= 30 && faceBlinkCalibration) {
-        setBlinkDetectionStatus(
-            "Blink estimate: " + faceBlinkCount + " blinks · " +
-            blinkRate.toFixed(1) + " per tracked minute · " +
-            trackingQuality + " eye-tracking coverage (" +
-            Math.round(trackingCoverage * 100) + "%)."
-        );
-        saveBlinkSummary(trackedSeconds);
-    } else {
-        setBlinkDetectionStatus(
-            "Blink result not saved: only " + trackedSeconds.toFixed(0) +
-            " seconds of calibrated eye tracking were captured. Repeat with both eyes clearly visible."
-        );
-        $("blinkRateValue").innerHTML = '-- <small>insufficient tracking</small>';
-    }
-    if (!result.valid) {
-        $("faceRppgMessage").textContent =
-            "Scan completed, but a reliable pulse estimate could not be extracted. Improve lighting and repeat the scan.";
-        setFaceRppgStatus("No reliable estimate", "danger");
-    } else {
-        $("faceRppgMessage").textContent =
-            "Scan complete. Camera-estimated pulse: " + Math.round(result.bpm) +
-            " BPM. This is an experimental, non-medical estimate.";
-    }
+    stopCamera();
 }
 
 function stopFaceOnlyScan() {
@@ -9026,14 +8982,12 @@ function stopFaceOnlyScan() {
     faceStressSamples = [];
     faceStressFeatureWindows = [];
     faceStressLastSampleAt = 0;
-    setFaceStressResult(
-        "poor_signal_quality",
-        "The scan was stopped before a complete 120-second face-only window set was collected."
-    );
     $("startFaceOnlyScanBtn").disabled = false;
+    $("startFaceOnlyScanBtn").textContent = "Start Face Assist";
+    $("startFaceOnlyScanBtn").setAttribute("aria-pressed", "false");
     $("stopFaceOnlyScanBtn").disabled = true;
-    $("faceScanProgressText").textContent = "Face-only analysis stopped by the user.";
-    $("faceRppgMessage").textContent = "Analysis stopped. The camera preview can remain on.";
+    $("faceScanProgressText").textContent = "Face Assist stopped by the user.";
+    $("faceRppgMessage").textContent = "Face Assist stopped.";
     setFaceRppgStatus("Stopped", "neutral");
 }
 
@@ -9498,8 +9452,7 @@ async function startCamera() {
             faceAnimationFrame =
                 requestAnimationFrame(runFaceDetectionLoop);
 
-            await refreshFaceValenceBackendStatus();
-            showToast("Face Mesh is ready.");
+            showToast("Face camera is ready.");
 
         } catch (modelError) {
 
@@ -9615,7 +9568,14 @@ $("enableFaceArousalCheckbox").addEventListener("change", () => {
     }
     if (faceOnlyScanActive) beginFaceArousalSampling();
 });
-$("startFaceOnlyScanBtn").addEventListener("click", startFaceOnlyScan);
+$("startFaceOnlyScanBtn").addEventListener("click", () => {
+    if (faceOnlyScanActive) {
+        stopFaceOnlyScan();
+        stopCamera();
+        return;
+    }
+    void startFaceOnlyScan();
+});
 $("stopFaceOnlyScanBtn").addEventListener("click", stopFaceOnlyScan);
 
 $("stopCameraBtn").addEventListener("click", () => {
