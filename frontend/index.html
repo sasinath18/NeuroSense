@@ -948,6 +948,17 @@
             align-items: start;
         }
 
+        .dashboard-face-workspace {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 17px;
+            min-width: 0;
+        }
+
+        .dashboard-face-analysis-slot {
+            min-width: 0;
+        }
+
         .chart-card {
             margin-bottom: 17px;
         }
@@ -3044,10 +3055,6 @@
                 <span>▥</span> Analytics
             </button>
 
-            <button class="nav-btn" data-page="face">
-                <span>◉</span> Face Scan
-            </button>
-
             <div class="nav-label">Wellness</div>
 
             <button class="nav-btn" data-page="recovery">
@@ -3329,7 +3336,10 @@
 
                 <div>
 
-                    <div id="dashboardCameraSlot" class="dashboard-camera-slot"></div>
+                    <div class="dashboard-face-workspace">
+                        <div id="dashboardCameraSlot" class="dashboard-camera-slot"></div>
+                        <div id="dashboardFaceAnalysisSlot" class="dashboard-face-analysis-slot"></div>
+                    </div>
 
                     
 
@@ -3594,11 +3604,10 @@
 <section id="page-face" class="page">
 
             <div class="page-heading">
-                <div class="eyebrow">Optional camera feature</div>
-                <h1 class="section-title">Face Scan</h1>
+                <div class="eyebrow">Wearable-assisted camera feature</div>
+                <h1 class="section-title">Wearable + Face</h1>
                 <p class="section-subtitle">
-                    Run a 120-second camera-only pulse scan. No ESP32 or wearable
-                    sensors are needed for this mode.
+                    Use face-derived pulse and blink measurements as supplementary context while your ESP32 wearable is connected. The wearable model remains the source of the stress score.
                 </p>
             </div>
 
@@ -3610,7 +3619,7 @@
                     <div class="card-header">
                         <div>
                             <h3>Live Face Scan</h3>
-                            <p>On-device face landmarks · no ESP32 or wearable required</p>
+                            <p>On-device face landmarks · supplementary to your connected ESP32 wearable</p>
                         </div>
 
                         <span id="cameraStatus" class="badge">
@@ -3684,22 +3693,22 @@
 
                     <div class="card-header">
                         <div>
-                            <h3>Camera-only results</h3>
-                            <p>Facial pulse estimate (rPPG) · blink tracking</p>
+                            <h3>Face-assisted signals</h3>
+                            <p>Facial pulse estimate (rPPG) · blink tracking · supplementary to wearable readings</p>
                         </div>
                         <span id="faceRppgStatusBadge" class="badge" data-tone="neutral" style="display:none">Ready</span>
                     </div>
 
                     <div class="notice face-stress-notice">
-                        <strong>Face-only stress estimate</strong>
-                        A stress level appears only when a dedicated model, participant-held-out evaluation, live feature parity and independent-user validation have passed. An optional research-only felt-arousal estimate (1–9) remains separate; its participant-held-out R² was -0.042 and is not a stress score. Wearable signals are never used in this result.
+                        <strong>Wearable-first stress monitoring</strong>
+                        The wearable model remains the source of the NeuroSense stress score. Face-derived pulse and blink measurements are supplementary signals shown alongside wearable readings; they do not independently generate a stress score.
                     </div>
                     <div id="faceStressResult" class="face-stress-result" data-state="pending" role="status" aria-live="polite">
                         <div class="face-stress-result-heading">
-                            <strong id="faceStressResultTitle">Stress estimate unavailable</strong>
-                            <span id="faceStressResultBadge" class="badge">Validation pending</span>
+                            <strong id="faceStressResultTitle">Wearable model remains primary</strong>
+                            <span id="faceStressResultBadge" class="badge">Supplementary only</span>
                         </div>
-                        <p id="faceStressResultMessage" class="muted small">A validated face-only stress model is not installed yet. Blink and camera pulse results remain separate.</p>
+                        <p id="faceStressResultMessage" class="muted small">Face pulse and blink measurements provide supplementary context. They are not independently interpreted as stress.</p>
                         <p id="faceStressResultConfidence" class="muted small" hidden></p>
                     </div>
 
@@ -3771,7 +3780,7 @@
 
                     <div class="face-actions">
                         <button id="startFaceOnlyScanBtn" class="primary-btn" type="button">
-                            Start 120-second Face Scan
+                            Start 120-second Face Assist
                         </button>
                         <button id="stopFaceOnlyScanBtn" class="secondary-btn" type="button" disabled>
                             Stop Analysis
@@ -3779,7 +3788,7 @@
                     </div>
 
                     <p id="faceRppgMessage" class="muted small" role="status" aria-live="polite">
-                        Start the camera first, then begin the face-only scan. The camera can remain on for preview after analysis.
+                        Connect your ESP32 wearable, start the camera, then begin supplementary face tracking.
                     </p>
 
                     <div class="face-actions" style="margin-top:14px">
@@ -6316,19 +6325,24 @@ const pageTitles = {
     dashboard: "Dashboard",
     monitoring: "My Monitoring",
     analytics: "Analytics",
-    face: "Face Scan",
     recovery: "Recovery Centre",
     history: "Recovery History",
     settings: "Settings & Profile"
 };
 
 
-function placeFaceCameraPanel(pageName) {
+function placeFaceCameraPanel() {
     const panel = $("faceCameraCard");
-    const destinationId = pageName === "face"
-        ? "faceCameraSlot"
-        : "dashboardCameraSlot";
-    const destination = $(destinationId);
+    const destination = $("dashboardCameraSlot");
+
+    if (panel && destination && panel.parentElement !== destination) {
+        destination.appendChild(panel);
+    }
+}
+
+function placeFaceAnalysisPanel() {
+    const panel = document.querySelector(".face-analysis-card");
+    const destination = $("dashboardFaceAnalysisSlot");
 
     if (panel && destination && panel.parentElement !== destination) {
         destination.appendChild(panel);
@@ -6358,7 +6372,8 @@ function setActivePage(pageName) {
 
     $("topPageTitle").textContent = pageTitles[pageName];
 
-    placeFaceCameraPanel(pageName);
+    placeFaceCameraPanel();
+    placeFaceAnalysisPanel();
     setSidebarOpen(false);
 
     if (pageName === "history") {
@@ -8192,7 +8207,6 @@ function runFaceDetectionLoop() {
                 drawFaceLandmarks(landmarks);
                 if (faceOnlyScanActive) {
                     updateBlinkCounter(landmarks, now);
-                    recordFaceStressSample(result, now);
                 }
 
                 if (faceOnlyScanActive) {
@@ -8613,44 +8627,21 @@ function drawFacePulseWaveform(signal) {
     context.stroke();
 }
 
-function setFaceStressResult(status, message, stressLevel = null, confidence = null) {
+function setFaceStressResult() {
     const result = $("faceStressResult");
-    const ready = status === "prediction_available" && stressLevel;
-    const warning = ["poor_signal_quality", "low_confidence"].includes(status);
-    if (result) result.dataset.state = ready ? "ready" : warning ? "warning" : "pending";
+    if (result) result.dataset.state = "pending";
 
-    setText(
-        "faceStressResultTitle",
-        ready ? "Face-only stress estimate: " + String(stressLevel).replaceAll("_", " ")
-            : "Stress estimate unavailable"
-    );
-    const labels = {
-        prediction_available: "Estimate available",
-        model_not_available: "Model unavailable",
-        model_disabled: "Model disabled",
-        validation_pending: "Validation pending",
-        feature_parity_pending: "Feature parity pending",
-        independent_validation_pending: "Independent validation pending",
-        probability_calibration_pending: "Calibration pending",
-        poor_signal_quality: "Insufficient face data",
-        low_confidence: "Low confidence",
-        invalid_model_artifact: "Model unavailable",
-        feature_contract_mismatch: "Feature mismatch",
-        class_contract_mismatch: "Class mismatch",
-        loso_validation_incomplete: "LOSO incomplete"
-    };
-    setText("faceStressResultBadge", labels[status] || "Unavailable");
+    setText("faceStressResultTitle", "Wearable model remains primary");
+    setText("faceStressResultBadge", "Supplementary only");
     setText(
         "faceStressResultMessage",
-        message || "No validated face-only stress estimate is available."
+        "Face pulse and blink measurements provide supplementary context. They are not independently interpreted as stress."
     );
+
     const confidenceElement = $("faceStressResultConfidence");
     if (confidenceElement) {
-        const validConfidence = ready && Number.isFinite(Number(confidence));
-        confidenceElement.hidden = !validConfidence;
-        confidenceElement.textContent = validConfidence
-            ? "Calibrated model confidence: " + Math.round(Number(confidence) * 100) + "%"
-            : "";
+        confidenceElement.hidden = true;
+        confidenceElement.textContent = "";
     }
 }
 
@@ -8912,6 +8903,33 @@ function beginFaceOnlyScan() {
 async function startFaceOnlyScan() {
     if (faceOnlyScanActive) return;
 
+    if (!hasPrivateApiAccess()) {
+        const message = "Sign in and connect your ESP32 wearable before starting Face Assist.";
+        $("faceRppgMessage").textContent = message;
+        setFaceRppgStatus("Wearable required", "warning");
+        showToast(message);
+        return;
+    }
+
+    let wearableStatus;
+    try {
+        wearableStatus = await apiRequest("/api/device/status");
+    } catch (error) {
+        const message = "Could not verify the ESP32 connection. Reconnect the wearable and try again.";
+        $("faceRppgMessage").textContent = message;
+        setFaceRppgStatus("Connection check failed", "warning");
+        showToast(message);
+        return;
+    }
+
+    if (!wearableStatus?.connected) {
+        const message = "Connect your ESP32 wearable and wait for a recent sensor reading before starting Face Assist.";
+        $("faceRppgMessage").textContent = message;
+        setFaceRppgStatus("Wearable required", "warning");
+        showToast(message);
+        return;
+    }
+
     if (!cameraStream) {
         await startCamera();
     }
@@ -8950,16 +8968,8 @@ function finishFaceOnlyScan() {
         FACE_RPPG_DURATION_SECONDS,
         (performance.now() - faceOnlyScanStartedAt) / 1000
     );
-    faceStressFeatureWindows = buildFaceStressFeatureWindows(
-        faceStressSamples,
-        elapsedSeconds
-    );
-    // Keep only the window aggregates after the scan; discard the per-sample
-    // feature stream as soon as its 20-second windows have been formed.
     faceStressSamples = [];
-    const completedFaceStressWindows = faceStressFeatureWindows;
     faceStressFeatureWindows = [];
-    void requestFaceStressPrediction(completedFaceStressWindows, elapsedSeconds);
     const trackedSeconds = faceBlinkTrackedDurationMs / 1000;
     const blinkRate = trackedSeconds > 0
         ? faceBlinkCount * 60 / trackedSeconds
@@ -11123,7 +11133,8 @@ function initializeApp() {
     updateRecoveryPlaybackControls();
     renderHistory();
     updateAnalyticsCount();
-    placeFaceCameraPanel("dashboard");
+    placeFaceCameraPanel();
+    placeFaceAnalysisPanel();
 
     $("currentDate").textContent =
         new Date().toLocaleDateString([], {
