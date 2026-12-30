@@ -82,7 +82,7 @@ def test_blink_counter_uses_both_eyes_and_normalized_open_eye_calibration():
     body = source_between(
         script,
         "function updateBlinkCounter(landmarks, now)",
-        "function setBlinkDetectionStatus(",
+        "async function saveBlinkSummary(",
     )
     assert "eyeAspectRatio(landmarks, [33, 160, 158, 133, 153, 144])" in body
     assert "eyeAspectRatio(landmarks, [362, 385, 387, 263, 373, 380])" in body
