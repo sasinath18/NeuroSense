@@ -125,7 +125,7 @@ def test_blink_counter_uses_both_eyes_and_normalized_open_eye_calibration():
     assert "faceBlinkCount += 1" in body
 
 
-def test_face_assist_requires_a_connected_wearable_before_camera_start():
+def test_face_assist_requires_a_connected_wearable_and_camera_switch():
     _, script = application_source()
     body = source_between(
         script,
@@ -134,7 +134,8 @@ def test_face_assist_requires_a_connected_wearable_before_camera_start():
     )
     assert 'apiRequest("/api/device/status")' in body
     assert "if (!wearableStatus?.connected)" in body
-    assert "await startCamera()" in body
+    assert "if (!cameraStream || !faceProcessingActive)" in body
+    assert "await startCamera()" not in body
     assert "beginFaceOnlyScan()" in body
 
 
