@@ -964,6 +964,15 @@
             gap: 13px;
         }
 
+        .camera-toggle-actions {
+            justify-content: flex-start;
+            margin-top: 2px;
+        }
+
+        #cameraToggleBtn {
+            min-width: 150px;
+        }
+
         .face-assist-main {
             display: flex;
             align-items: center;
@@ -3713,19 +3722,26 @@
 
                     </div>
 
-                    <div class="face-actions">
+                    <div class="face-actions camera-toggle-actions">
+                        <button id="cameraToggleBtn"
+                                class="secondary-btn"
+                                type="button"
+                                aria-pressed="false">
+                            Turn Camera On
+                        </button>
 
                         <button id="startCameraBtn" class="primary-btn hidden" type="button" aria-hidden="true" tabindex="-1">
                             Start Camera
                         </button>
 
                         <button id="stopCameraBtn"
-                                class="secondary-btn"
+                                class="secondary-btn hidden"
+                                type="button"
                                 disabled
-                                aria-label="Turn off face camera">
+                                aria-hidden="true"
+                                tabindex="-1">
                             Turn Camera Off
                         </button>
-
                     </div>
 
                     <p id="cameraMessage" class="muted small hidden"
@@ -8874,6 +8890,8 @@ function beginFaceOnlyScan() {
 
 let faceAssistStarting = false;
 
+let faceAssistStarting = false;
+
 async function startFaceOnlyScan() {
     if (faceOnlyScanActive || faceAssistStarting) return;
 
@@ -8910,14 +8928,11 @@ async function startFaceOnlyScan() {
             return;
         }
 
-        if (!cameraStream) {
-            await startCamera();
-        }
-
         if (!cameraStream || !faceProcessingActive) {
-            $("faceRppgMessage").textContent =
-                "Camera or Face Mesh is not ready. Allow camera access and try again.";
-            setFaceRppgStatus("Camera needed", "warning");
+            const message = "Turn the camera on first using the Camera switch above the preview.";
+            $("faceRppgMessage").textContent = message;
+            setFaceRppgStatus("Camera required", "warning");
+            showToast(message);
             return;
         }
 
@@ -9381,6 +9396,11 @@ async function runFaceValenceScan() {
 async function startCamera() {
 
     if (cameraStream) return;
+    const cameraToggle = $("cameraToggleBtn");
+    if (cameraToggle) {
+        cameraToggle.disabled = true;
+        cameraToggle.textContent = "Requesting permission…";
+    }
     const requestId = ++cameraRequestId;
 
     if (!navigator.mediaDevices ||
@@ -9414,6 +9434,11 @@ async function startCamera() {
         }
 
         cameraStream = stream;
+        if (cameraToggle) {
+            cameraToggle.disabled = false;
+            cameraToggle.textContent = "Turn Camera Off";
+            cameraToggle.setAttribute("aria-pressed", "true");
+        }
 
         const video = $("cameraVideo");
         video.srcObject = cameraStream;
@@ -9486,6 +9511,11 @@ async function startCamera() {
         }
 
         stopCamera();
+        if (cameraToggle) {
+            cameraToggle.disabled = false;
+            cameraToggle.textContent = "Turn Camera On";
+            cameraToggle.setAttribute("aria-pressed", "false");
+        }
         $("cameraMessage").textContent = message;
         showToast(message);
 
@@ -9547,12 +9577,26 @@ function stopCamera() {
     if ($("stopCameraBtn")) {
         $("stopCameraBtn").disabled = true;
     }
+    const cameraToggle = $("cameraToggleBtn");
+    if (cameraToggle) {
+        cameraToggle.disabled = false;
+        cameraToggle.textContent = "Turn Camera On";
+        cameraToggle.setAttribute("aria-pressed", "false");
+    }
 
     faceLastState = "";
 
 }
 
 
+$("cameraToggleBtn").addEventListener("click", () => {
+    if (cameraStream) {
+        stopCamera();
+        showToast("Face camera turned off.");
+        return;
+    }
+    void startCamera();
+});
 $("startCameraBtn").addEventListener("click", startCamera);
 $("runFaceValenceBtn").addEventListener("click", runFaceValenceScan);
 $("enableFaceArousalCheckbox").addEventListener("change", () => {
