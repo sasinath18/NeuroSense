@@ -964,13 +964,65 @@
             gap: 13px;
         }
 
-        .camera-toggle-actions {
-            justify-content: flex-start;
-            margin-top: 2px;
+        .camera-header-controls {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex: 0 0 auto;
         }
 
-        #cameraToggleBtn {
-            min-width: 150px;
+        .camera-switch {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 4px 0;
+            border: 0;
+            background: transparent;
+            color: var(--text);
+            font-size: 12px;
+            font-weight: 800;
+            cursor: pointer;
+        }
+
+        .camera-switch-track {
+            width: 42px;
+            height: 24px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: flex-start;
+            padding: 2px;
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            background: var(--surface-2);
+            transition: background .18s ease, border-color .18s ease;
+        }
+
+        .camera-switch-thumb {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: var(--muted);
+            transition: transform .18s ease, background .18s ease;
+        }
+
+        .camera-switch[aria-checked="true"] .camera-switch-track {
+            justify-content: flex-end;
+            border-color: var(--green);
+            background: var(--green);
+        }
+
+        .camera-switch[aria-checked="true"] .camera-switch-thumb {
+            background: #fff;
+        }
+
+        .camera-switch:disabled {
+            cursor: wait;
+            opacity: .65;
+        }
+
+        @media (max-width: 420px) {
+            .camera-header-controls { gap: 6px; }
+            .camera-switch { gap: 6px; }
         }
 
         .face-assist-main {
@@ -3682,11 +3734,23 @@
                             <h3>Face Camera</h3>
                             <p>Camera preview for wearable-assisted blink tracking</p>
                         </div>
-
-                        <span id="cameraStatus" class="badge">
-                            <span class="dot red"></span>
-                            Camera OFF
-                        </span>
+                        <div class="camera-header-controls">
+                            <span id="cameraStatus" class="badge hidden">
+                                <span class="dot red"></span>
+                                Camera OFF
+                            </span>
+                            <button id="cameraToggleBtn"
+                                    class="camera-switch"
+                                    type="button"
+                                    role="switch"
+                                    aria-checked="false"
+                                    aria-label="Turn face camera on">
+                                <span class="camera-switch-track" aria-hidden="true">
+                                    <span class="camera-switch-thumb"></span>
+                                </span>
+                                <span id="cameraToggleLabel">OFF</span>
+                            </button>
+                        </div>
                     </div>
 
                     <div id="faceLightingWarning"
@@ -3722,24 +3786,11 @@
 
                     </div>
 
-                    <div class="face-actions camera-toggle-actions">
-                        <button id="cameraToggleBtn"
-                                class="secondary-btn"
-                                type="button"
-                                aria-pressed="false">
-                            Turn Camera On
-                        </button>
-
-                        <button id="startCameraBtn" class="primary-btn hidden" type="button" aria-hidden="true" tabindex="-1">
+                    <div class="hidden" aria-hidden="true">
+                        <button id="startCameraBtn" class="primary-btn" type="button" tabindex="-1">
                             Start Camera
                         </button>
-
-                        <button id="stopCameraBtn"
-                                class="secondary-btn hidden"
-                                type="button"
-                                disabled
-                                aria-hidden="true"
-                                tabindex="-1">
+                        <button id="stopCameraBtn" class="secondary-btn" type="button" disabled tabindex="-1">
                             Turn Camera Off
                         </button>
                     </div>
@@ -9393,19 +9444,32 @@ async function runFaceValenceScan() {
 }
 
 
+function updateCameraToggle(isOn, requesting = false) {
+    const toggle = $("cameraToggleBtn");
+    const label = $("cameraToggleLabel");
+    if (!toggle || !label) return;
+
+    toggle.disabled = Boolean(requesting);
+    toggle.setAttribute("aria-checked", String(Boolean(isOn)));
+    label.textContent = requesting ? "…" : (isOn ? "ON" : "OFF");
+    toggle.setAttribute(
+        "aria-label",
+        requesting
+            ? "Requesting face camera permission"
+            : (isOn ? "Turn face camera off" : "Turn face camera on")
+    );
+}
+
 async function startCamera() {
 
     if (cameraStream) return;
-    const cameraToggle = $("cameraToggleBtn");
-    if (cameraToggle) {
-        cameraToggle.disabled = true;
-        cameraToggle.textContent = "Requesting permission…";
-    }
+    updateCameraToggle(false, true);
     const requestId = ++cameraRequestId;
 
     if (!navigator.mediaDevices ||
         !navigator.mediaDevices.getUserMedia) {
 
+        updateCameraToggle(false);
         $("cameraMessage").textContent =
             "Camera access requires HTTPS or localhost and a supported browser.";
 
@@ -9434,11 +9498,7 @@ async function startCamera() {
         }
 
         cameraStream = stream;
-        if (cameraToggle) {
-            cameraToggle.disabled = false;
-            cameraToggle.textContent = "Turn Camera Off";
-            cameraToggle.setAttribute("aria-pressed", "true");
-        }
+        updateCameraToggle(true);
 
         const video = $("cameraVideo");
         video.srcObject = cameraStream;
@@ -9511,11 +9571,7 @@ async function startCamera() {
         }
 
         stopCamera();
-        if (cameraToggle) {
-            cameraToggle.disabled = false;
-            cameraToggle.textContent = "Turn Camera On";
-            cameraToggle.setAttribute("aria-pressed", "false");
-        }
+        updateCameraToggle(false);
         $("cameraMessage").textContent = message;
         showToast(message);
 
@@ -9577,12 +9633,7 @@ function stopCamera() {
     if ($("stopCameraBtn")) {
         $("stopCameraBtn").disabled = true;
     }
-    const cameraToggle = $("cameraToggleBtn");
-    if (cameraToggle) {
-        cameraToggle.disabled = false;
-        cameraToggle.textContent = "Turn Camera On";
-        cameraToggle.setAttribute("aria-pressed", "false");
-    }
+    updateCameraToggle(false);
 
     faceLastState = "";
 
@@ -9597,7 +9648,6 @@ $("cameraToggleBtn").addEventListener("click", () => {
     }
     void startCamera();
 });
-$("startCameraBtn").addEventListener("click", startCamera);
 $("runFaceValenceBtn").addEventListener("click", runFaceValenceScan);
 $("enableFaceArousalCheckbox").addEventListener("change", () => {
     const consent = $("enableFaceArousalCheckbox");
