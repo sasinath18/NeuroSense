@@ -551,7 +551,7 @@ test("Face Assist keeps stress score wearable-only and displays blink count only
     assert.match(card, /Start Face Assist/);
     assert.doesNotMatch(card, /Camera pulse estimate|Face arousal estimate|Eye tracking quality|Extracted pulse signal|AFFEC Felt-Valence Test/);
 
-    assert.match(script, /The wearable model remains the source of the NeuroSense stress score/);
+    assert.match(html, /The wearable model remains the source of the NeuroSense stress score/);
     assert.doesNotMatch(script, /void requestFaceStressPrediction\(completedFaceStressWindows, elapsedSeconds\)/);
     assert.match(script, /wearableStatus = await apiRequest\("\/api\/device\/status"\)/);
     assert.match(script, /stopCamera\(\);/);
