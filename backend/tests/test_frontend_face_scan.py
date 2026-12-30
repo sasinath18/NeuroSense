@@ -68,13 +68,41 @@ def test_face_assist_is_compact_and_positioned_below_wearable_stress_score():
     assert 'face: "Face Scan"' not in html
 
 
-def test_camera_preview_remains_available_and_has_a_manual_camera_off_control():
-    html, _ = application_source()
+def test_camera_preview_has_one_visible_on_off_switch():
+    html, script = application_source()
     assert 'id="faceCameraCard"' in html
     assert 'id="cameraVideo"' in html
     assert 'id="cameraStatus"' in html
-    assert 'id="stopCameraBtn"' in html
+    assert 'id="cameraToggleBtn"' in html
+    assert "Turn Camera On" in html
     assert 'id="startCameraBtn" class="primary-btn hidden"' in html
+    assert 'id="stopCameraBtn"' in html
+
+    start = source_between(
+        script,
+        "function startCamera()",
+        "function stopCamera()",
+    )
+    stop = source_between(
+        script,
+        "function stopCamera()",
+        '$("cameraToggleBtn").addEventListener',
+    )
+    assert 'cameraToggle.textContent = "Turn Camera Off"' in start
+    assert 'cameraToggle.textContent = "Turn Camera On"' in stop
+    assert '$("cameraToggleBtn").addEventListener("click"' in script
+
+
+def test_face_assist_requires_camera_switch_to_be_on_before_tracking():
+    html, script = application_source()
+    body = source_between(
+        script,
+        "async function startFaceOnlyScan()",
+        "function finishFaceOnlyScan()",
+    )
+    assert "if (!cameraStream || !faceProcessingActive)" in body
+    assert "Turn the camera on first" in body
+    assert "await startCamera()" not in body
 
 
 def test_blink_counter_uses_both_eyes_and_normalized_open_eye_calibration():
