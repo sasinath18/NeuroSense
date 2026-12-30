@@ -68,19 +68,21 @@ def test_face_assist_is_compact_and_positioned_below_wearable_stress_score():
     assert 'face: "Face Scan"' not in html
 
 
-def test_camera_preview_has_one_visible_on_off_switch():
+def test_camera_preview_has_one_visible_accessible_on_off_switch():
     html, script = application_source()
     assert 'id="faceCameraCard"' in html
     assert 'id="cameraVideo"' in html
     assert 'id="cameraStatus"' in html
     assert 'id="cameraToggleBtn"' in html
-    assert "Turn Camera On" in html
-    assert 'id="startCameraBtn" class="primary-btn hidden"' in html
+    assert 'role="switch"' in html
+    assert 'aria-checked="false"' in html
+    assert 'id="cameraToggleLabel">OFF</span>' in html
+    assert 'id="startCameraBtn"' in html
     assert 'id="stopCameraBtn"' in html
 
     start = source_between(
         script,
-        "function startCamera()",
+        "async function startCamera()",
         "function stopCamera()",
     )
     stop = source_between(
@@ -88,8 +90,9 @@ def test_camera_preview_has_one_visible_on_off_switch():
         "function stopCamera()",
         '$("cameraToggleBtn").addEventListener',
     )
-    assert 'cameraToggle.textContent = "Turn Camera Off"' in start
-    assert 'cameraToggle.textContent = "Turn Camera On"' in stop
+    assert "updateCameraToggle(true)" in start
+    assert "updateCameraToggle(false)" in start
+    assert "updateCameraToggle(false)" in stop
     assert '$("cameraToggleBtn").addEventListener("click"' in script
 
 
