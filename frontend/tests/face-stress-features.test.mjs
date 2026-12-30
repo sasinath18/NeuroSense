@@ -540,12 +540,20 @@ test("FaceScan submits only facial windows after the backend reports a ready mod
     );
 });
 
-test("FaceScan renders a fail-closed result and clears temporary feature windows", () => {
-    assert.match(html, /id="faceStressResult"/);
-    assert.match(html, /id="faceStressResultTitle"/);
-    assert.match(html, /id="faceStressResultBadge"/);
-    assert.match(html, /id="faceStressResultMessage"/);
-    assert.match(script, /void requestFaceStressPrediction\(completedFaceStressWindows, elapsedSeconds\)/);
-    assert.match(script, /localWindows\.length = 0/);
+test("Face Assist keeps stress score wearable-only and displays blink count only", () => {
+    const cardStart = html.indexOf('<article class="card face-analysis-card face-assist-card">');
+    const cardEnd = html.indexOf("</article>", cardStart);
+    assert.ok(cardStart >= 0 && cardEnd > cardStart);
+    const card = html.slice(cardStart, cardEnd);
+
+    assert.match(card, /Total blinks/);
+    assert.match(card, /id="blinkCountValue"/);
+    assert.match(card, /Start Face Assist/);
+    assert.doesNotMatch(card, /Camera pulse estimate|Face arousal estimate|Eye tracking quality|Extracted pulse signal|AFFEC Felt-Valence Test/);
+
+    assert.match(script, /The wearable model remains the source of the NeuroSense stress score/);
+    assert.doesNotMatch(script, /void requestFaceStressPrediction\(completedFaceStressWindows, elapsedSeconds\)/);
+    assert.match(script, /wearableStatus = await apiRequest\("\/api\/device\/status"\)/);
+    assert.match(script, /stopCamera\(\);/);
     assert.match(script, /faceStressFeatureWindows = \[\]/);
 });
