@@ -30,6 +30,12 @@ def sample_count(path: Path) -> int:
     return (len(rows[0]) if len(rows) == 1 else len(rows)) if rows else 0
 
 
+def questionnaire_is_3x2(path: Path) -> bool:
+    """Require three numeric rows and two columns, as specified by the README."""
+    rows = numeric_rows(path)
+    return len(rows) == 3 and all(len(row) == 2 for row in rows)
+
+
 def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
     root = Path(root).expanduser().resolve()
     if not root.is_dir():
@@ -64,7 +70,7 @@ def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
         questionnaire = folder / f"selfReportedAnx_s{number}.csv"
         if questionnaire.is_file() and questionnaire.stat().st_size:
             present["questionnaire"] += 1
-            if sum(map(len, numeric_rows(questionnaire))) == 6:
+            if questionnaire_is_3x2(questionnaire):
                 valid_questionnaires += 1
             else:
                 missing["questionnaire"] += 1; ok = False
