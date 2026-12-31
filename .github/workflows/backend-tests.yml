@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - main
+      - backend-completion-jan2027
   pull_request:
     branches:
       - main
