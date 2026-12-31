@@ -5004,7 +5004,7 @@ function clearLiveSensorDisplay(message = "No authenticated wearable readings av
         "gsrFoot",
         null,
         0,
-        "GSR module not fitted in the current hardware BOM."
+        "Required GSR channel is not reporting yet; verify GPIO34 configuration and sensor calibration."
     );
     setOptionalSensorDisplay(
         "temperatureValue",
@@ -5226,7 +5226,7 @@ function applyDashboardData(overview, history, settings, recovery) {
             "gsrFoot",
             latest.gsr_raw,
             0,
-            "GSR module not fitted in the current hardware BOM.",
+            "Required GSR channel is not reporting yet; verify GPIO34 configuration and sensor calibration.",
             latest.timestamp
         );
         setOptionalSensorDisplay(

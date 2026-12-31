@@ -1,4 +1,4 @@
-"""Hardware-independent tests for the ESP32's optional sensor contract.
+"""Hardware-independent tests for the ESP32 GSR and sensor contract.
 
 The firmware imports MicroPython modules and performs hardware setup at import
 time, so these tests compile only the small functions under test from its AST.
@@ -12,6 +12,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIRMWARE_PATH = REPO_ROOT / "firmware" / "esp32_firmware.py"
+SECRET_TEMPLATE_PATH = REPO_ROOT / "firmware" / "neurosense_secrets.example.py"
 
 
 def _firmware_tree() -> ast.Module:
@@ -41,7 +42,7 @@ def _load_function(tree: ast.Module, name: str, namespace: dict):
     return namespace[name]
 
 
-def test_unselected_gsr_and_unconfirmed_temperature_are_disabled_by_default():
+def test_required_gsr_and_unconfirmed_temperature_remain_safely_disabled_by_default():
     tree = _firmware_tree()
 
     assert _module_constant(tree, "GSR_SENSOR_ENABLED") is False
@@ -82,20 +83,86 @@ def test_disabled_gsr_returns_none_without_reading_a_floating_adc():
     assert read_gsr() is None
 
 
-def test_explicitly_enabled_gsr_reads_the_optional_adc():
+def test_explicitly_enabled_gsr_returns_the_median_of_five_adc_samples():
+    tree = _firmware_tree()
+
+    class FakeADC:
+        def __init__(self):
+            self.values = iter([1200, 1234, 1220, 4095, 1210])
+
+        def read(self):
+            return next(self.values)
+
+    class FakeTime:
+        def __init__(self):
+            self.delays = []
+
+        def sleep_ms(self, duration):
+            self.delays.append(duration)
+
+    fake_time = FakeTime()
+    read_gsr = _load_function(
+        tree,
+        "read_gsr",
+        {
+            "GSR_SENSOR_ENABLED": True,
+            "GSR_SAMPLES_PER_READING": 5,
+            "gsr_adc": FakeADC(),
+            "time": fake_time,
+        },
+    )
+
+    assert read_gsr() == 1220
+    assert fake_time.delays == [2, 2, 2, 2]
+
+
+def test_enabled_gsr_returns_none_for_out_of_range_adc_values():
     tree = _firmware_tree()
 
     class FakeADC:
         def read(self):
-            return 1234
+            return 4096
+
+    class FakeTime:
+        @staticmethod
+        def sleep_ms(_duration):
+            pass
 
     read_gsr = _load_function(
         tree,
         "read_gsr",
-        {"GSR_SENSOR_ENABLED": True, "gsr_adc": FakeADC()},
+        {
+            "GSR_SENSOR_ENABLED": True,
+            "GSR_SAMPLES_PER_READING": 5,
+            "gsr_adc": FakeADC(),
+            "time": FakeTime(),
+            "print": lambda *args: None,
+        },
     )
 
-    assert read_gsr() == 1234
+    assert read_gsr() is None
+
+
+def test_gsr_can_only_be_enabled_through_private_device_configuration():
+    tree = _firmware_tree()
+    assignments = [
+        node for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "GSR_SENSOR_ENABLED"
+            for target in node.targets
+        )
+    ]
+    assert assignments
+    assert ast.literal_eval(assignments[0].value) is False
+
+    imports = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "neurosense_secrets"
+        and any(alias.name == "GSR_SENSOR_ENABLED" for alias in node.names)
+    ]
+    assert imports
 
 
 def test_sensor_upload_keeps_gsr_and_unconfirmed_temperature_null():
@@ -124,6 +191,48 @@ def test_sensor_upload_keeps_gsr_and_unconfirmed_temperature_null():
     assert captured["payload"]["skin_temperature_c"] is None
     assert captured["payload"]["ibi_ms"] == metrics["ibi_ms"]
 
+
+
+def test_sensor_upload_transmits_valid_temperature_from_a_confirmed_driver():
+    tree = _firmware_tree()
+    captured = {}
+
+    def fake_http_request(method, path, payload):
+        captured.update({"method": method, "path": path, "payload": payload})
+        return 201, "created"
+
+    upload = _load_function(
+        tree,
+        "upload_sensor_reading",
+        {"API_PATH": "/api/devices/test/readings", "http_request": fake_http_request},
+    )
+    metrics = {
+        "heart_rate_bpm": 72.0,
+        "hrv_ms": 35.0,
+        "ibi_ms": [810.0, 830.0, 820.0],
+    }
+
+    assert upload(metrics, 1842, None, 33.4) == 201
+    assert captured["payload"]["gsr_raw"] == 1842
+    assert captured["payload"]["skin_temperature_c"] == 33.4
+
+
+def test_sensor_upload_omits_out_of_range_temperature_samples():
+    tree = _firmware_tree()
+    captured = {}
+
+    def fake_http_request(method, path, payload):
+        captured.update(payload)
+        return 201, "created"
+
+    upload = _load_function(
+        tree,
+        "upload_sensor_reading",
+        {"API_PATH": "/api/devices/test/readings", "http_request": fake_http_request},
+    )
+
+    assert upload({"heart_rate_bpm": 72.0}, None, None, 19.9) == 201
+    assert captured["skin_temperature_c"] is None
 
 
 def test_motor_boot_configuration_starts_with_gpio_low():
@@ -785,3 +894,37 @@ def test_mpu6050_rejects_an_unexpected_who_am_i_chip_identity():
     MPU6050 = _load_class(tree, "MPU6050", {"time": FakeTime()})
     with pytest.raises(RuntimeError, match="Unexpected I2C identity"):
         MPU6050(WrongI2CDevice())
+
+
+
+def test_private_secrets_template_has_placeholders_and_safe_gsr_default():
+    source = SECRET_TEMPLATE_PATH.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    configured_values = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    configured_values[target.id] = ast.literal_eval(node.value)
+
+    assert configured_values["WIFI_SSID"] == "YOUR_WIFI_NAME"
+    assert configured_values["WIFI_PASSWORD"] == "YOUR_WIFI_PASSWORD"
+    assert configured_values["DEVICE_TOKEN"] == "PASTE_NEW_DEVICE_TOKEN_HERE"
+    assert configured_values["GSR_SENSOR_ENABLED"] is False
+    assert "FIREBASE_SERVICE_ACCOUNT" not in source
+    assert "TELEGRAM_BOT_TOKEN" not in source
+
+
+def test_gsr_enable_requires_a_real_boolean_true():
+    tree = _firmware_tree()
+    is_enabled = _load_function(
+        tree,
+        "gsr_enabled_from_private_config",
+        {},
+    )
+
+    assert is_enabled(True) is True
+    assert is_enabled(False) is False
+    assert is_enabled("True") is False
+    assert is_enabled("False") is False
+    assert is_enabled(1) is False
