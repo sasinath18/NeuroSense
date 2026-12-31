@@ -503,6 +503,20 @@ def initialize_database() -> None:
         CREATE INDEX IF NOT EXISTS idx_haptic_command_outbox_retry
         ON haptic_command_firestore_outbox(last_attempt_at, created_at);
 
+        CREATE TABLE IF NOT EXISTS firestore_document_outbox (
+            user_id TEXT NOT NULL,
+            collection_path_json TEXT NOT NULL,
+            document_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_attempt_at TEXT,
+            last_error TEXT,
+            PRIMARY KEY(user_id, collection_path_json, document_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_firestore_document_outbox_retry
+        ON firestore_document_outbox(last_attempt_at, created_at);
+
         CREATE TABLE IF NOT EXISTS recovery_sessions (
             session_id TEXT PRIMARY KEY,
             user_id TEXT NOT NULL,
@@ -1758,8 +1772,10 @@ def sync_device_record(device: dict) -> dict:
         "active": bool(device.get("active", 1)),
     }
     return {
-        "global": firestore_write(("devices",), device_id, payload),
-        "user": firestore_write(("users", user_id, "devices"), device_id, payload),
+        "global": sync_firestore_document(user_id, ("devices",), device_id, payload),
+        "user": sync_firestore_document(
+            user_id, ("users", user_id, "devices"), device_id, payload
+        ),
     }
 
 
@@ -2864,6 +2880,151 @@ def stored_or_predicted_stress(user_id: str, reading: dict) -> dict:
 
 
 
+def enqueue_firestore_document_sync(
+    user_id: str,
+    collection_path: tuple[str, ...],
+    document_id: str,
+    payload: dict,
+) -> None:
+    """Persist a user-owned Firestore document write for retry."""
+    path = tuple(str(part) for part in collection_path)
+    if not document_id:
+        raise ValueError("Firestore outbox document ID is required.")
+    if not (
+        path == ("devices",)
+        or (
+            len(path) == 3
+            and path[0] == "users"
+            and path[1] == user_id
+        )
+    ):
+        raise ValueError("Firestore outbox only accepts root device or UID-scoped user documents.")
+    if payload.get("user_id") not in (None, user_id):
+        raise ValueError("Firestore outbox payload owner does not match the authenticated user.")
+
+    path_json = json.dumps(list(path), separators=(",", ":"))
+    payload_json = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    with db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO firestore_document_outbox (
+                user_id, collection_path_json, document_id, payload_json,
+                attempts, created_at
+            ) VALUES (?, ?, ?, ?, 0, ?)
+            ON CONFLICT(user_id, collection_path_json, document_id)
+            DO UPDATE SET
+                payload_json = excluded.payload_json,
+                attempts = 0,
+                created_at = excluded.created_at,
+                last_attempt_at = NULL,
+                last_error = NULL
+            """,
+            (user_id, path_json, document_id, payload_json, iso()),
+        )
+
+
+def sync_firestore_document(
+    user_id: str,
+    collection_path: tuple[str, ...],
+    document_id: str,
+    payload: dict,
+) -> str:
+    """Write a Firestore document and queue transient failures for retry."""
+    status = firestore_write(collection_path, document_id, payload)
+    path_json = json.dumps(
+        [str(part) for part in collection_path], separators=(",", ":")
+    )
+    payload_json = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    if status == "synced":
+        with db_connection() as db:
+            db.execute(
+                """
+                DELETE FROM firestore_document_outbox
+                WHERE user_id = ? AND collection_path_json = ?
+                  AND document_id = ? AND payload_json = ?
+                """,
+                (user_id, path_json, document_id, payload_json),
+            )
+    elif status == "failed":
+        enqueue_firestore_document_sync(
+            user_id, collection_path, document_id, payload
+        )
+    return status
+
+
+def retry_firestore_document_outbox(limit: int = 25) -> int:
+    """Retry queued UID-scoped and root-device Firestore document writes."""
+    if FIRESTORE_CLIENT is None:
+        return 0
+    safe_limit = max(1, min(100, int(limit)))
+    with db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT user_id, collection_path_json, document_id, payload_json
+            FROM firestore_document_outbox
+            ORDER BY last_attempt_at ASC, created_at ASC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+
+    synced = 0
+    for item in pending:
+        user_id = str(item["user_id"])
+        path_json = str(item["collection_path_json"])
+        document_id = str(item["document_id"])
+        original_json = str(item["payload_json"])
+        try:
+            path = tuple(json.loads(path_json))
+            payload = json.loads(original_json)
+            if (
+                not isinstance(payload, dict)
+                or not document_id
+                or not (
+                    path == ("devices",)
+                    or (
+                        len(path) == 3
+                        and path[0] == "users"
+                        and path[1] == user_id
+                    )
+                )
+                or payload.get("user_id") not in (None, user_id)
+            ):
+                raise ValueError("Firestore document outbox identity is invalid.")
+            status = firestore_write(path, document_id, payload)
+        except Exception as exc:
+            logger.exception("Firestore document retry failed for %s.", document_id)
+            status = "failed"
+            error_text = str(exc)[:500]
+        else:
+            error_text = status
+
+        with db_connection() as db:
+            if status == "synced":
+                db.execute(
+                    """
+                    DELETE FROM firestore_document_outbox
+                    WHERE user_id = ? AND collection_path_json = ?
+                      AND document_id = ? AND payload_json = ?
+                    """,
+                    (user_id, path_json, document_id, original_json),
+                )
+                synced += 1
+            else:
+                db.execute(
+                    """
+                    UPDATE firestore_document_outbox
+                    SET attempts = attempts + 1,
+                        last_attempt_at = ?,
+                        last_error = ?
+                    WHERE user_id = ? AND collection_path_json = ?
+                      AND document_id = ? AND payload_json = ?
+                    """,
+                    (iso(), error_text, user_id, path_json, document_id, original_json),
+                )
+    return synced
+
+
 def enqueue_haptic_command_firestore_sync(
     user_id: str, command_id: str, payload: dict
 ) -> None:
@@ -3840,6 +4001,13 @@ async def summary_scheduler():
                 logger.info(
                     "Recovered %s pending haptic-command Firestore backup(s).",
                     haptic_commands_retried,
+                )
+
+            documents_retried = retry_firestore_document_outbox()
+            if documents_retried:
+                logger.info(
+                    "Recovered %s pending Firestore document backup(s).",
+                    documents_retried,
                 )
 
             count = create_due_summaries()
@@ -4996,8 +5164,8 @@ def set_haptic_setting(
         )
 
     current_preferences = get_settings(user_id)
-    cloud_sync = firestore_write(
-        ("users", user_id, "settings"),
+    cloud_sync = sync_firestore_document(
+        user_id, ("users", user_id, "settings"),
         "preferences",
         {
             "haptic_enabled": payload.haptic_enabled,
@@ -5983,8 +6151,8 @@ def set_monitoring_interval(
         )
 
     preferences = get_settings(user_id)
-    cloud_sync = firestore_write(
-        ("users", user_id, "settings"),
+    cloud_sync = sync_firestore_document(
+        user_id, ("users", user_id, "settings"),
         "preferences",
         {
             "haptic_enabled": preferences["haptic_enabled"],
@@ -6032,8 +6200,8 @@ def set_recovery_preferences(
                 int(payload.notifications_enabled), updated_at,
             ),
         )
-    cloud_sync = firestore_write(
-        ("users", user_id, "settings"), "preferences",
+    cloud_sync = sync_firestore_document(
+        user_id, ("users", user_id, "settings"), "preferences",
         {
             "haptic_enabled": get_settings(user_id)["haptic_enabled"],
             "music_mode": payload.music_mode,
@@ -6454,7 +6622,10 @@ def save_personal_feedback(
             (user_id, payload.reading_id),
         ).fetchone()
     item = dict(saved)
-    firestore_write(("users", user_id, "reading_feedback"), item["reading_id"], item)
+    sync_firestore_document(
+        user_id, ("users", user_id, "reading_feedback"),
+        item["reading_id"], item
+    )
     return {"success": True, "feedback": item,
             "notice": "This is user-provided context, not a clinical ground-truth label."}
 
@@ -6684,8 +6855,8 @@ def save_blink_summary(
                 payload.duration_seconds, rate, recorded_at,
             ),
         )
-    cloud_sync = firestore_write(
-        ("users", user_id, "blink_summaries"), summary_id, summary
+    cloud_sync = sync_firestore_document(
+        user_id, ("users", user_id, "blink_summaries"), summary_id, summary
     )
     return {"success": True, "summary": summary, "cloud_sync": cloud_sync}
 
