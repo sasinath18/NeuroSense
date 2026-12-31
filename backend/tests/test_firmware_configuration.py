@@ -12,6 +12,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIRMWARE_PATH = REPO_ROOT / "firmware" / "esp32_firmware.py"
+SECRET_TEMPLATE_PATH = REPO_ROOT / "firmware" / "neurosense_secrets.example.py"
 
 
 def _firmware_tree() -> ast.Module:
@@ -851,3 +852,22 @@ def test_mpu6050_rejects_an_unexpected_who_am_i_chip_identity():
     MPU6050 = _load_class(tree, "MPU6050", {"time": FakeTime()})
     with pytest.raises(RuntimeError, match="Unexpected I2C identity"):
         MPU6050(WrongI2CDevice())
+
+
+
+def test_private_secrets_template_has_placeholders_and_safe_gsr_default():
+    source = SECRET_TEMPLATE_PATH.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    configured_values = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    configured_values[target.id] = ast.literal_eval(node.value)
+
+    assert configured_values["WIFI_SSID"] == "YOUR_WIFI_NAME"
+    assert configured_values["WIFI_PASSWORD"] == "YOUR_WIFI_PASSWORD"
+    assert configured_values["DEVICE_TOKEN"] == "PASTE_NEW_DEVICE_TOKEN_HERE"
+    assert configured_values["GSR_SENSOR_ENABLED"] is False
+    assert "FIREBASE_SERVICE_ACCOUNT" not in source
+    assert "TELEGRAM_BOT_TOKEN" not in source
