@@ -5336,6 +5336,8 @@ def poll_device_commands(
     cloud_commands = firestore_read_collection(
         ("users", user_id, "haptic_commands"),
         limit=100,
+        order_by="created_at",
+        descending=True,
     )
     expired_rows = []
     returned_rows = []
@@ -5592,7 +5594,7 @@ def acknowledge_device_command(
                 UPDATE haptic_commands
                 SET command_status = 'acknowledged', acknowledged_at = ?
                 WHERE command_id = ? AND device_id = ? AND user_id = ?
-                  AND command_status = 'delivered'
+                  AND command_status IN ('pending', 'delivered')
                 """,
                 (iso(), command_id, device_id, user_id),
             )
