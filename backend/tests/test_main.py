@@ -1208,6 +1208,73 @@ def test_baseline_calibration_rejects_fewer_than_ten_readings(client):
     assert "at least 10" in response.json()["detail"].lower()
 
 
+def test_failed_baseline_firestore_backup_is_retried_and_cleared(client, monkeypatch):
+    """A calibrated baseline remains durable locally and retries cloud backup."""
+    user_id = "neurosense-baseline-cloud-retry"
+    add_ten_wearable_readings(client, user_id)
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+
+    calibrated = client.post(
+        "/api/baseline/calibrate",
+        headers={"X-Demo-User": user_id},
+    )
+    assert calibrated.status_code == 200
+    baseline = calibrated.json()["baseline"]
+    assert baseline["gsr_raw"] is not None
+
+    with api.db_connection() as db:
+        pending = db.execute(
+            "SELECT user_id, attempts FROM baseline_firestore_outbox WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    assert pending is not None
+    assert pending["attempts"] == 0
+
+    writes = []
+
+    def successful_write(path, document_id, payload):
+        writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    assert api.retry_baseline_firestore_outbox() == 1
+    assert writes[0][0] == ("users", user_id, "baselines")
+    assert writes[0][1] == "current"
+    assert writes[0][2]["gsr_raw"] == baseline["gsr_raw"]
+
+    with api.db_connection() as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) AS total FROM baseline_firestore_outbox WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["total"]
+    assert remaining == 0
+
+
+def test_baseline_cloud_retry_retains_failure_and_increments_attempts(client, monkeypatch):
+    """A repeated cloud failure keeps the latest per-user baseline pending."""
+    user_id = "neurosense-baseline-cloud-retry-failure"
+    payload = {
+        "user_id": user_id,
+        "calibrated_at": api.iso(),
+        "sample_count": 10,
+        "heart_rate_bpm": 72,
+        "hrv_ms": 40,
+        "gsr_raw": 1600,
+        "skin_temperature_c": 33.0,
+    }
+    api.enqueue_baseline_firestore_sync(user_id, payload)
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+
+    assert api.retry_baseline_firestore_outbox() == 0
+    with api.db_connection() as db:
+        pending = db.execute(
+            "SELECT attempts, last_error FROM baseline_firestore_outbox WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    assert pending["attempts"] == 1
+    assert pending["last_error"] == "failed"
+
+
 def test_baseline_calibration_saves_and_returns_personal_baseline(client):
     """API Test 4b: ten recent readings produce a retrievable baseline."""
     user_id = "neurosense-baseline-success"
