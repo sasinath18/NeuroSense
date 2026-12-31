@@ -4493,6 +4493,19 @@ def pair_device(
         "active": 1,
     }
 
+    # Reject a conflicting local owner before touching the shared cloud
+    # index. The later BEGIN IMMEDIATE re-check closes same-instance races.
+    with db_connection() as db:
+        local_owner = db.execute(
+            "SELECT user_id FROM devices WHERE device_id = ?",
+            (payload.device_id,),
+        ).fetchone()
+    if local_owner is not None and str(local_owner["user_id"]) != user_id:
+        raise HTTPException(
+            status_code=409,
+            detail="This device is already paired to another account."
+        )
+
     # Firestore is the cross-instance ownership authority. SQLite locking
     # below protects a single local database; this transaction prevents two
     # Render instances from claiming the same device ID for different UIDs.
