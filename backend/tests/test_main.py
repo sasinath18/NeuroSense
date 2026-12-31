@@ -1113,6 +1113,87 @@ def test_pair_device_fails_closed_when_cloud_ownership_cannot_be_checked(client,
     assert stored is None
 
 
+def test_firestore_device_ownership_claim_is_transactional_across_users(monkeypatch):
+    """The Firestore index serializes device claims across multiple API instances."""
+    device_id = "neurosense-firestore-transaction-device"
+    now = api.iso()
+
+    class FakeSnapshot:
+        def __init__(self, payload):
+            self.exists = payload is not None
+            self.payload = dict(payload or {})
+
+        def to_dict(self):
+            return dict(self.payload)
+
+    class FakeTransaction:
+        def __init__(self):
+            self.reads = 0
+            self.writes = 0
+
+        def set(self, reference, payload):
+            self.writes += 1
+            reference.payload = dict(payload)
+
+    class FakeDocument:
+        def __init__(self):
+            self.payload = None
+            self.transactions = []
+
+        def get(self, transaction=None):
+            assert transaction is not None
+            transaction.reads += 1
+            return FakeSnapshot(self.payload)
+
+    class FakeCollection:
+        def __init__(self, reference):
+            self.reference = reference
+
+        def document(self, name):
+            assert name == device_id
+            return self.reference
+
+    class FakeFirestore:
+        def __init__(self):
+            self.reference = FakeDocument()
+            self.transactions = []
+
+        def collection(self, name):
+            assert name == "devices"
+            return FakeCollection(self.reference)
+
+        def transaction(self):
+            transaction = FakeTransaction()
+            self.transactions.append(transaction)
+            return transaction
+
+    fake = FakeFirestore()
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", fake)
+    monkeypatch.setattr(api.firestore, "transactional", lambda function: function)
+
+    def record(owner):
+        return {
+            "device_id": device_id,
+            "user_id": owner,
+            "device_name": "NeuroSense ESP32",
+            "token_hash": (owner[0] * 64),
+            "created_at": now,
+            "last_seen": None,
+            "active": 1,
+        }
+
+    first = api.claim_firestore_device_ownership(record("owner-a"))
+    second = api.claim_firestore_device_ownership(record("owner-b"))
+    same_owner = api.claim_firestore_device_ownership(record("owner-a"))
+
+    assert first == "claimed"
+    assert second == "already_owned"
+    assert same_owner == "claimed"
+    assert fake.reference.payload["user_id"] == "owner-a"
+    assert [tx.writes for tx in fake.transactions] == [1, 0, 1]
+    assert all(tx.reads == 1 for tx in fake.transactions)
+
+
 def test_pair_device_rejects_cloud_owned_device_after_sqlite_reset(client, monkeypatch):
     """The cloud ownership index must stop a different UID claiming a lost local device."""
     monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
@@ -1124,11 +1205,12 @@ def test_pair_device_rejects_cloud_owned_device_after_sqlite_reset(client, monke
     }
     monkeypatch.setattr(
         api,
-        "firestore_read_document_checked",
-        lambda path, document_id: (
-            (dict(owner_record), True)
-            if path == ("devices",) and document_id == owner_record["device_id"]
-            else (None, True)
+        "claim_firestore_device_ownership",
+        lambda record: (
+            "already_owned"
+            if record["device_id"] == owner_record["device_id"]
+            and record["user_id"] != owner_record["user_id"]
+            else "claimed"
         ),
     )
 
@@ -4420,8 +4502,8 @@ def test_settings_and_device_metadata_firestore_outbox_retry_latest_documents(cl
     monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
     monkeypatch.setattr(api, "firestore_read_document", lambda *args, **kwargs: None)
     monkeypatch.setattr(
-        api, "firestore_read_document_checked",
-        lambda *args, **kwargs: (None, True),
+        api, "claim_firestore_device_ownership",
+        lambda record: "claimed",
     )
     monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
     paired = pair_test_device(client, user_id, device_id)
