@@ -1322,6 +1322,53 @@ def configured_music_bucket():
 
 
 
+def reserve_telegram_alert_cooldown(
+    user_id: str,
+    now: datetime,
+) -> tuple[str, dict]:
+    """Atomically reserve an alert cooldown so concurrent requests cannot double-send."""
+    state_ref = telegram_user_collection(
+        user_id, "telegram_emergency_alert_state"
+    ).document("current")
+    now_text = iso(now)
+    reservation_id = uuid.uuid4().hex
+    transaction = FIRESTORE_CLIENT.transaction()
+
+    @firestore.transactional
+    def reserve(transaction):
+        snapshot = state_ref.get(transaction=transaction)
+        current_state = (
+            snapshot.to_dict() or {}
+            if snapshot.exists else {}
+        )
+        last_attempt = (
+            current_state.get("last_attempt_at")
+            or current_state.get("last_alert_at")
+        )
+        if last_attempt:
+            try:
+                if now - parse_iso(str(last_attempt)) < timedelta(hours=6):
+                    return "cooldown", current_state
+            except (TypeError, ValueError):
+                # A malformed timestamp should not permanently lock alerts.
+                logger.warning(
+                    "Ignoring invalid Telegram alert cooldown timestamp for user %s.",
+                    user_id,
+                )
+
+        reserved_state = {
+            **current_state,
+            "user_id": user_id,
+            "last_attempt_at": now_text,
+            "last_attempt_id": reservation_id,
+            "last_attempt_status": "pending",
+        }
+        transaction.set(state_ref, reserved_state)
+        return "reserved", reserved_state
+
+    return reserve(transaction)
+
+
 def maybe_send_emergency_telegram_alert(user_id: str, probability: float) -> str:
     """Send a Telegram check-in using cloud-backed event history and cooldown."""
     if probability < HIGH_STRESS_THRESHOLD:
@@ -1363,11 +1410,6 @@ def maybe_send_emergency_telegram_alert(user_id: str, probability: float) -> str
             state_ref = telegram_user_collection(
                 user_id, "telegram_emergency_alert_state"
             ).document("current")
-            state_snapshot = state_ref.get()
-            cloud_state = (
-                state_snapshot.to_dict() or {}
-                if state_snapshot.exists else {}
-            )
             active_chat_ids = telegram_firestore_active_chat_ids(user_id)
         except Exception:
             logger.exception("Could not recover Telegram alert history or cooldown from Firestore.")
@@ -1392,32 +1434,22 @@ def maybe_send_emergency_telegram_alert(user_id: str, probability: float) -> str
         if len(event_by_reading) < 3:
             return "awaiting_repeated_readings"
 
-        last_attempt = cloud_state.get("last_attempt_at") or cloud_state.get("last_alert_at")
-        if last_attempt:
-            try:
-                if now - parse_iso(str(last_attempt)) < timedelta(hours=6):
-                    return "cooldown"
-            except (TypeError, ValueError):
-                logger.warning("Ignoring invalid Telegram alert cooldown timestamp for user %s.", user_id)
-
         if not active_chat_ids:
             return "no_registered_contacts"
 
-        # Reserve the cooldown before contacting Telegram. If the process
-        # stops after delivery but before the response is persisted, a restart
-        # must not immediately send the same check-in again.
-        reserved_state = {
-            **cloud_state,
-            "user_id": user_id,
-            "last_attempt_at": now_text,
-            "last_attempt_id": uuid.uuid4().hex,
-            "last_attempt_status": "pending",
-        }
+        # The transaction reads the latest shared cooldown and reserves it in
+        # one atomic operation. Firestore retries the transaction if another
+        # request modifies this state concurrently.
         try:
-            state_ref.set(reserved_state)
+            reservation_status, reserved_state = reserve_telegram_alert_cooldown(
+                user_id,
+                now,
+            )
         except Exception:
             logger.exception("Could not reserve durable Telegram alert cooldown.")
             return "storage_failed"
+        if reservation_status != "reserved":
+            return reservation_status
 
         delivery, sent_count = send_user_telegram_alert(
             user_id,
