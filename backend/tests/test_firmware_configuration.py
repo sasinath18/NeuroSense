@@ -98,7 +98,7 @@ def test_primary_gsr_reads_the_configured_adc():
     assert read_gsr() == 1234
 
 
-def test_sensor_upload_includes_primary_gsr_and_unconfirmed_temperature_null():
+def test_sensor_upload_includes_primary_gsr_and_unconfirmed_temperature_null(tmp_path):
     tree = _firmware_tree()
     captured = {}
 
@@ -106,11 +106,13 @@ def test_sensor_upload_includes_primary_gsr_and_unconfirmed_temperature_null():
         captured.update({"method": method, "path": path, "payload": payload})
         return 201, "created"
 
-    upload = _load_function(
-        tree,
-        "upload_sensor_reading",
-        {"API_PATH": "/api/devices/test/readings", "http_request": fake_http_request},
+    namespace = _sensor_queue_namespace(
+        tmp_path,
+        API_PATH="/api/devices/test/readings",
+        http_request=fake_http_request,
     )
+    _load_sensor_queue_functions(tree, namespace)
+    upload = namespace["upload_sensor_reading"]
     metrics = {
         "heart_rate_bpm": 72.0,
         "hrv_ms": 35.0,
@@ -696,7 +698,7 @@ def test_optional_motion_read_returns_none_when_sensor_is_unavailable_or_errors(
     assert read_motion(FailedSensor()) is None
 
 
-def test_motion_only_firmware_upload_includes_axes_and_keeps_ppg_fields_null():
+def test_motion_only_firmware_upload_includes_axes_and_keeps_ppg_fields_null(tmp_path):
     tree = _firmware_tree()
     captured = {}
 
@@ -704,14 +706,13 @@ def test_motion_only_firmware_upload_includes_axes_and_keeps_ppg_fields_null():
         captured.update(method=method, path=path, payload=payload)
         return 201, "created"
 
-    upload = _load_function(
-        tree,
-        "upload_sensor_reading",
-        {
-            "API_PATH": "/api/devices/test/readings",
-            "http_request": fake_http_request,
-        },
+    namespace = _sensor_queue_namespace(
+        tmp_path,
+        API_PATH="/api/devices/test/readings",
+        http_request=fake_http_request,
     )
+    _load_sensor_queue_functions(tree, namespace)
+    upload = namespace["upload_sensor_reading"]
     motion = {
         "accel_x_g": 0.1,
         "accel_y_g": -0.2,
