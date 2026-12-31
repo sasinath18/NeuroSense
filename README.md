@@ -236,7 +236,7 @@ Do not commit `.env`, Firebase service-account files, device tokens, Wi-Fi crede
 - ESP32 pairing uses the one-time device token and verified HTTPS firmware path.
 - Wearable sensor acquisition uploads readings on its existing cadence. My Monitoring supports per-user summaries and alert checks; the personal reference is preliminary and is not clinical validation.
 - Face Scan calibrates left/right eye-aspect-ratio baselines and stores derived blink summaries only. Camera frames remain in the browser for the local rPPG/blink scan.
-- Haptic vibration remains independently enabled/disabled. Manual/Automatic mode applies only to music.
+- Haptic vibration remains independently enabled/disabled. Manual/Automatic mode applies only to music. Turning haptics OFF is fail-closed: the backend saves the cloud OFF preference before checking/cancelling pending commands. If Firestore cannot confirm the pending-command read or cancellation writes, the API returns HTTP 503 and leaves the preference OFF; re-enabling retries command reconciliation before ON is allowed.
 - Each Google UID can keep up to 10 saved music tracks (20 MB maximum per file). Durable hosted playback requires Firebase Storage. Drive tracks are streamed in the browser and must be selected again after refresh.
 - Telegram replaces the legacy WhatsApp emergency-alert flow. Contacts must explicitly opt in through the invite flow, and the app exposes test-send and `/stop` controls.
 
