@@ -4,14 +4,14 @@ This tool checks the expected UBFC-Phys file inventory without downloading the d
 
 ## Expected local layout
 
-The extracted dataset root should contain s1 through s56. Each subject folder should contain:
+The extracted dataset root may contain flat s1 through s56 folders or separately extracted s1_zip/s1 through s56_zip/s56 subject folders. Each subject folder should contain:
 - info_sN.txt
 - vid_sN_T1.avi, vid_sN_T2.avi, vid_sN_T3.avi
 - bvp_sN_T1.csv, bvp_sN_T2.csv, bvp_sN_T3.csv
 - eda_sN_T1.csv, eda_sN_T2.csv, eda_sN_T3.csv
 - selfReportedAnx_sN.csv
 
-That is 11 required files per subject, 616 total. The dataset README specifies BVP at 64 Hz, EDA at 4 Hz and a 3-by-2 pre/post questionnaire matrix.
+That is 11 required files per subject, 616 total. The dataset README specifies BVP at 64 Hz, EDA at 4 Hz and a 3-by-2 pre/post questionnaire matrix. Exact file names are preferred; if a name is mismatched, the audit accepts a fallback only when exactly one matching task file exists inside that same subject folder. Ambiguous candidates fail closed. The folder, not a filename prefix, defines the participant boundary.
 
 ## Run locally
 
