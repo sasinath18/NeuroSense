@@ -5110,10 +5110,11 @@ def poll_device_commands(
         limit=100,
     )
     expired_rows = []
-    delivered_rows = []
+    returned_rows = []
+    newly_delivered_ids = set()
     with db_connection() as db:
-        # Serialize competing device polls so the same pending command is not
-        # returned to two requests at once.
+        # Serialize competing device polls. Pending commands transition once;
+        # delivered commands are re-sent until ACK or their 60-second TTL.
         db.execute("BEGIN IMMEDIATE")
         for item in cloud_commands:
             if (
@@ -5121,6 +5122,10 @@ def poll_device_commands(
                 or str(item.get("command_status") or "") not in {"pending", "delivered"}
                 or not item.get("command_id")
             ):
+                continue
+            duration_ms = int(item.get("duration_ms") or 0)
+            if not 100 <= duration_ms <= 3000:
+                logger.warning("Ignoring invalid cloud haptic duration for %s.", item.get("command_id"))
                 continue
             db.execute(
                 """
@@ -5132,7 +5137,7 @@ def poll_device_commands(
                 """,
                 (
                     str(item["command_id"]), user_id, device_id,
-                    int(item.get("duration_ms") or 500),
+                    duration_ms,
                     str(item.get("command_status") or "pending"),
                     str(item.get("created_at") or iso()),
                     item.get("delivered_at"),
@@ -5147,7 +5152,8 @@ def poll_device_commands(
                    delivered_at, acknowledged_at
             FROM haptic_commands
             WHERE device_id = ? AND user_id = ?
-              AND command_status = 'pending' AND created_at < ?
+              AND command_status IN ('pending', 'delivered')
+              AND created_at < ?
             """,
             (device_id, user_id, expiry_cutoff),
         ).fetchall()
@@ -5156,16 +5162,19 @@ def poll_device_commands(
             UPDATE haptic_commands
             SET command_status = 'expired'
             WHERE device_id = ? AND user_id = ?
-              AND command_status = 'pending' AND created_at < ?
+              AND command_status IN ('pending', 'delivered')
+              AND created_at < ?
             """,
             (device_id, user_id, expiry_cutoff),
         )
         rows = db.execute(
             """
-            SELECT command_id, duration_ms, created_at
+            SELECT command_id, duration_ms, created_at, delivered_at,
+                   command_status
             FROM haptic_commands
             WHERE device_id = ? AND user_id = ?
-              AND command_status = 'pending' AND created_at >= ?
+              AND command_status IN ('pending', 'delivered')
+              AND created_at >= ?
             ORDER BY created_at ASC
             LIMIT 10
             """,
@@ -5174,17 +5183,23 @@ def poll_device_commands(
 
         delivered_at = iso()
         for row in rows:
-            cursor = db.execute(
-                """
-                UPDATE haptic_commands
-                SET command_status = 'delivered', delivered_at = ?
-                WHERE command_id = ? AND user_id = ?
-                  AND device_id = ? AND command_status = 'pending'
-                """,
-                (delivered_at, row["command_id"], user_id, device_id),
-            )
-            if cursor.rowcount == 1:
-                delivered_rows.append(dict(row))
+            current = dict(row)
+            if current["command_status"] == "pending":
+                cursor = db.execute(
+                    """
+                    UPDATE haptic_commands
+                    SET command_status = 'delivered', delivered_at = ?
+                    WHERE command_id = ? AND user_id = ?
+                      AND device_id = ? AND command_status = 'pending'
+                    """,
+                    (delivered_at, row["command_id"], user_id, device_id),
+                )
+                if cursor.rowcount != 1:
+                    continue
+                current["command_status"] = "delivered"
+                current["delivered_at"] = delivered_at
+                newly_delivered_ids.add(str(row["command_id"]))
+            returned_rows.append(current)
 
     for row in expired_rows:
         expired_payload = {
@@ -5202,22 +5217,24 @@ def poll_device_commands(
         )
 
     response_commands = []
-    for row in delivered_rows:
-        delivered_payload = {
-            "command_id": row["command_id"],
-            "user_id": user_id,
-            "device_id": device_id,
-            "duration_ms": row["duration_ms"],
-            "command_status": "delivered",
-            "created_at": row["created_at"],
-            "delivered_at": delivered_at,
-            "acknowledged_at": None,
-        }
-        sync_haptic_command_to_firestore(
-            user_id, row["command_id"], delivered_payload
-        )
+    for row in returned_rows:
+        command_id = str(row["command_id"])
+        if command_id in newly_delivered_ids:
+            delivered_payload = {
+                "command_id": command_id,
+                "user_id": user_id,
+                "device_id": device_id,
+                "duration_ms": row["duration_ms"],
+                "command_status": "delivered",
+                "created_at": row["created_at"],
+                "delivered_at": row["delivered_at"],
+                "acknowledged_at": None,
+            }
+            sync_haptic_command_to_firestore(
+                user_id, command_id, delivered_payload
+            )
         response_commands.append({
-            "command_id": row["command_id"],
+            "command_id": command_id,
             "duration_ms": row["duration_ms"],
             "created_at": row["created_at"],
         })
