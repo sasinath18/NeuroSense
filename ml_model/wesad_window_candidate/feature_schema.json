@@ -1,0 +1,22 @@
+{
+  "feature_columns_in_order": [
+    "EDA_mean", "EDA_std", "EDA_min", "EDA_max", "EDA_median", "EDA_q25", "EDA_q75", "EDA_rms", "EDA_diff_std",
+    "BVP_mean", "BVP_std", "BVP_min", "BVP_max", "BVP_median", "BVP_q25", "BVP_q75", "BVP_rms", "BVP_diff_std",
+    "TEMP_mean", "TEMP_std", "TEMP_min", "TEMP_max", "TEMP_median", "TEMP_q25", "TEMP_q75", "TEMP_rms", "TEMP_diff_std",
+    "ACC_x_mean", "ACC_x_std", "ACC_x_min", "ACC_x_max", "ACC_x_median", "ACC_x_q25", "ACC_x_q75", "ACC_x_rms", "ACC_x_diff_std",
+    "ACC_y_mean", "ACC_y_std", "ACC_y_min", "ACC_y_max", "ACC_y_median", "ACC_y_q25", "ACC_y_q75", "ACC_y_rms", "ACC_y_diff_std",
+    "ACC_z_mean", "ACC_z_std", "ACC_z_min", "ACC_z_max", "ACC_z_median", "ACC_z_q25", "ACC_z_q75", "ACC_z_rms", "ACC_z_diff_std",
+    "ACC_magnitude_mean", "ACC_magnitude_std", "ACC_magnitude_min", "ACC_magnitude_max", "ACC_magnitude_median", "ACC_magnitude_q25", "ACC_magnitude_q75", "ACC_magnitude_rms", "ACC_magnitude_diff_std"
+  ],
+  "window_seconds": 60,
+  "sampling_rates_hz": {
+    "EDA": 4,
+    "BVP": 64,
+    "TEMP": 4,
+    "ACC": 32
+  },
+  "labels": {
+    "0": "baseline",
+    "1": "stress"
+  }
+}
