@@ -3923,6 +3923,10 @@ def test_settings_and_device_metadata_firestore_outbox_retry_latest_documents(cl
     device_id = "generic-firestore-outbox-device"
     monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
     monkeypatch.setattr(api, "firestore_read_document", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        api, "firestore_read_document_checked",
+        lambda *args, **kwargs: (None, True),
+    )
     monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
     paired = pair_test_device(client, user_id, device_id)
     assert paired["success"] is True
