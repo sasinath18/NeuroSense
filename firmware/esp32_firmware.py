@@ -855,6 +855,14 @@ def http_request(
 # 9. PERSISTENT SENSOR UPLOAD QUEUE
 # ============================================================
 
+def utc_timestamp_iso():
+    """Capture one UTC timestamp; it remains unchanged in the retry queue."""
+    parts = time.gmtime()
+    return "{:04d}-{:02d}-{:02d}T{:02d}:{:02d}:{:02d}+00:00".format(
+        parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]
+    )
+
+
 def new_sensor_reading_id():
     """Create a stable 128-bit idempotency key for one captured sensor sample."""
     try:
@@ -1012,6 +1020,7 @@ def upload_sensor_reading(
 
     payload = {
         "reading_id": new_sensor_reading_id(),
+        "timestamp": utc_timestamp_iso(),
 
         "heart_rate_bpm":
             metrics.get("heart_rate_bpm"),
