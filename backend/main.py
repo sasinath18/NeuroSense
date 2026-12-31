@@ -7678,6 +7678,20 @@ def telegram_webhook(
                 send_telegram_message(chat_id, "This NeuroSense invitation has expired. Ask the NeuroSense user to create a new Telegram link.")
                 return {"ok": True}
 
+            contacts_ref = telegram_user_collection(
+                owner_id, "telegram_emergency_contacts"
+            )
+            contact_ref = contacts_ref.document(chat_document_id)
+            contact_snapshot = contact_ref.get()
+            if not contact_snapshot.exists:
+                active_contacts = [
+                    item for item in telegram_firestore_documents(contacts_ref)
+                    if item.get("active")
+                ]
+                if len(active_contacts) >= TELEGRAM_MAX_CONTACTS:
+                    send_telegram_message(chat_id, "This NeuroSense account has reached its Telegram contact limit.")
+                    return {"ok": True}
+
             invite_claim = claim_telegram_invite_for_chat(
                 owner_id,
                 invite_id,
@@ -7708,20 +7722,6 @@ def telegram_webhook(
             ):
                 send_telegram_message(chat_id, "This Telegram account is already linked to another NeuroSense contact. Ask the owner to remove the previous link first.")
                 return {"ok": True}
-
-            contacts_ref = telegram_user_collection(
-                owner_id, "telegram_emergency_contacts"
-            )
-            contact_ref = contacts_ref.document(chat_document_id)
-            contact_snapshot = contact_ref.get()
-            if not contact_snapshot.exists:
-                active_contacts = [
-                    item for item in telegram_firestore_documents(contacts_ref)
-                    if item.get("active")
-                ]
-                if len(active_contacts) >= TELEGRAM_MAX_CONTACTS:
-                    send_telegram_message(chat_id, "This NeuroSense account has reached its Telegram contact limit.")
-                    return {"ok": True}
 
             contact_data = {
                 "contact_id": chat_document_id,
