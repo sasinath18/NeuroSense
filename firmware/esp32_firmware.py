@@ -1042,7 +1042,8 @@ def flush_pending_haptic_acks():
             remaining.append(command_id)
             print("Haptic acknowledgement deferred. HTTP:", status_code)
 
-    save_pending_haptic_acks(remaining)
+    if pending != remaining:
+        save_pending_haptic_acks(remaining)
     return acknowledged
 
 
