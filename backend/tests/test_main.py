@@ -3891,7 +3891,6 @@ def test_firestore_telegram_invite_claim_atomically_owns_both_invite_chat_and_co
         api,
         "telegram_global_document",
         lambda name, document_id: (
-            fake.chat_link
             fake.chat_links.setdefault(document_id, FakeDocument())
             if name == "telegram_chat_links"
             else (_ for _ in ()).throw(AssertionError("Unexpected global Firestore document"))
