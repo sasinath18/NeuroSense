@@ -58,3 +58,5 @@ jobs:
           path: ${{ runner.temp }}/catsa-results/
           if-no-files-found: warn
           retention-days: 14
+
+# CI path filter includes the CATSA regression tests.
