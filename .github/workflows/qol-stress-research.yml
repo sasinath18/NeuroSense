@@ -35,7 +35,7 @@ jobs:
       - name: Download official PhysioNet v1.1.0 CSVs
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/qol-stress-data" "$RUNNER_TEMP/qol-stress-results"
+          mkdir -p "$RUNNER_TEMP/qol-stress-data" "$GITHUB_WORKSPACE/qol_stress_results"
           base="https://physionet.org/files/qol-stress/1.1.0/data"
           for file in ecg.csv eda.csv stai.csv; do
             curl --location --fail --retry 3 --retry-delay 3 "$base/$file" --output "$RUNNER_TEMP/qol-stress-data/$file"
@@ -47,12 +47,12 @@ jobs:
         run: |
           python -m ml_model.qol_stress_research.qol_stress_train \
             --data-root "$RUNNER_TEMP/qol-stress-data" \
-            --output-dir "$RUNNER_TEMP/qol-stress-results"
+            --output-dir "$GITHUB_WORKSPACE/qol_stress_results"
       - name: Upload research outputs only (no raw data)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: qol-stress-v1.1-research-results
-          path: \${{ runner.temp }}/qol-stress-results/
+          path: qol_stress_results/
           if-no-files-found: warn
           retention-days: 14
