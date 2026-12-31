@@ -27,6 +27,7 @@ import math
 import ssl
 import ntptime
 import os
+import ubinascii
 
 from machine import Pin, I2C, ADC
 
@@ -56,6 +57,10 @@ API_PATH = "/api/devices/{}/readings".format(DEVICE_ID)
 COMMAND_PATH = "/api/devices/{}/commands".format(DEVICE_ID)
 COMMAND_POLL_INTERVAL_MS = 1000
 HAPTIC_ACK_QUEUE_PATH = "neurosense_haptic_ack_queue.json"
+SENSOR_UPLOAD_QUEUE_PATH = "neurosense_sensor_upload_queue"
+SENSOR_UPLOAD_QUEUE_MAX_ITEMS = 720  # One hour at the normal five-second sample interval.
+SENSOR_UPLOAD_QUEUE_RETRY_INTERVAL_MS = 10000
+SENSOR_UPLOAD_QUEUE_GENERATION = 0
 TLS_CONTEXT = None
 
 # Sensor upload interval
@@ -847,7 +852,153 @@ def http_request(
 
 
 # ============================================================
-# 9. SEND SENSOR DATA TO BACKEND
+# 9. PERSISTENT SENSOR UPLOAD QUEUE
+# ============================================================
+
+def new_sensor_reading_id():
+    """Create a stable 128-bit idempotency key for one captured sensor sample."""
+    try:
+        return ubinascii.hexlify(os.urandom(16)).decode()
+    except Exception:
+        # Older MicroPython builds may not expose os.urandom. The chip ID plus
+        # monotonic tick is unique per device/sample interval and contains no secret.
+        chip_id = ubinascii.hexlify(machine.unique_id()).decode()
+        return (chip_id + "{:08x}".format(time.ticks_ms() & 0xffffffff))[-64:]
+
+
+def load_pending_sensor_uploads():
+    """Read the newest valid alternating queue snapshot after a reset."""
+    global SENSOR_UPLOAD_QUEUE_GENERATION
+
+    newest_generation = -1
+    newest_items = []
+    for slot in (0, 1):
+        path = SENSOR_UPLOAD_QUEUE_PATH + "." + str(slot)
+        try:
+            with open(path, "r") as handle:
+                record = ujson.loads(handle.read())
+            if (
+                not isinstance(record, dict)
+                or record.get("version") != 1
+                or not isinstance(record.get("generation"), int)
+                or not isinstance(record.get("items"), list)
+            ):
+                continue
+            generation = record["generation"]
+            items = record["items"]
+            if generation < 0 or len(items) > SENSOR_UPLOAD_QUEUE_MAX_ITEMS:
+                continue
+            if any(
+                not isinstance(item, dict)
+                or not isinstance(item.get("reading_id"), str)
+                or not item.get("reading_id")
+                for item in items
+            ):
+                continue
+            if generation > newest_generation:
+                newest_generation = generation
+                newest_items = items
+        except (OSError, ValueError, TypeError):
+            # A torn/corrupt newest slot is ignored; the other slot still holds
+            # the previous complete snapshot.
+            continue
+
+    SENSOR_UPLOAD_QUEUE_GENERATION = max(0, newest_generation)
+    return newest_items
+
+
+def save_pending_sensor_uploads(items):
+    """Commit a queue snapshot to alternating files to survive interrupted writes.
+
+    The previous generation is never overwritten by the same save. If power is
+    lost while writing one slot, the other slot remains a valid prior snapshot.
+    """
+    global SENSOR_UPLOAD_QUEUE_GENERATION
+
+    if len(items) > SENSOR_UPLOAD_QUEUE_MAX_ITEMS:
+        raise ValueError("Sensor upload queue exceeds its configured capacity.")
+
+    generation = SENSOR_UPLOAD_QUEUE_GENERATION + 1
+    slot = generation % 2
+    path = SENSOR_UPLOAD_QUEUE_PATH + "." + str(slot)
+    record = {
+        "version": 1,
+        "generation": generation,
+        "items": items,
+    }
+    with open(path, "w") as handle:
+        handle.write(ujson.dumps(record))
+        handle.flush()
+    try:
+        if hasattr(os, "sync"):
+            os.sync()
+    except Exception:
+        pass
+    SENSOR_UPLOAD_QUEUE_GENERATION = generation
+
+
+def queue_sensor_upload(payload):
+    """Persist a reading once; never evict older unacknowledged readings."""
+    items = load_pending_sensor_uploads()
+    reading_id = str(payload.get("reading_id") or "")
+    if not reading_id:
+        raise ValueError("A sensor reading id is required before queueing.")
+    for item in items:
+        if item.get("reading_id") == reading_id:
+            return True
+    if len(items) >= SENSOR_UPLOAD_QUEUE_MAX_ITEMS:
+        print(
+            "Sensor upload queue is full; preserving older unacknowledged readings. "
+            "This new sample could not be queued."
+        )
+        return False
+    items.append(dict(payload))
+    save_pending_sensor_uploads(items)
+    print("Sensor reading queued locally:", reading_id, "pending:", len(items))
+    return True
+
+
+def flush_pending_sensor_uploads(limit=3):
+    """Upload oldest queued readings first; delete them only after HTTP 200/201."""
+    items = load_pending_sensor_uploads()
+    if not items:
+        return 0
+
+    safe_limit = max(1, min(10, int(limit)))
+    acknowledged = 0
+    while items and acknowledged < safe_limit:
+        current = items[0]
+        status_code, response = http_request(
+            "POST",
+            API_PATH,
+            current,
+        )
+        if status_code not in (200, 201):
+            print(
+                "Queued sensor upload remains pending. HTTP:",
+                status_code,
+                "reading:",
+                current.get("reading_id"),
+            )
+            if status_code in (400, 409, 422):
+                print("Backend rejected this queued payload; keeping it for inspection.")
+            break
+        items.pop(0)
+        acknowledged += 1
+
+    if acknowledged:
+        save_pending_sensor_uploads(items)
+        print(
+            "Sensor upload queue acknowledged:",
+            acknowledged,
+            "remaining:",
+            len(items),
+        )
+    return acknowledged
+
+
+# ============================================================
+# 10. SEND SENSOR DATA TO BACKEND
 # ============================================================
 
 def upload_sensor_reading(
@@ -860,6 +1011,7 @@ def upload_sensor_reading(
     motion_values = motion_values or {}
 
     payload = {
+        "reading_id": new_sensor_reading_id(),
 
         "heart_rate_bpm":
             metrics.get("heart_rate_bpm"),
@@ -889,40 +1041,47 @@ def upload_sensor_reading(
         "ibi_ms": metrics.get("ibi_ms")
     }
 
-    status_code, response = http_request(
-        "POST",
-        API_PATH,
-        payload
-    )
+    pending = load_pending_sensor_uploads()
+    if pending:
+        queued = queue_sensor_upload(payload)
+        if not queued:
+            # Try to make room without dropping an older unacknowledged record.
+            flush_pending_sensor_uploads(limit=3)
+            queued = queue_sensor_upload(payload)
+        if not queued:
+            return 507
+        try:
+            flush_pending_sensor_uploads(limit=3)
+        except OSError as error:
+            print("Sensor queue retry deferred until network recovers:", error)
+        return 202
+
+    try:
+        status_code, response = http_request(
+            "POST",
+            API_PATH,
+            payload
+        )
+    except Exception as error:
+        print("Sensor upload request failed; saving for retry:", error)
+        if queue_sensor_upload(payload):
+            return 202
+        return 507
 
     if status_code in (200, 201):
+        print("Sensor reading uploaded successfully:", payload["reading_id"])
+        return status_code
 
-        print(
-            "Sensor reading uploaded successfully."
-        )
-
-    elif status_code == 401:
-
-        print(
-            "Authentication failed. Check device token."
-        )
-
-    elif status_code == 422:
-
-        print(
-            "Backend rejected the sensor payload."
-        )
-
+    print("Sensor upload failed. HTTP:", status_code)
+    if status_code == 401:
+        print("Authentication failed. The queued reading will retry after credentials are fixed.")
+    elif status_code in (400, 409, 422):
+        print("Backend rejected this payload; it is retained in the queue for inspection.")
         print(response[-700:])
 
-    else:
-
-        print(
-            "Sensor upload failed. HTTP:",
-            status_code
-        )
-
-    return status_code
+    if queue_sensor_upload(payload):
+        return status_code
+    return 507
 
 
 # ============================================================
@@ -1141,6 +1300,13 @@ def main():
 
     last_upload = time.ticks_ms()
     last_command_poll = time.ticks_ms()
+    last_sensor_queue_retry = time.ticks_ms()
+    pending_sensor_uploads = load_pending_sensor_uploads()
+    if pending_sensor_uploads:
+        print(
+            "Recovered", len(pending_sensor_uploads),
+            "pending sensor upload(s) from local flash."
+        )
 
     global ir_samples
 
@@ -1171,6 +1337,11 @@ def main():
             if command_elapsed >= COMMAND_POLL_INTERVAL_MS:
                 last_command_poll = now
                 poll_and_process_haptic_commands()
+
+            queue_retry_elapsed = time.ticks_diff(now, last_sensor_queue_retry)
+            if queue_retry_elapsed >= SENSOR_UPLOAD_QUEUE_RETRY_INTERVAL_MS:
+                last_sensor_queue_retry = now
+                flush_pending_sensor_uploads(limit=3)
 
             elapsed = time.ticks_diff(
                 now,
