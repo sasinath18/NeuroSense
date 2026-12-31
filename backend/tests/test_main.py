@@ -1706,6 +1706,18 @@ def test_haptic_command_is_created_polled_and_acknowledged(client):
         for item in polled.json()["commands"]
     )
 
+    # The first response may be lost after the backend marks this command
+    # delivered; it must remain visible until device ACK or expiry.
+    polled_again = client.get(
+        f"/api/devices/{device_id}/commands",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert polled_again.status_code == 200
+    assert any(
+        item["command_id"] == command["command_id"]
+        for item in polled_again.json()["commands"]
+    )
+
     acknowledged = client.post(
         f"/api/devices/{device_id}/commands/{command['command_id']}/ack",
         headers={"X-Device-Token": paired["device_token"]},
@@ -1721,6 +1733,13 @@ def test_haptic_command_is_created_polled_and_acknowledged(client):
     )
     assert retried_acknowledgement.status_code == 200
     assert retried_acknowledgement.json()["already_acknowledged"] is True
+
+    polled_after_ack = client.get(
+        f"/api/devices/{device_id}/commands",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert polled_after_ack.status_code == 200
+    assert polled_after_ack.json()["commands"] == []
 
 
 def test_haptic_ack_rehydrates_delivered_command_after_local_database_loss(client, monkeypatch):
