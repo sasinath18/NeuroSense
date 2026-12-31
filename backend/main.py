@@ -2216,8 +2216,9 @@ def retry_baseline_firestore_outbox(limit: int = 25) -> int:
     synced = 0
     for item in pending:
         user_id = str(item["user_id"])
+        original_json = str(item["payload_json"])
         try:
-            payload = json.loads(item["payload_json"])
+            payload = json.loads(original_json)
             if not isinstance(payload, dict) or payload.get("user_id") != user_id:
                 raise ValueError("Baseline outbox identity is invalid.")
             status = firestore_write(
@@ -2233,8 +2234,8 @@ def retry_baseline_firestore_outbox(limit: int = 25) -> int:
         with db_connection() as db:
             if status == "synced":
                 db.execute(
-                    "DELETE FROM baseline_firestore_outbox WHERE user_id = ?",
-                    (user_id,),
+                    "DELETE FROM baseline_firestore_outbox WHERE user_id = ? AND payload_json = ?",
+                    (user_id, original_json),
                 )
                 synced += 1
             else:
@@ -2242,9 +2243,9 @@ def retry_baseline_firestore_outbox(limit: int = 25) -> int:
                     """
                     UPDATE baseline_firestore_outbox
                     SET attempts = attempts + 1, last_attempt_at = ?, last_error = ?
-                    WHERE user_id = ?
+                    WHERE user_id = ? AND payload_json = ?
                     """,
-                    (iso(), error_text, user_id),
+                    (iso(), error_text, user_id, original_json),
                 )
     return synced
 
@@ -2469,8 +2470,9 @@ def retry_stress_event_firestore_outbox(limit: int = 25) -> int:
     for item in pending:
         event_id = str(item["event_id"])
         user_id = str(item["user_id"])
+        original_json = str(item["payload_json"])
         try:
-            payload = json.loads(item["payload_json"])
+            payload = json.loads(original_json)
             if not isinstance(payload, dict) or payload.get("event_id") != event_id:
                 raise ValueError("Stress event outbox identity is invalid.")
             status = firestore_write(
@@ -2488,8 +2490,8 @@ def retry_stress_event_firestore_outbox(limit: int = 25) -> int:
         with db_connection() as db:
             if status == "synced":
                 db.execute(
-                    "DELETE FROM stress_event_firestore_outbox WHERE event_id = ? AND user_id = ?",
-                    (event_id, user_id),
+                    "DELETE FROM stress_event_firestore_outbox WHERE event_id = ? AND user_id = ? AND payload_json = ?",
+                    (event_id, user_id, original_json),
                 )
                 synced += 1
             else:
@@ -2499,9 +2501,9 @@ def retry_stress_event_firestore_outbox(limit: int = 25) -> int:
                     SET attempts = attempts + 1,
                         last_attempt_at = ?,
                         last_error = ?
-                    WHERE event_id = ? AND user_id = ?
+                    WHERE event_id = ? AND user_id = ? AND payload_json = ?
                     """,
-                    (iso(), error_text, event_id, user_id),
+                    (iso(), error_text, event_id, user_id, original_json),
                 )
     return synced
 
@@ -2544,8 +2546,9 @@ def retry_recovery_session_firestore_outbox(limit: int = 25) -> int:
     for item in pending:
         session_id = str(item["session_id"])
         user_id = str(item["user_id"])
+        original_json = str(item["payload_json"])
         try:
-            payload = json.loads(item["payload_json"])
+            payload = json.loads(original_json)
             if (
                 not isinstance(payload, dict)
                 or payload.get("session_id") != session_id
@@ -2569,9 +2572,9 @@ def retry_recovery_session_firestore_outbox(limit: int = 25) -> int:
                 db.execute(
                     """
                     DELETE FROM recovery_session_firestore_outbox
-                    WHERE session_id = ? AND user_id = ?
+                    WHERE session_id = ? AND user_id = ? AND payload_json = ?
                     """,
-                    (session_id, user_id),
+                    (session_id, user_id, original_json),
                 )
                 synced += 1
             else:
@@ -2581,9 +2584,9 @@ def retry_recovery_session_firestore_outbox(limit: int = 25) -> int:
                     SET attempts = attempts + 1,
                         last_attempt_at = ?,
                         last_error = ?
-                    WHERE session_id = ? AND user_id = ?
+                    WHERE session_id = ? AND user_id = ? AND payload_json = ?
                     """,
-                    (iso(), error_text, session_id, user_id),
+                    (iso(), error_text, session_id, user_id, original_json),
                 )
     return synced
 
@@ -3157,6 +3160,37 @@ def maybe_queue_personal_haptic_nudge(
         "trigger": "sustained_personal_hr_hrv_deviation",
     }
     with db_connection() as db:
+        # Re-check opt-in, pairing and cooldown while holding the SQLite write
+        # lock. Two near-simultaneous sensor uploads must not queue two nudges.
+        db.execute("BEGIN IMMEDIATE")
+        current_settings = db.execute(
+            "SELECT haptic_enabled FROM user_settings WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if current_settings is None or not bool(current_settings["haptic_enabled"]):
+            return {"queued": False, "reason": "haptic_opt_out"}
+
+        active_device = db.execute(
+            """
+            SELECT 1 FROM devices
+            WHERE device_id = ? AND user_id = ? AND active = 1
+            """,
+            (device_id, user_id),
+        ).fetchone()
+        if active_device is None:
+            return {"queued": False, "reason": "no_active_paired_device"}
+
+        latest_command = db.execute(
+            "SELECT created_at FROM haptic_commands WHERE user_id = ? ORDER BY created_at DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if latest_command:
+            try:
+                if (utc_now() - parse_iso(latest_command["created_at"])).total_seconds() < 900:
+                    return {"queued": False, "reason": "cooldown"}
+            except Exception:
+                return {"queued": False, "reason": "cooldown_timestamp_invalid"}
+
         db.execute(
             """
             INSERT INTO haptic_commands (
@@ -3208,8 +3242,9 @@ def retry_sensor_firestore_outbox(limit: int = 25) -> int:
     for item in pending:
         reading_id = str(item["reading_id"])
         user_id = str(item["user_id"])
+        original_json = str(item["payload_json"])
         try:
-            payload = json.loads(item["payload_json"])
+            payload = json.loads(original_json)
             if not isinstance(payload, dict) or payload.get("id") != reading_id:
                 raise ValueError("Outbox payload identity is invalid.")
             status = firestore_write(
@@ -3227,8 +3262,8 @@ def retry_sensor_firestore_outbox(limit: int = 25) -> int:
         with db_connection() as db:
             if status == "synced":
                 db.execute(
-                    "DELETE FROM sensor_firestore_outbox WHERE reading_id = ? AND user_id = ?",
-                    (reading_id, user_id),
+                    "DELETE FROM sensor_firestore_outbox WHERE reading_id = ? AND user_id = ? AND payload_json = ?",
+                    (reading_id, user_id, original_json),
                 )
                 synced += 1
             else:
@@ -3238,9 +3273,9 @@ def retry_sensor_firestore_outbox(limit: int = 25) -> int:
                     SET attempts = attempts + 1,
                         last_attempt_at = ?,
                         last_error = ?
-                    WHERE reading_id = ? AND user_id = ?
+                    WHERE reading_id = ? AND user_id = ? AND payload_json = ?
                     """,
-                    (iso(), error_text, reading_id, user_id),
+                    (iso(), error_text, reading_id, user_id, original_json),
                 )
     return synced
 
