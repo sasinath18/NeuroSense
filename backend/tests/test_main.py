@@ -3658,3 +3658,40 @@ def test_readiness_probe_fails_closed_without_firebase_web_auth_config(
         "web_authentication": "not_configured",
     }
 
+
+
+def test_successful_stale_haptic_write_does_not_clear_newer_outbox_state(client, monkeypatch):
+    """A delivered-state write must not delete an ACK queued while that write is in flight."""
+    user_id = "haptic-concurrent-cloud-state-user"
+    command_id = "haptic-concurrent-cloud-state-command"
+    delivered = {
+        "command_id": command_id,
+        "user_id": user_id,
+        "device_id": "haptic-concurrent-cloud-state-device",
+        "duration_ms": 300,
+        "command_status": "delivered",
+        "created_at": api.iso(),
+        "delivered_at": api.iso(),
+        "acknowledged_at": None,
+    }
+    acknowledged = {
+        **delivered,
+        "command_status": "acknowledged",
+        "acknowledged_at": api.iso(),
+    }
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: (
+        api.enqueue_haptic_command_firestore_sync(user_id, command_id, acknowledged)
+        or "synced"
+    ))
+
+    assert api.sync_haptic_command_to_firestore(
+        user_id, command_id, delivered
+    ) == "synced"
+
+    with api.db_connection() as db:
+        pending = db.execute(
+            "SELECT payload_json FROM haptic_command_firestore_outbox WHERE command_id = ?",
+            (command_id,),
+        ).fetchone()
+    assert pending is not None
+    assert api.json.loads(pending["payload_json"])["command_status"] == "acknowledged"
