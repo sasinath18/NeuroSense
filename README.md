@@ -157,6 +157,8 @@ unless the product architecture is deliberately changed and the rules are review
 - Telegram alerts require a configured bot token and a contact who explicitly accepts an invitation. The backend validates the Telegram webhook secret, transactionally binds the invite, global chat link and active contact record together, prevents one invite or chat from being reused by another account, records the emergency-alert cooldown transactionally in Firestore and supports `/stop`. Same-chat retries are idempotent; revocation conflicts with an in-flight invite claim rather than leaving a newly-created contact behind. These paths are covered by automated tests; actual Telegram delivery still requires a live bot and opted-in contact. This is a wellness check-in feature, not an emergency-response service.
 
 ## Face-derived auxiliary model (Combined Wearable + Face only)
+This is an offline modality-specific candidate only; it does not create a separate monitoring mode.
+
 
 The dedicated MediaPipe face-stress model is a separate modality-specific research candidate from the wearable model and the AFFEC felt-valence/arousal experiments. It may contribute only as an auxiliary camera feature inside the Combined Wearable + Face monitoring flow; wearable sensors remain the primary source of the stress score. It must never be exposed as a standalone Face-only monitoring mode or face-only user-facing stress score. It stays unavailable unless the training artifact, complete participant-held-out evaluation and private independent-validation report match the runtime feature contract.
 
