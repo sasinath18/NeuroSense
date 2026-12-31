@@ -5380,6 +5380,17 @@ def create_haptic_command(
         )
 
     with db_connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        stored_settings = db.execute(
+            "SELECT haptic_enabled FROM user_settings WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if stored_settings is not None and not bool(stored_settings["haptic_enabled"]):
+            raise HTTPException(
+                status_code=409,
+                detail="Haptic feedback is OFF in user settings."
+            )
+
         device = db.execute(
             """
             SELECT device_id FROM devices
@@ -5461,9 +5472,18 @@ def poll_device_commands(
     returned_rows = []
     newly_delivered_ids = set()
     with db_connection() as db:
-        # Serialize competing device polls. Pending commands transition once;
-        # delivered commands are re-sent until ACK or their 60-second TTL.
+        # Serialize polls against preference changes. If opt-out committed
+        # after the initial settings read, do not deliver using the stale value.
         db.execute("BEGIN IMMEDIATE")
+        stored_settings = db.execute(
+            "SELECT haptic_enabled FROM user_settings WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if stored_settings is not None and not bool(stored_settings["haptic_enabled"]):
+            return {"commands": []}
+
+        # Pending commands transition once; delivered commands are re-sent
+        # until ACK or their 60-second TTL.
         for item in cloud_commands:
             if (
                 str(item.get("device_id") or "") != device_id
