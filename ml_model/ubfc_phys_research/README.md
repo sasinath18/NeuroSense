@@ -1,25 +1,24 @@
 # UBFC-Phys local dataset audit (research-only)
 
-This tool checks the expected UBFC-Phys file inventory without downloading the dataset or decoding videos. It does not train a model or change the production API, dashboard, firmware, Render service or production model.
+This tool checks the expected UBFC-Phys file inventory without downloading the dataset or decoding videos. It does not train a model or change the production API, dashboard, firmware, Render service or production model. The default `signals` profile verifies the wearable-data package first; the `full` profile additionally requires all videos for later face/rPPG research.
 
 ## Expected local layout
 
-The extracted dataset root may contain flat s1 through s56 folders or separately extracted s1_zip/s1 through s56_zip/s56 subject folders. Each subject folder should contain:
+The extracted dataset root may contain flat s1 through s56 folders or separately extracted s1_zip/s1 through s56_zip/s56 subject folders. Each subject folder should contain these signal-package files:
 - info_sN.txt
-- vid_sN_T1.avi, vid_sN_T2.avi, vid_sN_T3.avi
 - bvp_sN_T1.csv, bvp_sN_T2.csv, bvp_sN_T3.csv
 - eda_sN_T1.csv, eda_sN_T2.csv, eda_sN_T3.csv
 - selfReportedAnx_sN.csv
 
-That is 11 required files per subject, 616 total. The dataset README specifies BVP at 64 Hz, EDA at 4 Hz and a 3-by-2 pre/post questionnaire matrix. Exact file names are preferred; if a name is mismatched, the audit accepts a fallback only when exactly one matching task file exists inside that same subject folder. Ambiguous candidates fail closed. The folder, not a filename prefix, defines the participant boundary.
+That is 8 required files per subject (448 for 56 participants) in the default `signals` profile. The later `full` profile also requires vid_sN_T1.avi, vid_sN_T2.avi and vid_sN_T3.avi: 11 files per subject, 616 total. This separation lets wearable research begin before acquiring the much larger video set. The dataset README specifies BVP at 64 Hz, EDA at 4 Hz and a 3-by-2 pre/post questionnaire matrix. Exact file names are preferred; if a name is mismatched, the audit accepts a fallback only when exactly one matching task file exists inside that same subject folder. Ambiguous candidates fail closed. The folder, not a filename prefix, defines the participant boundary.
 
 ## Run locally
 
 From the repository root:
 
-    python ml_model/ubfc_phys_research/audit_ubfc_phys.py "/path/to/extracted/UBFC-Phys" --json-out "/path/outside/repo/ubfc-phys-audit.json"
+    python ml_model/ubfc_phys_research/audit_ubfc_phys.py "/path/to/extracted/UBFC-Phys" --profile signals --json-out "/path/outside/repo/ubfc-phys-signals-audit.json"
 
-Add --fail-on-incomplete to return exit code 2 when any expected subject folder is incomplete. The JSON report contains aggregate counts only; it does not list participant IDs, dates, gender, signal values, videos or row-level labels. Do not commit the source archive or report.
+Use `--profile full` only after the video files are downloaded. Add --fail-on-incomplete to return exit code 2 when any expected subject folder is incomplete. The JSON report contains aggregate counts only; it does not list participant IDs, dates, gender, signal values, videos or row-level labels. Do not commit the source archive or report.
 
 ## Scientific and data-handling constraints
 
