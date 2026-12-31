@@ -1165,8 +1165,9 @@ def claim_telegram_invite_for_chat(
     invite_id: str,
     chat_id: str,
     now: datetime,
+    sender: dict | None = None,
 ) -> str:
-    """Atomically bind one invite and its Telegram chat to a single UID."""
+    """Atomically bind an invite, a Telegram chat and the active contact record."""
     invite_ref = telegram_user_collection(
         user_id, "telegram_emergency_invites"
     ).document(invite_id)
@@ -1174,15 +1175,21 @@ def claim_telegram_invite_for_chat(
     chat_link_ref = telegram_global_document(
         "telegram_chat_links", chat_document_id
     )
+    contact_ref = telegram_user_collection(
+        user_id, "telegram_emergency_contacts"
+    ).document(chat_document_id)
     transaction = FIRESTORE_CLIENT.transaction()
     now_text = iso(now)
+    sender = sender or {}
 
     @firestore.transactional
     def claim(transaction):
-        # Read both ownership records in one transaction so two distinct
-        # invitations cannot simultaneously claim the same Telegram chat.
+        # Read all records before writes. Revocation deletes/updates the
+        # invite and its contact/link; Firestore retries this transaction if
+        # a revoke overlaps with an in-flight /start.
         invite_snapshot = invite_ref.get(transaction=transaction)
         chat_link_snapshot = chat_link_ref.get(transaction=transaction)
+        contact_snapshot = contact_ref.get(transaction=transaction)
         if not invite_snapshot.exists:
             return "invalid"
         invite = invite_snapshot.to_dict() or {}
@@ -1208,6 +1215,26 @@ def claim_telegram_invite_for_chat(
         if existing_chat_id and existing_chat_id != chat_id:
             return "already_connected"
 
+        previous_contact = (
+            contact_snapshot.to_dict() or {}
+            if contact_snapshot.exists else {}
+        )
+        contact_data = {
+            "contact_id": chat_document_id,
+            "invite_id": invite_id,
+            "user_id": user_id,
+            "chat_id": chat_id,
+            "telegram_user_id": (
+                str(sender.get("id"))
+                if sender.get("id") is not None else None
+            ),
+            "username": str(sender.get("username") or "")[:64] or None,
+            "first_name": str(sender.get("first_name") or "")[:120] or None,
+            "created_at": previous_contact.get("created_at") or now_text,
+            "last_seen_at": now_text,
+            "active": True,
+        }
+
         if not existing_chat_id:
             transaction.set(
                 invite_ref,
@@ -1227,6 +1254,7 @@ def claim_telegram_invite_for_chat(
             },
             merge=True,
         )
+        transaction.set(contact_ref, contact_data)
         return "claimed"
 
     return claim(transaction)
@@ -7697,9 +7725,10 @@ def telegram_webhook(
                 invite_id,
                 chat_id_text,
                 now,
+                sender,
             )
             if invite_claim == "expired":
-                send_telegram_message(chat_id, "This NeuroSense invitation has expired. Ask the NeuroSense user to create a new Telegram link.")
+                send_telegram_message(chat_id, "This NeuroSense invitation has expired. Ask the NeuroSense user to create a new link.")
                 return {"ok": True}
             if invite_claim == "invalid":
                 send_telegram_message(chat_id, "This NeuroSense invitation is invalid or has been revoked. Ask the NeuroSense user for a new link.")
@@ -7711,18 +7740,8 @@ def telegram_webhook(
                 send_telegram_message(chat_id, "This Telegram account is already linked to another NeuroSense contact. Ask the owner to remove the previous link first.")
                 return {"ok": True}
 
-            chat_link_ref = telegram_global_document(
-                "telegram_chat_links", chat_document_id
-            )
-            existing_snapshot = chat_link_ref.get()
-            existing = existing_snapshot.to_dict() if existing_snapshot.exists else None
-            if existing and (
-                str(existing.get("invite_id")) != invite_id
-                or str(existing.get("user_id")) != owner_id
-            ):
-                send_telegram_message(chat_id, "This Telegram account is already linked to another NeuroSense contact. Ask the owner to remove the previous link first.")
-                return {"ok": True}
-
+            # The invite, global chat ownership link and active contact record
+            # were committed atomically. Build the SQLite mirror only now.
             contact_data = {
                 "contact_id": chat_document_id,
                 "invite_id": invite_id,
@@ -7734,26 +7753,10 @@ def telegram_webhook(
                 ),
                 "username": str(sender.get("username") or "")[:64] or None,
                 "first_name": str(sender.get("first_name") or "")[:120] or None,
-                "created_at": (
-                    (contact_snapshot.to_dict() or {}).get("created_at")
-                    if contact_snapshot.exists else now_text
-                ),
+                "created_at": now_text,
                 "last_seen_at": now_text,
                 "active": True,
             }
-            contact_ref.set(contact_data)
-            chat_link_ref.set({
-                "user_id": owner_id,
-                "invite_id": invite_id,
-                "contact_id": chat_document_id,
-                "active": True,
-            })
-        except Exception:
-            logger.exception("Could not persist Telegram /start connection in Firestore.")
-            raise HTTPException(
-                status_code=503,
-                detail="Telegram contact storage is temporarily unavailable. Telegram will retry this connection.",
-            )
 
         # Best-effort SQLite mirror for local development and older code paths.
         try:
