@@ -138,6 +138,15 @@ DEFAULT_MONITORING_INTERVAL_SECONDS = 600
 MIN_MONITORING_INTERVAL_SECONDS = 5
 MAX_MONITORING_INTERVAL_SECONDS = 86400
 MAX_SUMMARY_WINDOWS_PER_PASS = 24
+# Summary generation is intentionally polled at a bounded interval. A one-second
+# loop causes unnecessary SQLite/Firestore work on an otherwise idle service.
+try:
+    SUMMARY_SCHEDULER_INTERVAL_SECONDS = max(
+        15,
+        min(300, int(os.getenv("NEUROSENSE_SUMMARY_POLL_INTERVAL_SECONDS", "60"))),
+    )
+except ValueError:
+    SUMMARY_SCHEDULER_INTERVAL_SECONDS = 60
 MAX_READING_AGE_HOURS = 24
 MAX_FUTURE_CLOCK_SKEW_MINUTES = 5
 
@@ -3273,7 +3282,7 @@ async def summary_scheduler():
                 "Three-hour summary scheduler failed."
             )
 
-        await asyncio.sleep(1)
+        await asyncio.sleep(SUMMARY_SCHEDULER_INTERVAL_SECONDS)
 
 
 # ============================================================
@@ -3367,6 +3376,40 @@ def home():
         "project": "NeuroSense",
         "version": "3.0.0",
         "status": "online"
+    }
+
+
+@app.get("/livez")
+def liveness():
+    """Process-level liveness probe; does not depend on external services."""
+    return {"status": "alive"}
+
+
+@app.get("/readyz")
+def readiness():
+    """Readiness probe for traffic routing, separate from process liveness."""
+    try:
+        with db_connection() as db:
+            db.execute("SELECT 1")
+    except Exception as exc:
+        logger.warning("Readiness check failed: database unavailable: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"status": "not_ready", "database": "unavailable"},
+        ) from exc
+
+    if APP_ENV != "development" and FIREBASE_APP is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"status": "not_ready", "authentication": "not_configured"},
+        )
+
+    return {
+        "status": "ready",
+        "database": "healthy",
+        "authentication": (
+            "firebase" if FIREBASE_APP is not None else "development-demo"
+        ),
     }
 
 
