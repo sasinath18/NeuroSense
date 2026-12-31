@@ -178,12 +178,25 @@ def test_local_haptic_disabled_gate_keeps_motor_low_without_sleeping():
     assert motor.values == [0]
 
 
-def test_haptic_command_duration_is_clamped_to_100_through_3000_ms():
+def test_haptic_command_duration_is_clamped_to_100_through_3000_ms(tmp_path):
     import json
+    import os
 
     tree = _firmware_tree()
     calls = []
     pulses = []
+    namespace = {
+        "HAPTIC_ACK_QUEUE_PATH": str(tmp_path / "haptic-acks.json"),
+        "os": os,
+        "ujson": json,
+    }
+    for helper_name in (
+        "load_pending_haptic_acks",
+        "save_pending_haptic_acks",
+        "add_pending_haptic_ack",
+        "flush_pending_haptic_acks",
+    ):
+        _load_function(tree, helper_name, namespace)
 
     response_body = json.dumps({
         "commands": [
@@ -207,6 +220,9 @@ def test_haptic_command_duration_is_clamped_to_100_through_3000_ms():
             "http_request": fake_http_request,
             "ujson": json,
             "pulse_motor": pulses.append,
+            "HAPTIC_ACK_QUEUE_PATH": namespace["HAPTIC_ACK_QUEUE_PATH"],
+            "os": os,
+            **namespace,
         },
     )
 
@@ -218,12 +234,25 @@ def test_haptic_command_duration_is_clamped_to_100_through_3000_ms():
     assert calls[2][1] == "/api/devices/test/commands/long/ack"
 
 
-def test_server_haptic_commands_respect_local_disabled_gate():
+def test_server_haptic_commands_respect_local_disabled_gate(tmp_path):
     import json
+    import os
 
     tree = _firmware_tree()
     motor_values = []
     pulses = []
+    namespace = {
+        "HAPTIC_ACK_QUEUE_PATH": str(tmp_path / "haptic-acks.json"),
+        "os": os,
+        "ujson": json,
+    }
+    for helper_name in (
+        "load_pending_haptic_acks",
+        "save_pending_haptic_acks",
+        "add_pending_haptic_ack",
+        "flush_pending_haptic_acks",
+    ):
+        _load_function(tree, helper_name, namespace)
 
     response_body = json.dumps({
         "commands": [{"command_id": "ignored", "duration_ms": 500}]
@@ -246,6 +275,9 @@ def test_server_haptic_commands_respect_local_disabled_gate():
             "motor": type("FakeMotor", (), {
                 "value": staticmethod(motor_values.append)
             })(),
+            "HAPTIC_ACK_QUEUE_PATH": namespace["HAPTIC_ACK_QUEUE_PATH"],
+            "os": os,
+            **namespace,
         },
     )
 
@@ -785,3 +817,86 @@ def test_mpu6050_rejects_an_unexpected_who_am_i_chip_identity():
     MPU6050 = _load_class(tree, "MPU6050", {"time": FakeTime()})
     with pytest.raises(RuntimeError, match="Unexpected I2C identity"):
         MPU6050(WrongI2CDevice())
+
+
+def test_haptic_ack_journal_survives_failures_and_retries_on_next_poll(tmp_path):
+    import json
+    import os
+
+    tree = _firmware_tree()
+    queue_path = str(tmp_path / "haptic-acks.json")
+    namespace = {
+        "HAPTIC_ACK_QUEUE_PATH": queue_path,
+        "COMMAND_PATH": "/api/devices/test/commands",
+        "ujson": json,
+        "os": os,
+    }
+    load = _load_function(tree, "load_pending_haptic_acks", namespace)
+    _load_function(tree, "save_pending_haptic_acks", namespace)
+    add = _load_function(tree, "add_pending_haptic_ack", namespace)
+    flush = _load_function(tree, "flush_pending_haptic_acks", namespace)
+
+    add("command-123")
+    assert load() == ["command-123"]
+
+    responses = [503, 200]
+    calls = []
+    def fake_http_request(method, path, payload=None):
+        calls.append((method, path, payload))
+        return responses.pop(0), "ok"
+
+    namespace["http_request"] = fake_http_request
+    assert flush() == 0
+    assert load() == ["command-123"]
+
+    assert flush() == 1
+    assert load() == []
+    assert calls == [
+        ("POST", "/api/devices/test/commands/command-123/ack", {}),
+        ("POST", "/api/devices/test/commands/command-123/ack", {}),
+    ]
+
+
+def test_haptic_command_id_is_persisted_before_motor_pulse(tmp_path):
+    import json
+    import os
+
+    tree = _firmware_tree()
+    queue_path = str(tmp_path / "haptic-acks.json")
+    response_body = json.dumps({
+        "commands": [{"command_id": "persist-before-pulse", "duration_ms": 250}]
+    })
+    response = "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + response_body
+    events = []
+    def fake_http_request(method, path, payload=None):
+        events.append(("http", method, path))
+        return (200, response if method == "GET" else "ok")
+
+    def pulse(duration):
+        with open(queue_path, "r") as handle:
+            saved_ids = json.loads(handle.read())["command_ids"]
+        assert "persist-before-pulse" in saved_ids
+        events.append(("pulse", duration))
+
+    namespace = {
+        "HAPTIC_ACK_QUEUE_PATH": queue_path,
+        "COMMAND_PATH": "/api/devices/test/commands",
+        "DEVICE_TOKEN": "test-device-token",
+        "HAPTIC_ENABLED": True,
+        "ujson": json,
+        "os": os,
+        "http_request": fake_http_request,
+        "pulse_motor": pulse,
+    }
+    for helper_name in (
+        "load_pending_haptic_acks",
+        "save_pending_haptic_acks",
+        "add_pending_haptic_ack",
+        "flush_pending_haptic_acks",
+    ):
+        _load_function(tree, helper_name, namespace)
+    poll = _load_function(tree, "poll_and_process_haptic_commands", namespace)
+    poll()
+
+    assert ("pulse", 250) in events
+    assert json.loads(open(queue_path).read())["command_ids"] == []
