@@ -3027,3 +3027,90 @@ def test_recovery_comparison_includes_only_measured_stress_and_motion_values():
     assert comparison["heart_rate_bpm"]["change"] == -10.0
     assert comparison["acceleration_magnitude_g"]["before"] == 1.0
     assert comparison["gyroscope_magnitude_dps"]["after"] == 2.0
+
+
+def test_health_requires_firebase_auth_and_firestore_in_hosted_environment(
+    client,
+    monkeypatch,
+):
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIREBASE_APP", None)
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", None)
+    monkeypatch.setattr(
+        api,
+        "FIREBASE_WEB_CONFIG",
+        {
+            "apiKey": "",
+            "authDomain": "",
+            "projectId": "",
+            "appId": "",
+            "messagingSenderId": "",
+        },
+    )
+
+    response = client.get("/health")
+
+    assert response.status_code == 503
+    body = response.json()
+    assert body["status"] == "degraded"
+    assert body["database"] == "healthy"
+    assert body["critical_dependencies"] == {
+        "database": True,
+        "firebase_auth": False,
+        "firestore": False,
+    }
+    assert body["failed_dependencies"] == ["firebase_auth", "firestore"]
+
+
+def test_health_is_ready_in_hosted_environment_when_required_services_are_configured(
+    client,
+    monkeypatch,
+):
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIREBASE_APP", object())
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(
+        api,
+        "FIREBASE_WEB_CONFIG",
+        {
+            "apiKey": "public-test-key",
+            "authDomain": "test.example",
+            "projectId": "test-project",
+            "appId": "test-app",
+            "messagingSenderId": "123456",
+        },
+    )
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "healthy"
+    assert body["critical_dependencies"] == {
+        "database": True,
+        "firebase_auth": True,
+        "firestore": True,
+    }
+    assert body["failed_dependencies"] == []
+
+
+def test_health_returns_service_unavailable_when_local_database_is_down(
+    client,
+    monkeypatch,
+):
+    class UnavailableDatabase:
+        def __enter__(self):
+            raise OSError("simulated database outage")
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+    monkeypatch.setattr(api, "db_connection", UnavailableDatabase)
+    response = client.get("/health")
+
+    assert response.status_code == 503
+    body = response.json()
+    assert body["status"] == "degraded"
+    assert body["database"] == "unavailable"
+    assert body["critical_dependencies"]["database"] is False
+    assert "database" in body["failed_dependencies"]
