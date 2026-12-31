@@ -107,3 +107,17 @@ def test_grouped_evaluator_rejects_feature_order_that_differs_from_packaged_sche
     frame = frame[metadata + features]
     with pytest.raises(ValueError, match="feature names/order"):
         validate_frame(frame)
+
+
+
+def test_grouped_evaluator_reports_undefined_fold_auc_without_crashing():
+    frame = _frame(subjects=5, windows_per_subject=10)
+    for subject in range(5):
+        mask = frame["subject_id"].eq(f"S{subject:02d}")
+        label = int(subject >= 3)
+        frame.loc[mask, "target_stress"] = label
+        frame.loc[mask, "condition"] = "stress" if label else "baseline"
+
+    summary, _, folds, _ = evaluate_frame(frame)
+    assert summary["metrics"]["roc_auc"] >= 0.0
+    assert folds["roc_auc"].isna().all()

@@ -169,7 +169,10 @@ def evaluate_frame(frame: pd.DataFrame) -> tuple[dict[str, Any], pd.DataFrame, p
             "balanced_accuracy": float(balanced_accuracy_score(y_fold, predictions[test_idx])),
             "stress_f1": float(f1_score(y_fold, predictions[test_idx], zero_division=0)),
             "stress_recall": float(recall_score(y_fold, predictions[test_idx], zero_division=0)),
-            "roc_auc": float(roc_auc_score(y_fold, probabilities[test_idx])),
+            "roc_auc": (
+                float(roc_auc_score(y_fold, probabilities[test_idx]))
+                if len(np.unique(y_fold)) == 2 else None
+            ),
         })
 
     if (predictions < 0).any() or not np.isfinite(probabilities).all():
