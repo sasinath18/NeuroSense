@@ -3044,6 +3044,7 @@ def test_readiness_probe_reports_ready_in_development(client):
         "status": "ready",
         "database": "healthy",
         "authentication": "development-demo",
+        "durable_persistence": "local-only",
     }
 
 
@@ -3075,4 +3076,36 @@ def test_readiness_probe_reports_database_failure(client, monkeypatch):
     assert response.json()["detail"] == {
         "status": "not_ready",
         "database": "unavailable",
+    }
+
+
+
+def test_readiness_probe_fails_closed_without_durable_production_storage(
+    client, monkeypatch
+):
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIREBASE_APP", object())
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", None)
+
+    response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["persistence"] == "firestore_not_configured"
+
+
+def test_readiness_probe_accepts_fully_configured_production_services(
+    client, monkeypatch
+):
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIREBASE_APP", object())
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+
+    response = client.get("/readyz")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ready",
+        "database": "healthy",
+        "authentication": "firebase",
+        "durable_persistence": "firestore",
     }
