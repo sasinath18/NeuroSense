@@ -117,32 +117,35 @@ The EmoWork trainer is a separate face-derived feature experiment with a differe
 
 The application is deployed as a Docker-based Render web service from the repository's `main` branch. The configured health-check path is `/health`; the application also documents `/dashboard` and `/docs`.
 
-**Operational verification (2026-11-22):**
-- Render service `neurosense-app` is linked to `main`, uses the root Dockerfile and has `/health` configured.
-- The MPU6050 application/runtime release `ae96449d7092f7005f321bc0b6d9a2a9f44fae1b` is live. The MPU6050 dashboard/history-chart frontend release `548c37be092f6eaf0c56722ca8905418fec3fed5` reached Render `live` (deploy `dep-dc1gffbbc2fs73eaf8sg`). The subsequent `6f5e867d` commit adds chart tests only; it does not change runtime logic.
-- The live service's previous rollout was verified with application startup complete, Uvicorn bound to `0.0.0.0:10000`, and `GET /health 200 OK`.
-- GitHub Actions backend run `45037580590` completed successfully on `6f5e867d455d53636847ef5101939973d9437843`: ESP32 firmware/frontend syntax checks passed; browser-local Node tests **15 passed, 0 failed**; backend pytest **248 passed in 19.23s**; Firebase Firestore/Storage Rules Emulator passed.
-- Secret Scan run `45037580584` completed successfully on the same source commit. The conditional OpenFace Docker smoke job was skipped because its build inputs were unchanged.
-- Tests cover MPU6050 address and WHO_AM_I checks, signed six-axis conversion, absent-sensor fallback, motion-only uploads, API bounds, SQLite additive migration, model-feature isolation, dashboard states, and aligned monitoring chart series.
+**Operational verification (2026-12-31):**
+- Render service `neurosense-app` is linked to `main`, uses the root Dockerfile and checks `/health`.
+- Production commit `355debf70bf0fbfffb5e79e9dd9a36ecb359b58d` reached Render `live` at 2026-12-31 16:41 UTC. The instance logged Firebase Authentication/Firestore initialization, wearable stress-model loading, Telegram webhook configuration, production startup and two successful `GET /health 200 OK` probes.
+- GitHub Actions backend run `53001163344` completed successfully on the production commit: firmware and frontend syntax validation, frontend regression tests, backend pytest and Firebase Firestore/Storage Rules Emulator all passed. Secret Scan run `53001163380` also passed. The conditional OpenFace Docker smoke job was skipped because its build inputs were unchanged.
+- The production startup log reported AFFEC felt-valence and face-arousal artifacts as not configured. These are separate research features and are not required for the combined Wearable + Face Assist experience.
+- The current Render service has one web instance on the Free plan. Its ephemeral local filesystem is not a durable store; user history backup uses Firestore when configured.
 
-Automated CI/deployment checks do not replace acceptance on the physical board or signed-in browser. The MPU6050 firmware, API, persistence, dashboard card and monitoring charts are implemented and deployed, but sensor wiring/orientation/real-world readings still need bench validation. Google login/UID persistence, Telegram delivery, browser camera permission and user-facing flows have not been manually confirmed in this run. The ESP32 still needs the latest firmware flashed and private Wi-Fi/device-token/CA settings installed on the board. The temperature sensor remains disabled because its exact model/interface is not confirmed from the available hardware markings.
+Automated CI and a healthy deployment do not replace acceptance on the physical board or signed-in browser. Firebase Admin/Auth and Firestore initialization were observed at startup, but a real Google sign-in and cross-user privacy test still require a real owner account. Telegram webhook configuration was observed, but outbound delivery to an explicitly opted-in contact still needs an owner-controlled test. Camera permission, Face Assist and responsive dashboard flows need a manual browser check. The physical ESP32 still needs its current firmware flashed, private Wi-Fi/device-token secrets installed and certificate-verified HTTPS checked on the board.
 
 ## 8. Remaining acceptance checks
+
+The current software contracts and automated regression checks are in place. Physical sensor calibration, board flashing and owner-account manual acceptance remain outstanding. Use [the sensor integration acceptance protocol](SENSOR_INTEGRATION_ACCEPTANCE.md) as the bench and final sign-off checklist.
+
+
 
 The assistant-side software, firmware source, regression tests, security scan, Firebase emulator suite and current Render deployment have been completed and verified as described above. The following items require access to the physical prototype, owner-controlled accounts or a manual browser session.
 
 ### Physical ESP32 / hardware work (user-side)
-- Flash the latest `firmware/esp32_firmware.py` to the ESP32 and create the untracked `neurosense_secrets.py` from the example with the local Wi-Fi credentials and the one-time token generated by dashboard pairing.
+- Copy `firmware/neurosense_secrets.example.py` to the ESP32 as the private `neurosense_secrets.py`, fill Wi-Fi credentials and the one-time paired-device token locally, then flash the latest `firmware/esp32_firmware.py`. Do not commit or share the private file.
 - Install the matching Render CA bundle on the device and verify clock synchronization plus certificate-checked HTTPS on the actual MicroPython build.
 - Bench-test MAX30102 placement, PPG signal quality and repeatability; integrate and verify the temperature sensor only after its exact model/pinout is confirmed.
 - Wire the MPU6050 to the shared I2C bus (SDA GPIO21, SCL GPIO22, common GND and a module-compatible supply), flash the latest firmware, confirm the detected address and WHO_AM_I check, then verify six-axis readings. Motion values are telemetry only and are not part of stress prediction.
 - Verify the 5 V vibration motor through the correct MOSFET/driver and power path. Never connect the motor directly to an ESP32 GPIO. Confirm motor-off behaviour at reset, loss of Wi-Fi and device shutdown.
-- GSR is a required primary sensor, but current firmware acquisition remains disabled pending confirmation of the physical module/electrode wiring, ADC circuit and calibration. Do not report raw ADC counts as calibrated conductance.
+- GSR is a required primary sensor. Firmware supports a private `GSR_SENSOR_ENABLED = True` switch and median-of-five raw ADC sampling, but the switch must remain false until the exact module/electrode wiring, ADC-safe output voltage and calibration are verified. Raw counts are not microsiemens and are excluded from stress inference. Follow `docs/SENSOR_INTEGRATION_ACCEPTANCE.md`.
 
 ### Owner-account and manual acceptance (user-side)
 - Verify Google Sign-In with the intended Firebase Web App and Admin service account; confirm private readings/history persist only under the signed-in user's UID.
 - Verify Telegram delivery only with a real bot token and an explicitly opted-in test contact. Do not treat the feature as an emergency-response service.
-- Run the browser checklist in `docs/FACESCAN_MANUAL_QA.md` for camera permission, 120-second scan, stop controls, unavailable stress state and local processing.
+- Run the browser checklist in `docs/FACESCAN_MANUAL_QA.md` for wearable-connected Face Assist, camera permission, 120-second blink tracking, stop controls and local processing.
 - Manually exercise the two user-facing modes (Wearable only and combined Wearable + Face), saved monitor history, breathing timer, music queue/playback, and mobile/responsive navigation in a signed-in browser.
 
 ### Deferred face-only stress estimate
