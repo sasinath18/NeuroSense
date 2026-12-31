@@ -3027,3 +3027,52 @@ def test_recovery_comparison_includes_only_measured_stress_and_motion_values():
     assert comparison["heart_rate_bpm"]["change"] == -10.0
     assert comparison["acceleration_magnitude_g"]["before"] == 1.0
     assert comparison["gyroscope_magnitude_dps"]["after"] == 2.0
+
+
+def test_liveness_probe_does_not_depend_on_database(client):
+    response = client.get("/livez")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "alive"}
+
+
+def test_readiness_probe_reports_ready_in_development(client):
+    response = client.get("/readyz")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ready",
+        "database": "healthy",
+        "authentication": "development-demo",
+    }
+
+
+def test_readiness_probe_fails_closed_in_production_without_firebase(
+    client, monkeypatch
+):
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIREBASE_APP", None)
+
+    response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["authentication"] == "not_configured"
+
+
+def test_readiness_probe_reports_database_failure(client, monkeypatch):
+    from contextlib import contextmanager
+
+    @contextmanager
+    def unavailable_database():
+        raise RuntimeError("database unavailable")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(api, "db_connection", unavailable_database)
+
+    response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == {
+        "status": "not_ready",
+        "database": "unavailable",
+    }
