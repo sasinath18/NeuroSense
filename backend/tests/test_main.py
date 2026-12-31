@@ -5114,3 +5114,45 @@ def test_older_firestore_failure_cannot_replace_newer_document_outbox_snapshot(c
     assert row is not None
     assert api.json.loads(row["payload_json"]) == newer_payload
     assert row["created_at"] == new_request_at
+
+
+def test_paired_device_persists_reported_gsr_and_temperature(client):
+    """The paired-device API must persist sensor channels when real values arrive."""
+    user_id = "neurosense-gsr-temperature-device-user"
+    device_id = "neurosense-gsr-temperature-device"
+    paired = pair_test_device(client, user_id, device_id)
+
+    response = client.post(
+        f"/api/devices/{device_id}/readings",
+        json={
+            "heart_rate_bpm": 76,
+            "hrv_ms": 35,
+            "gsr_raw": 1842,
+            "skin_temperature_c": 33.4,
+            "ibi_ms": [800, 835, 800],
+            "signal_quality": "moderate",
+            "source": "wearable",
+        },
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+
+    assert response.status_code == 201, response.text
+    reading = response.json()["reading"]
+    assert reading["gsr_raw"] == 1842
+    assert reading["skin_temperature_c"] == 33.4
+
+    latest = client.get(
+        "/api/sensors/latest",
+        headers={"X-Demo-User": user_id},
+    )
+    assert latest.status_code == 200
+    assert latest.json()["data"]["gsr_raw"] == 1842
+    assert latest.json()["data"]["skin_temperature_c"] == 33.4
+
+    history = client.get(
+        "/api/sensors/history?limit=10",
+        headers={"X-Demo-User": user_id},
+    )
+    assert history.status_code == 200
+    assert history.json()["readings"][0]["gsr_raw"] == 1842
+    assert history.json()["readings"][0]["skin_temperature_c"] == 33.4
