@@ -3,7 +3,7 @@ import csv
 import tempfile
 import unittest
 from pathlib import Path
-from ml_model.ubfc_phys_research.audit_ubfc_phys import audit_dataset, sample_count
+from ml_model.ubfc_phys_research.audit_ubfc_phys import audit_dataset, questionnaire_is_3x2, sample_count
 
 
 def write_csv(path: Path, rows):
@@ -69,6 +69,14 @@ class AuditTests(unittest.TestCase):
             self.assertEqual(sample_count(path), 3)
             write_csv(path, [[1, 2, 3, 4]])
             self.assertEqual(sample_count(path), 4)
+
+    def test_questionnaire_must_be_three_rows_by_two_columns(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "questionnaire.csv"
+            write_csv(path, [[1, 2, 3], [4, 5, 6]])
+            self.assertFalse(questionnaire_is_3x2(path))
+            write_csv(path, [[1, 2], [3, 4], [5, 6]])
+            self.assertTrue(questionnaire_is_3x2(path))
 
     def test_bad_root_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
