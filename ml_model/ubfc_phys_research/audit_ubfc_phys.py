@@ -1,0 +1,150 @@
+"""Metadata-only local inventory audit for the UBFC-Phys research dataset."""
+from __future__ import annotations
+import argparse, csv, json, math, re, statistics
+from pathlib import Path
+
+TASKS = {"T1": "rest", "T2": "speech", "T3": "arithmetic"}
+ASSETS = ("video", "bvp", "eda", "info", "questionnaire")
+RATES = {"bvp": 64, "eda": 4}
+
+
+def numeric_rows(path: Path) -> list[list[float]]:
+    rows = []
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.reader(stream):
+            cells = [cell.strip() for cell in row if cell.strip()]
+            if not cells:
+                continue
+            try:
+                values = [float(cell) for cell in cells]
+            except ValueError:  # Ignore a header or non-numeric metadata row.
+                continue
+            if all(math.isfinite(value) for value in values):
+                rows.append(values)
+    return rows
+
+
+def sample_count(path: Path) -> int:
+    """Count multi-row CSV records, or numeric values in a one-row vector."""
+    rows = numeric_rows(path)
+    return (len(rows[0]) if len(rows) == 1 else len(rows)) if rows else 0
+
+
+def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
+    root = Path(root).expanduser().resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"Dataset root is not a directory: {root}")
+    if expected_subjects < 1:
+        raise ValueError("expected_subjects must be at least 1")
+
+    present = dict.fromkeys(ASSETS, 0)
+    missing = dict.fromkeys(ASSETS, 0)
+    samples = {"bvp": [], "eda": []}
+    scenarios = {"test": 0, "ctrl": 0, "unknown": 0}
+    complete = discovered = valid_questionnaires = 0
+
+    for number in range(1, expected_subjects + 1):
+        folder = root / f"s{number}"
+        if not folder.is_dir():
+            for kind in ASSETS:
+                missing[kind] += 3 if kind in {"video", "bvp", "eda"} else 1
+            scenarios["unknown"] += 1
+            continue
+        discovered += 1
+        ok = True
+        info = folder / f"info_s{number}.txt"
+        if info.is_file() and info.stat().st_size:
+            present["info"] += 1
+            metadata = info.read_text(encoding="utf-8", errors="replace").lower()
+            test, ctrl = bool(re.search(r"\btest\b", metadata)), bool(re.search(r"\bctrl\b", metadata))
+            scenarios["test" if test else "ctrl" if ctrl else "unknown"] += 1
+        else:
+            missing["info"] += 1; scenarios["unknown"] += 1; ok = False
+
+        questionnaire = folder / f"selfReportedAnx_s{number}.csv"
+        if questionnaire.is_file() and questionnaire.stat().st_size:
+            present["questionnaire"] += 1
+            if sum(map(len, numeric_rows(questionnaire))) == 6:
+                valid_questionnaires += 1
+            else:
+                missing["questionnaire"] += 1; ok = False
+        else:
+            missing["questionnaire"] += 1; ok = False
+
+        for task in TASKS:
+            video = folder / f"vid_s{number}_{task}.avi"
+            if video.is_file() and video.stat().st_size:
+                present["video"] += 1
+            else:
+                missing["video"] += 1; ok = False
+            for kind in ("bvp", "eda"):
+                signal = folder / f"{kind}_s{number}_{task}.csv"
+                count = sample_count(signal) if signal.is_file() and signal.stat().st_size else 0
+                if count:
+                    present[kind] += 1; samples[kind].append(count)
+                else:
+                    missing[kind] += 1; ok = False
+        complete += int(ok)
+
+    required = {"video": 3, "bvp": 3, "eda": 3, "info": 1, "questionnaire": 1}
+    expected = {key: value * expected_subjects for key, value in required.items()}
+    summaries = {}
+    for kind, values in samples.items():
+        summaries[kind] = {
+            "files_with_numeric_samples": len(values),
+            "min_samples": min(values) if values else None,
+            "median_samples": float(statistics.median(values)) if values else None,
+            "max_samples": max(values) if values else None,
+            "nominal_rate_hz": RATES[kind],
+            "nominal_samples_for_180s": RATES[kind] * 180,
+            "note": "reference only; confirm actual CSV schema, timestamps and clip duration before alignment",
+        }
+
+    warnings = [
+        "T1/rest, T2/speech and T3/arithmetic are protocol-phase proxies, not continuous self-reported stress labels.",
+        "The pre/post CSAI questionnaire is participant-level; do not copy scores onto every signal window as instantaneous labels.",
+        "The README lists video, BVP, EDA, info and questionnaire files. Do not assume raw temperature or accelerometer files are included.",
+        "This checks file inventory and numeric structure only; it does not verify signal quality, video/wrist synchronization, license rights or model validity.",
+        "Keep source videos, participant signals, labels and row-level outputs local. Do not commit or upload participant data to GitHub/Render.",
+    ]
+    if complete != expected_subjects:
+        warnings.insert(0, "One or more expected subject folders are incomplete or contain missing/empty/malformed assets.")
+    return {
+        "dataset": "UBFC-Phys", "audit_type": "local_structural_metadata_only",
+        "expected_subjects": expected_subjects, "discovered_subject_directories": discovered,
+        "complete_subjects": complete, "completeness_percent": round(100 * complete / expected_subjects, 2),
+        "required_files_per_subject": required, "expected_files_by_type": expected,
+        "present_nonempty_files_by_type": present, "missing_empty_or_malformed_files_by_type": missing,
+        "expected_file_total": sum(expected.values()), "present_nonempty_file_total": sum(present.values()),
+        "valid_3x2_questionnaire_count": valid_questionnaires, "aggregate_protocol_scenario_counts": scenarios,
+        "task_protocol": TASKS, "signal_sample_summaries": summaries,
+        "label_semantics": {
+            "phase_proxy_only": "T1=rest; T2=speech; T3=arithmetic; task phase is not continuous ground truth",
+            "questionnaire": "pre/post cognitive anxiety, somatic anxiety, self-confidence; participant-level only",
+            "scenario": "test/ctrl is protocol metadata, not a prediction feature",
+        },
+        "participant_level_rows_in_report": False, "downloads_performed": False, "warnings": warnings,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dataset_root", type=Path, help="Extracted folder containing s1 through s56")
+    parser.add_argument("--expected-subjects", type=int, default=56)
+    parser.add_argument("--json-out", type=Path, help="Optional aggregate report path outside the repository")
+    parser.add_argument("--fail-on-incomplete", action="store_true")
+    args = parser.parse_args()
+    try:
+        report = audit_dataset(args.dataset_root, args.expected_subjects)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        parser.error(str(exc))
+    rendered = json.dumps(report, indent=2, sort_keys=True)
+    print(rendered)
+    if args.json_out:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(rendered + "\n", encoding="utf-8")
+    return 2 if args.fail_on_incomplete and report["complete_subjects"] != report["expected_subjects"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
