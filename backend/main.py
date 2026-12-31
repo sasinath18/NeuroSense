@@ -4306,10 +4306,22 @@ def readiness():
         "status": "ready",
         "database": "healthy",
         "authentication": (
-            "firebase" if FIREBASE_APP is not None else "development-demo"
+            "firebase_admin_configured"
+            if FIREBASE_APP is not None else "development_demo"
         ),
-        "durable_persistence": (
-            "firestore" if FIRESTORE_CLIENT is not None else "local-only"
+        "web_authentication": (
+            "configured" if firebase_web_configured() else "not_configured"
+        ),
+        "firestore_client": (
+            "configured" if FIRESTORE_CLIENT is not None else "not_configured"
+        ),
+        "persistence_mode": (
+            "sqlite_with_firestore_backup"
+            if FIRESTORE_CLIENT is not None else "local_sqlite_only"
+        ),
+        "note": (
+            "Configuration presence only; this probe does not verify remote "
+            "Firestore connectivity or restart-proof local outbox storage."
         ),
     }
 
