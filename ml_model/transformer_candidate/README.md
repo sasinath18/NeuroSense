@@ -36,7 +36,7 @@ With seed 42, the compact one-layer encoder (16-dimensional representation, 2 at
 | Logistic Regression | **91.57%** | **86.82%** | **97.79%** | **90.16%** |
 | Random Forest | 80.77% | 74.76% | 89.98% | 83.48% |
 
-The Transformer did **not** beat Logistic Regression in this experiment. Keep it as a learning/research candidate; do not replace the stronger baseline based on model novelty. Metrics are WESAD sequence-level LOSO results, not live NeuroSense hardware or clinical validation. Per-participant results vary materially; inspect the committed report before drawing conclusions.
+The Transformer did **not** beat Logistic Regression in this experiment. Keep it as a learning/research candidate; do not replace the stronger baseline based on model novelty. Metrics are WESAD sequence-level LOSO results, not live NeuroSense hardware or clinical validation. Per-participant results vary materially; inspect the generated report before drawing conclusions.
 
 ## Inference contract and restrictions
 
