@@ -825,11 +825,14 @@ def test_haptic_ack_journal_survives_failures_and_retries_on_next_poll(tmp_path)
     add("command-123")
     assert load() == ["command-123"]
 
-    responses = [503, 200]
+    responses = [
+        (503, "service unavailable"),
+        (200, "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + json.dumps({"cloud_sync": "synced"})),
+    ]
     calls = []
     def fake_http_request(method, path, payload=None):
         calls.append((method, path, payload))
-        return responses.pop(0), "ok"
+        return responses.pop(0)
 
     namespace["http_request"] = fake_http_request
     assert flush() == 0
@@ -915,14 +918,17 @@ def test_duplicate_haptic_delivery_retries_ack_without_a_second_motor_pulse(tmp_
         "commands": [{"command_id": "already-pulsed", "duration_ms": 300}]
     })
     response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + response_body
-    statuses = [503, 200]
+    statuses = [
+        (503, "service unavailable"),
+        (200, "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + json.dumps({"cloud_sync": "synced"})),
+    ]
     calls = []
 
     def fake_http_request(method, path, payload=None):
         calls.append((method, path))
         if method == "GET":
             return 200, response
-        return statuses.pop(0), "ok"
+        return statuses.pop(0)
 
     namespace.update({
         "http_request": fake_http_request,
@@ -937,4 +943,43 @@ def test_duplicate_haptic_delivery_retries_ack_without_a_second_motor_pulse(tmp_
         ("GET", "/api/devices/test/commands"),
         ("POST", "/api/devices/test/commands/already-pulsed/ack"),
     ]
+    assert namespace["load_pending_haptic_acks"]() == []
+
+
+def test_haptic_ack_journal_is_retained_until_cloud_sync_is_confirmed(tmp_path):
+    import json
+    import os
+
+    tree = _firmware_tree()
+    queue_path = str(tmp_path / "haptic-acks.json")
+    namespace = {
+        "HAPTIC_ACK_QUEUE_PATH": queue_path,
+        "COMMAND_PATH": "/api/devices/test/commands",
+        "ujson": json,
+        "os": os,
+    }
+    for helper_name in (
+        "load_pending_haptic_acks",
+        "save_pending_haptic_acks",
+        "add_pending_haptic_ack",
+        "flush_pending_haptic_acks",
+    ):
+        _load_function(tree, helper_name, namespace)
+    namespace["add_pending_haptic_ack"]("cloud-not-yet-synced")
+    replies = [
+        (200, "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + json.dumps({"cloud_sync": "failed"})),
+        (200, "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + json.dumps({"cloud_sync": "synced"})),
+    ]
+    namespace["COMMAND_PATH"] = "/api/devices/test/commands"
+
+    def fake_http_request(method, path, payload=None):
+        assert method == "POST"
+        return replies.pop(0)
+
+    namespace["http_request"] = fake_http_request
+    flush = namespace["flush_pending_haptic_acks"]
+
+    assert flush() == 0
+    assert namespace["load_pending_haptic_acks"]() == ["cloud-not-yet-synced"]
+    assert flush() == 1
     assert namespace["load_pending_haptic_acks"]() == []
