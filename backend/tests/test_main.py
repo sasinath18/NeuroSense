@@ -4186,8 +4186,14 @@ def test_readiness_probe_accepts_fully_configured_production_services(
     assert response.json() == {
         "status": "ready",
         "database": "healthy",
-        "authentication": "firebase",
-        "durable_persistence": "firestore",
+        "authentication": "firebase_admin_configured",
+        "web_authentication": "configured",
+        "firestore_client": "configured",
+        "persistence_mode": "sqlite_with_firestore_backup",
+        "note": (
+            "Configuration presence only; this probe does not verify remote "
+            "Firestore connectivity or restart-proof local outbox storage."
+        ),
     }
 
 
