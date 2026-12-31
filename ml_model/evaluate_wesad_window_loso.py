@@ -106,7 +106,6 @@ def validate(frame: pd.DataFrame):
         raise ValueError(f"Missing metadata columns: {missing}")
     if frame["subject_id"].isna().any():
         raise ValueError("Missing subject_id; participant-held-out validation cannot proceed.")
-    frame = frame.copy()
     groups = frame["subject_id"].astype(str).str.strip()
     if groups.eq("").any() or groups.nunique() < 4:
         raise ValueError("At least four non-empty participant IDs are required.")

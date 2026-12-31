@@ -55,3 +55,14 @@ def test_loso_validator_rejects_incorrect_feature_names_or_order():
     frame = frame.rename(columns={FEATURE_COLUMNS[0]: "unexpected_feature"})
     with pytest.raises(ValueError, match="feature names/order"):
         validate(frame)
+
+
+
+def test_loso_validator_normalizes_numeric_features_on_the_frame_used_by_run():
+    frame = _frame()
+    feature = FEATURE_COLUMNS[0]
+    frame.loc[0, feature] = "not-a-number"
+
+    validate(frame)
+
+    assert pd.isna(frame.loc[0, feature])
