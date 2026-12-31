@@ -3734,7 +3734,10 @@ def test_telegram_contact_limit_does_not_consume_invitation_or_claim_chat(monkey
     monkeypatch.setattr(
         api,
         "telegram_firestore_documents",
-        lambda collection: collection.stream(),
+        lambda _collection: [
+            {"active": True, "user_id": user_id}
+            for _ in range(api.TELEGRAM_MAX_CONTACTS)
+        ],
     )
     monkeypatch.setattr(
         api,
