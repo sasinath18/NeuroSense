@@ -110,9 +110,11 @@ The EmoWork trainer is a separate face-derived feature experiment with a differe
 
 - Google Sign-In uses Firebase Authentication when the Firebase Web App configuration is supplied.
 - Protected API routes verify Firebase ID tokens server-side.
-- The Firebase Admin SDK accesses Firestore. Browser-side Firestore rules are intentionally deny-all; do not add direct client access without an architecture and security review.
-- User-owned readings, blink summaries, recovery records, music metadata and contact settings are scoped by the authenticated Firebase UID.
-- Render's local filesystem (including `/tmp`) is ephemeral. Configure a suitable durable store before relying on local files for long-term music or other persistent user uploads.
+- The Firebase Admin SDK accesses Cloud Firestore. Browser-side Firestore rules are intentionally deny-all; do not add direct client access without an architecture and security review.
+- Firestore is the durable production store for user-owned readings, blink summaries, recovery records, music metadata, settings, device metadata and alert/contact state. User documents are scoped by the authenticated Firebase UID.
+- Production write endpoints acknowledge a user-data mutation only after the corresponding Firestore write succeeds. If Firestore is unavailable or a write cannot be confirmed, the API returns HTTP 503; a queued local retry must not be represented as a durable save.
+- SQLite under Render's `/tmp` is a local cache and retry buffer, not the production source of truth. It is ephemeral and pending unsynced outbox rows can disappear on restart or redeploy.
+- The `/readyz` health check verifies remote Firestore reachability in addition to local SQLite and authentication configuration. It does not prove that every user workflow has passed manual acceptance.
 - Firebase Storage requires checking the Firebase project's current billing eligibility and plan before enabling it.
 - Keep Firebase service-account JSON, Telegram bot tokens, device tokens, Wi-Fi credentials, `.env` files and private firmware secrets out of Git and chat. Store server secrets in Render's secret environment and device secrets only on the device.
 
