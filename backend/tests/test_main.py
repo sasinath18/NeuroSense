@@ -841,8 +841,9 @@ def test_device_reading_requires_valid_x_device_token(client):
     assert status_response.json()["connected"] is True
 
 
-def test_device_reading_accepts_optional_gsr_and_temperature_as_null(client):
-    """The current BOM can upload PPG/IBI while optional sensors are absent."""
+def test_device_reading_preserves_partial_sample_when_gsr_acquisition_fails(client):
+    """A transient GSR acquisition failure is represented as null, not fabricated."""
+
     user_id = "neurosense-no-gsr-device-user"
     device_id = "neurosense-no-gsr-device"
     paired = pair_test_device(client, user_id, device_id)
