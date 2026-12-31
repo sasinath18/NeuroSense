@@ -852,7 +852,7 @@ def test_haptic_command_id_is_persisted_before_motor_pulse(tmp_path):
     response_body = json.dumps({
         "commands": [{"command_id": "persist-before-pulse", "duration_ms": 250}]
     })
-    response = "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + response_body
+    response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + response_body
     events = []
     def fake_http_request(method, path, payload=None):
         events.append(("http", method, path))
@@ -914,7 +914,7 @@ def test_duplicate_haptic_delivery_retries_ack_without_a_second_motor_pulse(tmp_
     response_body = json.dumps({
         "commands": [{"command_id": "already-pulsed", "duration_ms": 300}]
     })
-    response = "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + response_body
+    response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + response_body
     statuses = [503, 200]
     calls = []
 
