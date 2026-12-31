@@ -643,6 +643,7 @@ def test_failed_recovery_session_firestore_backup_is_retried_and_cleared(client,
     started = now - timedelta(minutes=2)
     completed = now - timedelta(minutes=1)
 
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
     monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
     response = client.post(
         "/api/recovery/sessions",
@@ -709,6 +710,7 @@ def test_recovery_session_firestore_outbox_retains_failed_retry(client, monkeypa
     assert response.status_code == 201
     session_id = response.json()["session"]["session_id"]
 
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
     monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
     api.enqueue_recovery_session_firestore_sync(
         user_id, session_id, response.json()["session"]
@@ -1214,6 +1216,7 @@ def test_failed_baseline_firestore_backup_is_retried_and_cleared(client, monkeyp
     """A calibrated baseline remains durable locally and retries cloud backup."""
     user_id = "neurosense-baseline-cloud-retry"
     add_ten_wearable_readings(client, user_id)
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
     monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
 
     calibrated = client.post(
@@ -1265,6 +1268,7 @@ def test_baseline_cloud_retry_retains_failure_and_increments_attempts(client, mo
         "skin_temperature_c": 33.0,
     }
     api.enqueue_baseline_firestore_sync(user_id, payload)
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
     monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
 
     assert api.retry_baseline_firestore_outbox() == 0
@@ -3478,3 +3482,73 @@ def test_readiness_probe_accepts_fully_configured_production_services(
         "authentication": "firebase",
         "durable_persistence": "firestore",
     }
+
+
+
+def test_haptic_command_firestore_outbox_tracks_latest_acknowledged_state(client, monkeypatch):
+    """A failed cloud backup must retry the latest command state, not stale pending data."""
+    user_id = "neurosense-haptic-cloud-retry-user"
+    device_id = "neurosense-haptic-cloud-retry-device"
+    paired = pair_test_device(client, user_id, device_id)
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "firestore_read_collection", lambda *args, **kwargs: [])
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+
+    enabled = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers={"X-Demo-User": user_id},
+    )
+    assert enabled.status_code == 200
+
+    created = client.post(
+        "/api/haptic/commands",
+        json={"device_id": device_id, "duration_ms": 400},
+        headers={"X-Demo-User": user_id},
+    )
+    assert created.status_code == 201
+    command_id = created.json()["command_id"]
+
+    polled = client.get(
+        f"/api/devices/{device_id}/commands",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert polled.status_code == 200
+    assert any(item["command_id"] == command_id for item in polled.json()["commands"])
+
+    acknowledged = client.post(
+        f"/api/devices/{device_id}/commands/{command_id}/ack",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert acknowledged.status_code == 200
+
+    with api.db_connection() as db:
+        queued = db.execute(
+            """
+            SELECT payload_json, attempts
+            FROM haptic_command_firestore_outbox
+            WHERE command_id = ? AND user_id = ?
+            """,
+            (command_id, user_id),
+        ).fetchone()
+    assert queued is not None
+    assert api.json.loads(queued["payload_json"])["command_status"] == "acknowledged"
+
+    writes = []
+    def successful_write(path, document_id, payload):
+        writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    assert api.retry_haptic_command_firestore_outbox() == 1
+    assert writes[-1][0] == ("users", user_id, "haptic_commands")
+    assert writes[-1][1] == command_id
+    assert writes[-1][2]["command_status"] == "acknowledged"
+
+    with api.db_connection() as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) AS total FROM haptic_command_firestore_outbox WHERE command_id = ?",
+            (command_id,),
+        ).fetchone()["total"]
+    assert remaining == 0
