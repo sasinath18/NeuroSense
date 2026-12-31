@@ -156,9 +156,9 @@ unless the product architecture is deliberately changed and the rules are review
 - The current Render free service uses SQLite and local music storage under `/tmp`; this filesystem is ephemeral. Firestore stores user-scoped cloud backups and the backend retries transient write failures through SQLite outboxes while the local database survives. An outbox cannot survive loss of the ephemeral filesystem before retry. Restart-proof persistence still requires an approved durable database or persistent disk; no paid resource is provisioned automatically.
 - Telegram alerts require a configured bot token and a contact who explicitly accepts an invitation. The backend validates the Telegram webhook secret, transactionally binds the invite, global chat link and active contact record together, prevents one invite or chat from being reused by another account, records the emergency-alert cooldown transactionally in Firestore and supports `/stop`. Same-chat retries are idempotent; revocation conflicts with an in-flight invite claim rather than leaving a newly-created contact behind. These paths are covered by automated tests; actual Telegram delivery still requires a live bot and opted-in contact. This is a wellness check-in feature, not an emergency-response service.
 
-## Optional face-only stress model deployment
+## Face-derived auxiliary model (Combined Wearable + Face only)
 
-The dedicated MediaPipe face-stress model is separate from the wearable model and from the AFFEC felt-valence/arousal experiments. It stays unavailable unless the training artifact, complete participant-held-out evaluation and private independent-validation report match the runtime feature contract.
+The dedicated MediaPipe face-stress model is a separate modality-specific research candidate from the wearable model and the AFFEC felt-valence/arousal experiments. It may contribute only as an auxiliary camera feature inside the Combined Wearable + Face monitoring flow; wearable sensors remain the primary source of the stress score. It must never be exposed as a standalone Face-only monitoring mode or face-only user-facing stress score. It stays unavailable unless the training artifact, complete participant-held-out evaluation and private independent-validation report match the runtime feature contract.
 
 After an authorised EmpathicSchool training run, complete browser/offline feature-parity testing, independent-user validation and probability calibration. Only a maintainer who has reviewed the evidence should mark all three validation gates as `passed` in the private `face_stress_validation.json`. Its `artifact_sha256` must be the SHA-256 of the exact `face_stress_model.joblib` artifact.
 
@@ -174,17 +174,17 @@ Upload that ZIP to a maintainer-controlled Google Drive location and create a Vi
 
 - `NEUROSENSE_FACE_STRESS_BUNDLE_URL`: HTTPS Google Drive Viewer link for the ZIP.
 - `NEUROSENSE_FACE_STRESS_BUNDLE_SHA256`: exact SHA-256 printed by the packaging command.
-- `NEUROSENSE_FACE_STRESS_ENABLED`: leave `false` until the separate demo/acceptance approval.
+- `NEUROSENSE_FACE_STRESS_ENABLED`: leave `false` until the combined Wearable + Face auxiliary-model validation and acceptance have been independently approved.
 
 At startup, the backend downloads the bundle only from HTTPS Google Drive hosts, verifies the pinned SHA-256, and extracts only the three allow-listed files within size limits. Extra ZIP entries, traversal paths, missing files and checksum mismatches fail closed. The validation JSON must still match the extracted model artifact hash, and the backend independently rechecks LOSO coverage and the three gates.
 
 A Drive Viewer link is link-accessible, not private access control. Use a maintainer-controlled folder and rotate/remove the link when it is no longer needed. SHA-256 protects artifact integrity against unexpected file changes; it does not prove the identity of whoever published the file. Only package and deploy a model artifact produced by a trusted maintainer, because loading a joblib/pickle artifact executes trusted serialized Python objects.
 
-The feature remains disabled by default. Do not enable it for a demonstration simply because a model file exists or the trainer completed; all validation gates and the exact installed artifact must be independently approved first.
+The feature remains disabled by default. Do not enable it for a demonstration simply because a model file exists or the trainer completed; all validation gates and the exact installed artifact must be independently approved first. If it is ever enabled, face-derived output may only be consumed as an auxiliary contribution within Combined Wearable + Face mode. Wearable signals remain primary, and no standalone Face-only mode or separate face-only stress score is permitted.
 
 ## Face Scan manual QA
 
-Use the [Face Scan Manual QA Checklist](docs/FACESCAN_MANUAL_QA.md) to verify camera permission, the 120-second browser-local scan, blink tracking, the model-pending stress state and stop/privacy behaviour before a prototype demonstration.
+Use the [Face Scan Manual QA Checklist](docs/FACESCAN_MANUAL_QA.md) to verify camera permission, the 120-second browser-local scan inside Combined Wearable + Face mode, blink tracking, wearable-primary stress display, the auxiliary face-model-pending state and stop/privacy behaviour before a prototype demonstration.
 
 ## Local development
 

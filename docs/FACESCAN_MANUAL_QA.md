@@ -1,6 +1,6 @@
 # Face Scan Manual QA Checklist
 
-Use this checklist to verify the camera-only Face Scan in a supported desktop browser before the college prototype demonstration.
+Use this checklist to verify Face Scan as an auxiliary feature inside the Combined Wearable + Face experience in a supported desktop browser before the college prototype demonstration.
 
 ## Preconditions
 
@@ -8,11 +8,11 @@ Use this checklist to verify the camera-only Face Scan in a supported desktop br
 - Sign in with the test account used for the prototype.
 - Allow camera access when prompted.
 - Use a well-lit room, face the light source and keep the camera near eye level.
-- No ESP32 or wearable sensor needs to be connected for this camera-only test.
+- Confirm the dashboard presents Face Scan only inside Combined Wearable + Face mode. The wearable remains the primary stress signal; the camera supplies supplementary blink/rPPG measurements.
 
 ## Camera and preview
 
-- [ ] Open **Face Scan** from the dashboard navigation.
+- [ ] Open **Wearable + Face** from the dashboard navigation and confirm there is no standalone Face-only monitoring mode.
 - [ ] Select **Start Camera** and confirm the browser camera permission prompt.
 - [ ] Confirm the live preview appears and the page reports face landmarks detected.
 - [ ] Move slightly out of frame and return; confirm face tracking resumes when the face is visible.
@@ -31,10 +31,10 @@ Use this checklist to verify the camera-only Face Scan in a supported desktop br
 
 ## Stress-result and research-model guardrails
 
-- [ ] Confirm the result grid shows **Face stress estimate — Not available** while the dedicated face-stress model is not trained and validated.
+- [ ] Confirm the combined view keeps the wearable stress score as primary and shows the face-derived stress contribution as **Not available** while the auxiliary model is not trained and validated.
 - [ ] Confirm the page explains that blink rate and pulse alone are not used as a stress score.
 - [ ] Confirm the optional AFFEC experiment is labelled **felt valence, not stress** and remains disabled while its validation gates are incomplete.
-- [ ] Do not treat the wearable stress score, AFFEC felt-valence output or camera pulse estimate as a face-only stress result.
+- [ ] Confirm no separate face-only stress score is shown. Do not treat AFFEC felt-valence output or camera pulse estimate as a stress result.
 
 ## Stop and privacy behaviour
 
