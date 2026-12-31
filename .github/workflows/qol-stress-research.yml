@@ -1,0 +1,58 @@
+name: QoL_Stress wearable research
+
+on:
+  push:
+    branches:
+      - qol-stress-research-jan2027
+    paths:
+      - ".github/workflows/qol-stress-research.yml"
+      - "ml_model/qol_stress_research/**"
+      - "requirements-qol-stress.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  train-qol-stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out research branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-qol-stress.txt
+      - name: Install research dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-qol-stress.txt
+      - name: Run synthetic regression tests
+        run: python -m unittest discover -s ml_model/qol_stress_research -p "test_*.py" -v
+      - name: Download official PhysioNet v1.1.0 CSVs
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/qol-stress-data" "$RUNNER_TEMP/qol-stress-results"
+          base="https://physionet.org/files/qol-stress/1.1.0/data"
+          for file in ecg.csv eda.csv stai.csv; do
+            curl --location --fail --retry 3 --retry-delay 3 "$base/$file" --output "$RUNNER_TEMP/qol-stress-data/$file"
+            test -s "$RUNNER_TEMP/qol-stress-data/$file"
+          done
+          echo "Downloaded official v1.1.0 data files:"
+          wc -c "$RUNNER_TEMP/qol-stress-data/"*.csv
+      - name: Evaluate participant-held-out models
+        run: |
+          python -m ml_model.qol_stress_research.qol_stress_train \
+            --data-root "$RUNNER_TEMP/qol-stress-data" \
+            --output-dir "$RUNNER_TEMP/qol-stress-results"
+      - name: Upload research outputs only (no raw data)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qol-stress-v1.1-research-results
+          path: \${{ runner.temp }}/qol-stress-results/
+          if-no-files-found: warn
+          retention-days: 14
