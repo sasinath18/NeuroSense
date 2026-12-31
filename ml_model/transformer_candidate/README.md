@@ -67,3 +67,10 @@ The final all-participant Transformer artifact uses the medium configuration (32
 Inference accepts exactly one `(4, 63)` feature array in the saved schema order and returns a raw uncalibrated stress probability. Do not feed MAX30102/MPU6050 readings directly into it: WESAD signal domains, units, sensor placement, sampling rates and preprocessing have not been shown equivalent to NeuroSense hardware. GSR calibration, sensor parity, independent-user validation and probability calibration remain blockers.
 
 **Decision:** retain Transformer as a trained deep-learning research candidate for the project and academic demonstration, but do not replace the existing production Random Forest on WESAD metrics alone. NeuroSense remains a research/wellness prototype, not a medical diagnostic system.
+
+
+## Latest refinement attempt (31 Dec 2026)
+
+A separate 5-fold StratifiedGroupKFold outer evaluation compared two Transformer configurations with Logistic Regression and Random Forest using the same participant-grouped folds. The best refined four-window Transformer reached 83.95% balanced accuracy, while Logistic Regression reached 89.98%. Longer 6- and 8-window histories scored 82.03% and 82.78% balanced accuracy for the Transformer, respectively. Inner-validation threshold tuning did not help.
+
+These runs did **not** establish a performance increase. The 5-fold scores use different outer folds from the earlier 15-fold nested experiment and must not be treated as a direct score delta. See [REFINEMENT_EXPERIMENT.md](REFINEMENT_EXPERIMENT.md) for the full comparison, and `inference_tuned.py` for the refined artifact's strict `(4, 63)` offline inference helper. The packaged all-participant `.pt` artifact remains research-only and is not committed as a production model.
