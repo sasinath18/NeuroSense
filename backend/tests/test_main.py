@@ -3552,3 +3552,89 @@ def test_haptic_command_firestore_outbox_tracks_latest_acknowledged_state(client
             (command_id,),
         ).fetchone()["total"]
     assert remaining == 0
+
+
+def test_baseline_retry_does_not_delete_new_snapshot_enqueued_during_write(client, monkeypatch):
+    """A completed older cloud write must not clear a newer local baseline snapshot."""
+    user_id = "baseline-outbox-concurrent-update-user"
+    original = {
+        "user_id": user_id,
+        "calibrated_at": api.iso(),
+        "sample_count": 10,
+        "heart_rate_bpm": 70,
+        "hrv_ms": 40,
+        "gsr_raw": 1500,
+    }
+    newer = {**original, "calibrated_at": api.iso(), "heart_rate_bpm": 75}
+    api.enqueue_baseline_firestore_sync(user_id, original)
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+
+    def write_and_enqueue_newer(_path, _document_id, _payload):
+        api.enqueue_baseline_firestore_sync(user_id, newer)
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", write_and_enqueue_newer)
+    assert api.retry_baseline_firestore_outbox() == 1
+
+    with api.db_connection() as db:
+        pending = db.execute(
+            "SELECT payload_json FROM baseline_firestore_outbox WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    assert pending is not None
+    assert api.json.loads(pending["payload_json"])["heart_rate_bpm"] == 75
+
+
+def test_concurrent_automatic_haptic_checks_queue_only_one_command(client, monkeypatch):
+    """A per-user cooldown check is serialized across simultaneous sensor callbacks."""
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timedelta, timezone
+
+    user_id = "automatic-haptic-concurrency-user"
+    device_id = "automatic-haptic-concurrency-device"
+    pair_test_device(client, user_id, device_id)
+
+    now = datetime.now(timezone.utc)
+    for seconds_ago in (90, 45, 0):
+        reading = post_wearable_reading(
+            client,
+            user_id,
+            heart_rate_bpm=100,
+            hrv_ms=30,
+            gsr_raw=1700,
+            signal_quality="good",
+            timestamp=(now - timedelta(seconds=seconds_ago)).isoformat(),
+        )
+        assert reading.status_code == 201
+
+    enabled = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers={"X-Demo-User": user_id},
+    )
+    assert enabled.status_code == 200
+    monkeypatch.setattr(
+        api,
+        "baseline_for_user",
+        lambda _user_id: {"heart_rate_bpm": 70, "hrv_ms": 50},
+    )
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "synced")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(
+            lambda _index: api.maybe_queue_personal_haptic_nudge(
+                user_id,
+                device_id,
+                {"source": "wearable", "signal_quality": "good"},
+            ),
+            range(2),
+        ))
+
+    assert sum(1 for result in results if result["queued"]) == 1
+    assert sum(1 for result in results if result.get("reason") == "cooldown") == 1
+    with api.db_connection() as db:
+        commands = db.execute(
+            "SELECT COUNT(*) AS total FROM haptic_commands WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["total"]
+    assert commands == 1
