@@ -1150,6 +1150,43 @@ def test_pair_device_rejects_cloud_owned_device_after_sqlite_reset(client, monke
     assert stored is None
 
 
+def test_concurrent_pairing_cannot_assign_one_device_to_two_users(client, monkeypatch):
+    """Only one account may win a simultaneous first-pair operation."""
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", None)
+    monkeypatch.setattr(api, "APP_ENV", "development")
+    device_id = "neurosense-concurrent-first-pair-device"
+    payload = SimpleNamespace(
+        device_id=device_id,
+        device_name="Concurrent Pair Test",
+    )
+
+    def attempt_pair(user_id):
+        try:
+            api.pair_device(payload, user_id)
+            return "success", user_id
+        except api.HTTPException as error:
+            return error.status_code, user_id
+
+    user_ids = ["neurosense-racing-owner-a", "neurosense-racing-owner-b"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(attempt_pair, user_ids))
+
+    assert [result[0] for result in results].count("success") == 1
+    assert [result[0] for result in results].count(409) == 1
+    winner = next(user_id for status, user_id in results if status == "success")
+
+    with api.db_connection() as db:
+        stored = db.execute(
+            "SELECT user_id FROM devices WHERE device_id = ?",
+            (device_id,),
+        ).fetchone()
+    assert stored is not None
+    assert stored["user_id"] == winner
+
+
 def test_device_cannot_be_paired_to_two_different_users(client):
     """API Test 3c: a device already owned by one user cannot be reassigned."""
     device_id = "neurosense-shared-test-device"
