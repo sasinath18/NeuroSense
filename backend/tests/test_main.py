@@ -870,6 +870,47 @@ def test_device_reading_preserves_partial_sample_when_gsr_acquisition_fails(clie
     assert reading["skin_temperature_c"] is None
 
 
+@pytest.mark.parametrize("gsr_raw", [-1, 4096])
+def test_device_reading_rejects_gsr_outside_12_bit_adc_range(client, gsr_raw):
+    """GSR ADC input must remain within the ESP32's 0..4095 raw-count range."""
+    user_id = f"neurosense-invalid-gsr-user-{gsr_raw}"
+    device_id = f"neurosense-invalid-gsr-device-{abs(gsr_raw)}"
+    paired = pair_test_device(client, user_id, device_id)
+
+    response = client.post(
+        f"/api/devices/{device_id}/readings",
+        json={
+            "heart_rate_bpm": 76,
+            "gsr_raw": gsr_raw,
+            "source": "wearable",
+        },
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("gsr_raw", [0, 4095])
+def test_device_reading_accepts_gsr_adc_boundary_values(client, gsr_raw):
+    """Both endpoints of the 12-bit ADC range are valid raw measurements."""
+    user_id = f"neurosense-valid-gsr-user-{gsr_raw}"
+    device_id = f"neurosense-valid-gsr-device-{gsr_raw}"
+    paired = pair_test_device(client, user_id, device_id)
+
+    response = client.post(
+        f"/api/devices/{device_id}/readings",
+        json={
+            "heart_rate_bpm": 76,
+            "gsr_raw": gsr_raw,
+            "source": "wearable",
+        },
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["reading"]["gsr_raw"] == gsr_raw
+
+
 def test_device_cannot_be_paired_to_two_different_users(client):
     """API Test 3c: a device already owned by one user cannot be reassigned."""
     device_id = "neurosense-shared-test-device"
