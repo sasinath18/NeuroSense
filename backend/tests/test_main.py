@@ -4342,8 +4342,8 @@ def test_readiness_probe_reports_ready_in_development(client):
         "firestore_client": "not_configured",
         "persistence_mode": "local_sqlite_only",
         "note": (
-            "Configuration presence only; this probe does not verify remote "
-            "Firestore connectivity or restart-proof local outbox storage."
+            "Production write endpoints acknowledge user data only after Firestore "
+            "confirms the write. SQLite is an ephemeral local cache/retry buffer."
         ),
     }
 
@@ -4401,6 +4401,7 @@ def test_readiness_probe_accepts_fully_configured_production_services(
     monkeypatch.setattr(api, "FIREBASE_APP", object())
     monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
     monkeypatch.setattr(api, "firebase_web_configured", lambda: True)
+    monkeypatch.setattr(api, "firestore_connectivity_check", lambda: True)
 
     response = client.get("/readyz")
 
@@ -4410,14 +4411,65 @@ def test_readiness_probe_accepts_fully_configured_production_services(
         "database": "healthy",
         "authentication": "firebase_admin_configured",
         "web_authentication": "configured",
-        "firestore_client": "configured",
-        "persistence_mode": "sqlite_with_firestore_backup",
+        "firestore_client": "reachable",
+        "persistence_mode": "firestore_durable_with_sqlite_cache",
         "note": (
-            "Configuration presence only; this probe does not verify remote "
-            "Firestore connectivity or restart-proof local outbox storage."
+            "Production write endpoints acknowledge user data only after Firestore "
+            "confirms the write. SQLite is an ephemeral local cache/retry buffer."
         ),
     }
 
+
+
+
+def test_readiness_probe_fails_closed_when_firestore_is_unreachable(
+    client, monkeypatch
+):
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIREBASE_APP", object())
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "firebase_web_configured", lambda: True)
+    monkeypatch.setattr(api, "firestore_connectivity_check", lambda: False)
+
+    response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["persistence"] == "firestore_unreachable"
+
+
+def test_production_sensor_write_is_not_acknowledged_when_firestore_fails(
+    client, monkeypatch
+):
+    user_id = "production-sensor-persistence-user"
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+    api.app.dependency_overrides[api.current_user_id] = lambda: user_id
+    try:
+        response = client.post(
+            "/api/sensors",
+            json={
+                "heart_rate_bpm": 74,
+                "hrv_ms": 42,
+                "gsr_raw": 1800,
+                "signal_quality": "moderate",
+                "source": "simulated",
+            },
+        )
+    finally:
+        api.app.dependency_overrides.pop(api.current_user_id, None)
+
+    assert response.status_code == 503
+    assert "not confirmed saved" in response.json()["detail"]
+
+    # The local retry row remains for in-process recovery, but the caller was
+    # not told the reading had been durably saved.
+    with api.db_connection() as db:
+        pending = db.execute(
+            "SELECT COUNT(*) AS total FROM sensor_firestore_outbox WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["total"]
+    assert pending == 1
 
 
 def test_haptic_command_firestore_outbox_tracks_latest_acknowledged_state(client, monkeypatch):
