@@ -30,8 +30,8 @@ FastAPI backend  <---- Firebase ID token ----  Browser dashboard
   |                                            +-- Recovery UI and music playback
   |
   +-- Wearable feature extraction / stress-model inference
-  +-- SQLite (local persistence)
-  +-- Firebase Admin SDK -> Firestore (when configured)
+  +-- Cloud Firestore (durable production user records)
+  +-- SQLite (/tmp local cache and retry outbox; ephemeral)
   +-- Firebase Storage (optional durable music uploads)
   +-- Telegram Bot API (opt-in contact alerts)
   |
