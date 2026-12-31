@@ -1113,6 +1113,43 @@ def test_pair_device_fails_closed_when_cloud_ownership_cannot_be_checked(client,
     assert stored is None
 
 
+def test_pair_device_rejects_cloud_owned_device_after_sqlite_reset(client, monkeypatch):
+    """The cloud ownership index must stop a different UID claiming a lost local device."""
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    owner_record = {
+        "device_id": "neurosense-cloud-owned-device",
+        "user_id": "neurosense-original-owner",
+        "active": True,
+        "token_hash": "a" * 64,
+    }
+    monkeypatch.setattr(
+        api,
+        "firestore_read_document_checked",
+        lambda path, document_id: (
+            (dict(owner_record), True)
+            if path == ("devices",) and document_id == owner_record["device_id"]
+            else (None, True)
+        ),
+    )
+
+    response = client.post(
+        "/api/devices/pair",
+        json={
+            "device_id": owner_record["device_id"],
+            "device_name": "Attempted reassignment",
+        },
+        headers={"X-Demo-User": "neurosense-new-owner"},
+    )
+
+    assert response.status_code == 409
+    with api.db_connection() as db:
+        stored = db.execute(
+            "SELECT device_id FROM devices WHERE device_id = ?",
+            (owner_record["device_id"],),
+        ).fetchone()
+    assert stored is None
+
+
 def test_device_cannot_be_paired_to_two_different_users(client):
     """API Test 3c: a device already owned by one user cannot be reassigned."""
     device_id = "neurosense-shared-test-device"
