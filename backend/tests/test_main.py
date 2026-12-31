@@ -436,6 +436,131 @@ def test_sensor_reading_idempotency_key_must_be_hexadecimal():
         )
 
 
+def test_firestore_sensor_document_create_is_idempotent_after_lost_response(
+    monkeypatch,
+):
+    documents = {}
+    reading_id = "c1b2c3d4e5f607182736455667788990"
+
+    class Snapshot:
+        def __init__(self, payload):
+            self.exists = payload is not None
+            self.payload = payload
+
+        def to_dict(self):
+            return dict(self.payload or {})
+
+    class Document:
+        def __init__(self, key):
+            self.key = key
+
+        def create(self, payload):
+            if self.key in documents:
+                raise RuntimeError("document already exists")
+            documents[self.key] = dict(payload)
+
+        def get(self, timeout=None):
+            assert timeout == 3
+            return Snapshot(documents.get(self.key))
+
+    class Collection:
+        def __init__(self, prefix):
+            self.prefix = prefix
+
+        def document(self, key):
+            return Document(self.prefix + "/" + key)
+
+        def collection(self, key):
+            return Collection(self.prefix + "/" + key)
+
+    class Client:
+        def collection(self, key):
+            return Collection(key)
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", Client())
+    payload = {
+        "id": reading_id,
+        "user_id": "sensor-cloud-idempotency-user",
+        "device_id": "neurosense-esp32-01",
+        "timestamp": "2026-12-31T10:00:00+00:00",
+        "received_at": "2026-12-31T10:00:01+00:00",
+        "heart_rate_bpm": 74.0,
+        "hrv_ms": 42.0,
+        "gsr_raw": 1820,
+        "skin_temperature_c": None,
+        "accel_x_g": 0.1,
+        "accel_y_g": None,
+        "accel_z_g": None,
+        "gyro_x_dps": None,
+        "gyro_y_dps": None,
+        "gyro_z_dps": None,
+        "signal_quality": "moderate",
+        "source": "wearable",
+        "ibi_features": None,
+        "stress_score": None,
+        "stress_probability": None,
+        "stress_status": "model_not_available",
+    }
+
+    first_status, first_existing = api.firestore_create_sensor_reading(payload)
+    retry_status, retry_existing = api.firestore_create_sensor_reading(payload)
+
+    assert first_status == "synced"
+    assert first_existing is None
+    assert retry_status == "exists"
+    assert retry_existing == payload
+    assert len(documents) == 1
+
+
+def test_sensor_reading_retry_after_sqlite_reset_reuses_existing_firestore_document(
+    client, monkeypatch
+):
+    user_id = "sensor-restart-idempotency-user"
+    reading_id = "d1b2c3d4e5f607182736455667788990"
+    cloud_documents = {}
+
+    def create_or_confirm(payload):
+        key = (payload["user_id"], payload["id"])
+        if key in cloud_documents:
+            return "exists", dict(cloud_documents[key])
+        cloud_documents[key] = dict(payload)
+        return "synced", None
+
+    monkeypatch.setattr(api, "firestore_create_sensor_reading", create_or_confirm)
+    request = {
+        "reading_id": reading_id,
+        "timestamp": "2026-12-31T10:00:00+00:00",
+        "heart_rate_bpm": 74,
+        "hrv_ms": 42,
+        "gsr_raw": 1820,
+        "signal_quality": "moderate",
+        "source": "simulated",
+    }
+    headers = {"X-Demo-User": user_id}
+
+    first = client.post("/api/sensors", json=request, headers=headers)
+    assert first.status_code == 201, first.text
+
+    # Model a Render restart: cloud data survives while the local SQLite cache
+    # and its retry outbox are cleared.
+    with api.db_connection() as db:
+        db.execute("DELETE FROM sensor_firestore_outbox WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM sensor_readings WHERE user_id = ?", (user_id,))
+
+    retried = client.post("/api/sensors", json=request, headers=headers)
+    assert retried.status_code == 201, retried.text
+    assert retried.json()["reading"]["id"] == reading_id
+    assert retried.json()["cloud_sync"] == "synced"
+    assert len(cloud_documents) == 1
+
+    with api.db_connection() as db:
+        total = db.execute(
+            "SELECT COUNT(*) AS total FROM sensor_readings WHERE id = ? AND user_id = ?",
+            (reading_id, user_id),
+        ).fetchone()["total"]
+    assert total == 1
+
+
 def test_sensor_history_reads_only_the_matching_users_firestore_subcollection(
     client,
     monkeypatch,
