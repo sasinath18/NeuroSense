@@ -12,13 +12,15 @@ This record separates completed software/research work from tasks that need real
 - Added a separate WESAD 60-second Logistic Regression research candidate, its exact 63-feature schema and strict inference helper under `ml_model/wesad_window_candidate/`.
 - Packaged the fitted model artifact.
 - Added software-contract tests for feature order, artifact compatibility, prediction shape, missing/extra features, non-finite inputs and malformed signal windows.
-- Independently reproduced the 883-window / 15-participant OOF metrics from the user-supplied report and predictions:
+- Reproduced the 883-window / 15-participant 5-fold report from the Library feature table using the packaged model recipe (median imputation, RobustScaler, LogisticRegression C=0.5, StratifiedGroupKFold seed 42):
   - Accuracy: 86.52%.
   - Balanced accuracy: 86.32%.
   - Stress precision: 78.36%.
   - Stress recall: 85.62%.
   - Stress F1: 81.83%.
   - ROC-AUC: 94.29%.
+  - Raw OOF Brier: 0.1004; 10-bin ECE: 0.0562 (not calibrated).
+  - Reproduced all five fold groups and fold scores. Rebuilt row-level OOF; the older supplied OOF and subject-performance exports do not align with feature-table labels/subject metrics and are not used for participant-level conclusions.
 - Kept this candidate separate from the production 8-feature Random Forest. It is not imported by the backend and is not deployed.
 
 ### Still blocked on actual hardware
@@ -102,7 +104,19 @@ This branch does not change `main`, Render configuration, backend production inf
 The three wearable numbers in this repository describe different experiments and must not be ranked as though they were a single benchmark:
 
 - **Production 8-feature Random Forest:** the committed report records 1,780 rows, one participant-held-out split (1,422 train / 358 test), 86.87% accuracy and 0.8564 macro F1. The original CSV and exact selected participant split are absent, so this report is historical evidence only; it is not a reproducible LOSO result.
-- **63-feature WESAD Logistic Regression:** the 5-fold GroupKFold result (86.32% balanced accuracy) and strict 15-fold LOSO result (85.27% balanced accuracy) use separate outer folds/protocols. Keep both reports distinct. The strict LOSO report also identifies participant spread and a potentially confounding ACC-only result.
+- **63-feature WESAD Logistic Regression:** packaged C=0.5 / RobustScaler candidate reproduces 86.32% 5-fold GroupKFold balanced accuracy and 85.02% candidate-matched 15-fold LOSO balanced accuracy. Earlier C=1.0 / StandardScaler LOSO (85.27% BA) is a separate recipe/reference. Candidate-matched ACC-only LOSO reached 85.52% BA, exceeding all modalities; activity/task confounding is a serious open issue.
 - **Transformer/deep candidates:** the previously run nested 15-fold and separate 5-fold comparisons both leave Logistic Regression ahead. Do not spend more effort tuning the Transformer on the same small WESAD cohort or describe the architecture-search result as one fixed model's score.
 
 The WESAD candidate inference helper now enforces exact 60-second sample counts and preserves missing-sample positions when computing adjacent-difference features. Contract tests cover wrong-length windows, the 80% finite-sample threshold and dropout-safe differences. See `ml_model/ML_VALIDATION_MATRIX.md` for the full protocol matrix, implementation status and remaining external-data acceptance gates.
+
+
+## 5. Final ML completion update — evidence reconciliation
+
+- Added ml_model/evaluate_wesad_window_groupkfold.py to reproduce the packaged five-fold grouped report from the 883-row feature table. Participant-held-out splits are explicit; OOF outputs are generated locally and are not committed.
+- Updated ml_model/evaluate_wesad_window_loso.py so its primary LogisticRegression entry exactly matches the packaged model recipe (RobustScaler / C=0.5). The earlier StandardScaler / C=1.0 run remains available as a separately named reference model.
+- Candidate-matched strict 15-fold LOSO: accuracy 84.94%, balanced accuracy 85.02%, stress F1 80.06%, recall 85.30%, ROC-AUC 94.14%; participant BA mean 85.03%, SD 12.90 pp, range 50%–100%.
+- Candidate-matched ACC-only ablation reached 85.52% balanced accuracy, higher than all modalities at 85.02%. This requires activity/condition confound investigation before stress-specific claims.
+- The supplied five-fold report's fold metrics reproduce exactly from the feature table and packaged estimator. The old OOF and subject-performance exports have incompatible row-level provenance; their pooled confusion matrix alone is not enough to verify subject metrics. Rebuilt OOF is canonical.
+- Updated production train_model.py: calculate holdout metrics using the participant-held-out training subset, then refit the final saved model/imputer on every labelled row. Its report differentiates holdout-training records from final-artifact fit records. This code has not been run because the original production stress_dataset.csv is not available; the existing production artifact was only load-/contract-tested.
+- GitHub Actions on the current tested snapshot: 348 passed, 1 skipped in the backend suite and 10 passed in the isolated WESAD artifact suite. New grouped-evaluator and production refit tests are now included in the next CI run.
+- No user dataset, raw windows, subject-level predictions or generated participant metrics are committed. No artifact is deployed, no Render service is changed, and main remains untouched.
