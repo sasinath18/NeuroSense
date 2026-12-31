@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - main
+      - aiml-completion-dec31-2026
   workflow_dispatch:
 
 # Keep only one active CI run per branch/PR; a newer commit supersedes stale runs.
