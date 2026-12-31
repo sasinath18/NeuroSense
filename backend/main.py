@@ -5301,7 +5301,7 @@ def acknowledge_device_command(
             or str(cloud_command.get("command_id") or command_id) != command_id
             or str(cloud_command.get("user_id") or "") != user_id
             or str(cloud_command.get("device_id") or "") != device_id
-            or str(cloud_command.get("command_status") or "") not in {"delivered", "acknowledged"}
+            or str(cloud_command.get("command_status") or "") not in {"pending", "delivered", "acknowledged"}
         ):
             raise HTTPException(status_code=404, detail="Delivered command not found.")
         duration_ms = int(cloud_command.get("duration_ms") or 0)
@@ -5337,10 +5337,10 @@ def acknowledge_device_command(
             raise HTTPException(status_code=404, detail="Command not found.")
         already_acknowledged = command_row["command_status"] == "acknowledged"
         if not already_acknowledged:
-            if command_row["command_status"] != "delivered":
+            if command_row["command_status"] not in {"pending", "delivered"}:
                 raise HTTPException(
                     status_code=409,
-                    detail="Only delivered commands can be acknowledged.",
+                    detail="Only pending or delivered commands can be acknowledged by the paired device.",
                 )
             db.execute(
                 """
