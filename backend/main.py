@@ -4437,42 +4437,52 @@ def system_status():
     "/api/devices/pair",
     status_code=status.HTTP_201_CREATED
 )
+def claim_firestore_device_ownership(record: dict) -> str:
+    """Atomically claim the global device ID for one UID across app instances."""
+    if FIRESTORE_CLIENT is None:
+        return "not_configured"
+
+    device_id = str(record.get("device_id") or "")
+    user_id = str(record.get("user_id") or "")
+    if not device_id or not user_id:
+        return "invalid"
+
+    device_ref = FIRESTORE_CLIENT.collection("devices").document(device_id)
+    cloud_payload = {
+        "device_id": device_id,
+        "user_id": user_id,
+        "device_name": str(record.get("device_name") or "NeuroSense ESP32"),
+        "token_hash": str(record.get("token_hash") or ""),
+        "created_at": str(record.get("created_at") or iso()),
+        "last_seen": record.get("last_seen"),
+        "active": bool(record.get("active", 1)),
+    }
+    transaction = FIRESTORE_CLIENT.transaction()
+
+    @firestore.transactional
+    def claim(transaction):
+        snapshot = device_ref.get(transaction=transaction)
+        existing = (
+            snapshot.to_dict() or {}
+            if snapshot.exists else {}
+        )
+        if (
+            existing
+            and bool(existing.get("active", False))
+            and str(existing.get("user_id") or "") != user_id
+        ):
+            return "already_owned"
+        transaction.set(device_ref, cloud_payload)
+        return "claimed"
+
+    return claim(transaction)
+
+
 def pair_device(
     payload: DevicePairIn,
     user_id: str = Depends(current_user_id)
 ):
     device_token = secrets.token_urlsafe(36)
-
-    # Firestore's root ownership record prevents another account from
-    # claiming the same device after an ephemeral SQLite reset. A failed
-    # ownership lookup is not the same as a missing document: fail closed.
-    cloud_existing = None
-    if FIRESTORE_CLIENT is not None:
-        cloud_existing, ownership_read_ok = firestore_read_document_checked(
-            ("devices",),
-            payload.device_id,
-        )
-        if not ownership_read_ok:
-            raise HTTPException(
-                status_code=503,
-                detail="Device ownership could not be verified. Please retry pairing.",
-            )
-    elif APP_ENV != "development":
-        raise HTTPException(
-            status_code=503,
-            detail="Device ownership storage is not configured. Pairing is unavailable.",
-        )
-
-    if (
-        cloud_existing
-        and cloud_existing.get("active", False)
-        and str(cloud_existing.get("user_id") or "") != user_id
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail="This device is already paired to another account."
-        )
-
     record = {
         "device_id": payload.device_id,
         "user_id": user_id,
@@ -4482,9 +4492,38 @@ def pair_device(
         "last_seen": None,
         "active": 1,
     }
+
+    # Firestore is the cross-instance ownership authority. SQLite locking
+    # below protects a single local database; this transaction prevents two
+    # Render instances from claiming the same device ID for different UIDs.
+    if FIRESTORE_CLIENT is not None:
+        try:
+            cloud_claim = claim_firestore_device_ownership(record)
+        except Exception:
+            logger.exception("Could not verify or reserve the device ownership record.")
+            raise HTTPException(
+                status_code=503,
+                detail="Device ownership could not be verified. Please retry pairing.",
+            )
+        if cloud_claim == "already_owned":
+            raise HTTPException(
+                status_code=409,
+                detail="This device is already paired to another account."
+            )
+        if cloud_claim != "claimed":
+            raise HTTPException(
+                status_code=503,
+                detail="Device ownership could not be reserved. Please retry pairing.",
+            )
+    elif APP_ENV != "development":
+        raise HTTPException(
+            status_code=503,
+            detail="Device ownership storage is not configured. Pairing is unavailable.",
+        )
+
     with db_connection() as db:
-        # Serialize the ownership check and local claim. Two concurrent
-        # accounts must not both observe an unpaired device and mint tokens.
+        # Serialize local claims too, so simultaneous requests on one app
+        # instance cannot both mint device tokens for conflicting owners.
         db.execute("BEGIN IMMEDIATE")
         existing = db.execute(
             "SELECT user_id FROM devices WHERE device_id = ?",
