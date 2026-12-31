@@ -635,6 +635,97 @@ def test_recovery_session_rejects_completion_before_start(client):
     assert response.json()["detail"] == "completed_at cannot be earlier than started_at."
 
 
+def test_failed_recovery_session_firestore_backup_is_retried_and_cleared(client, monkeypatch):
+    """A locally saved recovery session survives a temporary Firestore outage."""
+    user_id = "recovery-session-cloud-retry-user"
+    headers = {"X-Demo-User": user_id}
+    now = datetime.now(timezone.utc)
+    started = now - timedelta(minutes=2)
+    completed = now - timedelta(minutes=1)
+
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+    response = client.post(
+        "/api/recovery/sessions",
+        json={
+            "activity": "breathing",
+            "started_at": started.isoformat(),
+            "completed_at": completed.isoformat(),
+            "completed": True,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201
+    session_id = response.json()["session"]["session_id"]
+
+    with api.db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT session_id, user_id, attempts
+            FROM recovery_session_firestore_outbox
+            WHERE session_id = ?
+            """,
+            (session_id,),
+        ).fetchone()
+    assert pending is not None
+    assert pending["user_id"] == user_id
+    assert pending["attempts"] == 0
+
+    writes = []
+
+    def successful_write(path, document_id, payload):
+        writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    assert api.retry_recovery_session_firestore_outbox() == 1
+    assert writes[0][0] == ("users", user_id, "recovery_sessions")
+    assert writes[0][1] == session_id
+    assert writes[0][2]["session_id"] == session_id
+
+    with api.db_connection() as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) AS total FROM recovery_session_firestore_outbox WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()["total"]
+    assert remaining == 0
+
+
+def test_recovery_session_firestore_outbox_retains_failed_retry(client, monkeypatch):
+    """A second cloud failure increments attempts instead of dropping the session."""
+    user_id = "recovery-session-cloud-retry-failure-user"
+    now = datetime.now(timezone.utc)
+    response = client.post(
+        "/api/recovery/sessions",
+        json={
+            "activity": "breathing",
+            "started_at": (now - timedelta(minutes=2)).isoformat(),
+            "completed_at": (now - timedelta(minutes=1)).isoformat(),
+            "completed": True,
+        },
+        headers={"X-Demo-User": user_id},
+    )
+    assert response.status_code == 201
+    session_id = response.json()["session"]["session_id"]
+
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+    api.enqueue_recovery_session_firestore_sync(
+        user_id, session_id, response.json()["session"]
+    )
+    assert api.retry_recovery_session_firestore_outbox() == 0
+
+    with api.db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT attempts, last_error
+            FROM recovery_session_firestore_outbox
+            WHERE session_id = ?
+            """,
+            (session_id,),
+        ).fetchone()
+    assert pending["attempts"] == 1
+    assert pending["last_error"] == "failed"
+
+
 def test_recovery_session_returns_before_after_comparison(client):
     """Recovery API should compare wearable readings around the session."""
     headers = {"X-Demo-User": "api-test-recovery-comparison"}
