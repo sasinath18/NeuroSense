@@ -2250,6 +2250,57 @@ def test_root_endpoint_reports_neurosense_identity(client):
     assert body["status"] == "online"
 
 
+def test_summary_firestore_failure_does_not_commit_window_and_retry_recovers(client, monkeypatch):
+    """A failed cloud summary write leaves its window available for the next pass."""
+    user_id = "summary-cloud-retry-user"
+    old_timestamp = (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat()
+    reading = post_wearable_reading(
+        client,
+        user_id,
+        heart_rate_bpm=79,
+        hrv_ms=39,
+        gsr_raw=1740,
+        timestamp=old_timestamp,
+    )
+    assert reading.status_code == 201
+
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+    first = api.create_due_summaries()
+    assert first == 0
+
+    with api.db_connection() as db:
+        summaries = db.execute(
+            "SELECT COUNT(*) AS total FROM summaries WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["total"]
+        state = db.execute(
+            "SELECT last_period_end FROM monitoring_summary_state WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    assert summaries == 0
+    assert state is not None
+    assert api.parse_iso(state["last_period_end"]) <= api.parse_iso(old_timestamp)
+
+    writes = []
+
+    def successful_write(path, document_id, payload):
+        writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    recovered = api.create_due_summaries()
+    assert recovered == 1
+    assert writes
+    assert writes[0][0] == ("users", user_id, "summaries")
+
+    with api.db_connection() as db:
+        summaries = db.execute(
+            "SELECT COUNT(*) AS total FROM summaries WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["total"]
+    assert summaries == 1
+
+
 def test_three_hour_summary_generation_is_idempotent(client):
     """API Test 8b: the same three-hour summary window is not duplicated."""
     from datetime import datetime, timedelta, timezone
