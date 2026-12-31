@@ -2784,7 +2784,7 @@ def retry_sensor_firestore_outbox(limit: int = 25) -> int:
             """
             SELECT reading_id, user_id, payload_json
             FROM sensor_firestore_outbox
-            ORDER BY created_at ASC
+            ORDER BY last_attempt_at ASC, created_at ASC
             LIMIT ?
             """,
             (safe_limit,),
