@@ -4354,48 +4354,36 @@ def pair_device(
     user_id: str = Depends(current_user_id)
 ):
     device_token = secrets.token_urlsafe(36)
-    with db_connection() as db:
-        existing = db.execute(
-            "SELECT user_id FROM devices WHERE device_id = ?",
-            (payload.device_id,),
-        ).fetchone()
-
-    if existing is not None and existing["user_id"] != user_id:
-        raise HTTPException(
-            status_code=409,
-            detail="This device is already paired to another account."
-        )
 
     # Firestore's root ownership record prevents another account from
     # claiming the same device after an ephemeral SQLite reset. A failed
     # ownership lookup is not the same as a missing document: fail closed.
-    if existing is None:
-        cloud_existing = None
-        if FIRESTORE_CLIENT is not None:
-            cloud_existing, ownership_read_ok = firestore_read_document_checked(
-                ("devices",),
-                payload.device_id,
-            )
-            if not ownership_read_ok:
-                raise HTTPException(
-                    status_code=503,
-                    detail="Device ownership could not be verified. Please retry pairing.",
-                )
-        elif APP_ENV != "development":
+    cloud_existing = None
+    if FIRESTORE_CLIENT is not None:
+        cloud_existing, ownership_read_ok = firestore_read_document_checked(
+            ("devices",),
+            payload.device_id,
+        )
+        if not ownership_read_ok:
             raise HTTPException(
                 status_code=503,
-                detail="Device ownership storage is not configured. Pairing is unavailable.",
+                detail="Device ownership could not be verified. Please retry pairing.",
             )
+    elif APP_ENV != "development":
+        raise HTTPException(
+            status_code=503,
+            detail="Device ownership storage is not configured. Pairing is unavailable.",
+        )
 
-        if (
-            cloud_existing
-            and cloud_existing.get("active", False)
-            and str(cloud_existing.get("user_id") or "") != user_id
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail="This device is already paired to another account."
-            )
+    if (
+        cloud_existing
+        and cloud_existing.get("active", False)
+        and str(cloud_existing.get("user_id") or "") != user_id
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="This device is already paired to another account."
+        )
 
     record = {
         "device_id": payload.device_id,
@@ -4407,7 +4395,20 @@ def pair_device(
         "active": 1,
     }
     with db_connection() as db:
-        db.execute(
+        # Serialize the ownership check and local claim. Two concurrent
+        # accounts must not both observe an unpaired device and mint tokens.
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute(
+            "SELECT user_id FROM devices WHERE device_id = ?",
+            (payload.device_id,),
+        ).fetchone()
+        if existing is not None and str(existing["user_id"]) != user_id:
+            raise HTTPException(
+                status_code=409,
+                detail="This device is already paired to another account."
+            )
+
+        cursor = db.execute(
             """
             INSERT INTO devices (
                 device_id, user_id, device_name, token_hash,
@@ -4429,6 +4430,11 @@ def pair_device(
                 record["created_at"],
             ),
         )
+        if cursor.rowcount != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="This device is already paired to another account."
+            )
 
     cloud_sync = sync_device_record(record)
     return {
