@@ -3694,12 +3694,14 @@ def test_telegram_invitation_is_bound_to_one_chat_and_same_chat_retry_is_safe(cl
     assert listed.json()["contacts"][0]["status"] == "connected"
 
 
-def test_firestore_telegram_invite_claim_uses_transaction_and_allows_only_same_chat(monkeypatch):
-    """Firestore reservation binds one invite to a single private chat atomically."""
+def test_firestore_telegram_invite_claim_atomically_owns_both_invite_and_chat(monkeypatch):
+    """One invite belongs to one chat and one chat belongs to one invite/UID."""
     from datetime import datetime, timedelta, timezone
 
-    user_id = "neurosense-telegram-firestore-invite-claim"
-    invite_id = "telegram-invite-claim-test"
+    owner_a = "neurosense-telegram-firestore-invite-owner-a"
+    owner_b = "neurosense-telegram-firestore-invite-owner-b"
+    invite_a = "telegram-invite-claim-a"
+    invite_b = "telegram-invite-claim-b"
     now = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
 
     class FakeSnapshot:
@@ -3723,64 +3725,84 @@ def test_firestore_telegram_invite_claim_uses_transaction_and_allows_only_same_c
                 reference.payload = dict(payload)
 
     class FakeDocument:
-        def __init__(self):
-            self.payload = {
-                "invite_id": invite_id,
-                "user_id": user_id,
-                "expires_at": api.iso(now + timedelta(days=1)),
-                "revoked_at": None,
-            }
-            self.reads = []
-            self.transactions = []
+        def __init__(self, payload=None):
+            self.payload = dict(payload or {})
 
         def get(self, transaction=None):
-            self.reads.append(transaction)
-            if transaction is not None:
-                transaction.reads += 1
+            assert transaction is not None
+            transaction.reads += 1
             return FakeSnapshot(self.payload)
 
     class FakeCollection:
-        def __init__(self, reference):
-            self.reference = reference
+        def __init__(self, owner):
+            self.owner = owner
 
         def document(self, document_id):
-            assert document_id == invite_id
-            return self.reference
+            return fake.invites[(self.owner, document_id)]
 
     class FakeFirestore:
         def __init__(self):
-            self.reference = FakeDocument()
+            expires_at = api.iso(now + timedelta(days=1))
+            self.invites = {
+                (owner_a, invite_a): FakeDocument({
+                    "invite_id": invite_a,
+                    "user_id": owner_a,
+                    "expires_at": expires_at,
+                    "revoked_at": None,
+                }),
+                (owner_b, invite_b): FakeDocument({
+                    "invite_id": invite_b,
+                    "user_id": owner_b,
+                    "expires_at": expires_at,
+                    "revoked_at": None,
+                }),
+            }
+            self.chat_link = FakeDocument()
+            self.transactions = []
 
         def transaction(self):
             transaction = FakeTransaction()
-            self.reference.transactions.append(transaction)
+            self.transactions.append(transaction)
             return transaction
 
     fake = FakeFirestore()
     monkeypatch.setattr(api, "FIRESTORE_CLIENT", fake)
+    monkeypatch.setattr(api.firestore, "transactional", lambda function: function)
     monkeypatch.setattr(
         api,
         "telegram_user_collection",
         lambda owner, name: (
-            FakeCollection(fake.reference)
-            if owner == user_id and name == "telegram_emergency_invites"
-            else (_ for _ in ()).throw(AssertionError("Unexpected Firestore path"))
+            FakeCollection(owner)
+            if name == "telegram_emergency_invites"
+            else (_ for _ in ()).throw(AssertionError("Unexpected Firestore collection"))
         ),
     )
-    monkeypatch.setattr(api.firestore, "transactional", lambda function: function)
+    monkeypatch.setattr(
+        api,
+        "telegram_global_document",
+        lambda name, document_id: (
+            fake.chat_link
+            if name == "telegram_chat_links"
+            else (_ for _ in ()).throw(AssertionError("Unexpected global Firestore collection"))
+        ),
+    )
 
-    first = api.claim_telegram_invite_for_chat(user_id, invite_id, "440001", now)
-    second = api.claim_telegram_invite_for_chat(user_id, invite_id, "440002", now)
-    retry = api.claim_telegram_invite_for_chat(user_id, invite_id, "440001", now)
+    first = api.claim_telegram_invite_for_chat(owner_a, invite_a, "440001", now)
+    same_chat_retry = api.claim_telegram_invite_for_chat(owner_a, invite_a, "440001", now)
+    second_chat = api.claim_telegram_invite_for_chat(owner_a, invite_a, "440002", now)
+    second_invite_same_chat = api.claim_telegram_invite_for_chat(owner_b, invite_b, "440001", now)
 
     assert first == "claimed"
-    assert second == "already_connected"
-    assert retry == "claimed"
-    assert fake.reference.payload["connected_chat_id"] == "440001"
-    assert fake.reference.payload["accepted_at"] == api.iso(now)
-    assert len(fake.reference.transactions) == 3
-    assert [tx.writes for tx in fake.reference.transactions] == [1, 0, 0]
-    assert all(tx.reads == 1 for tx in fake.reference.transactions)
+    assert same_chat_retry == "claimed"
+    assert second_chat == "already_connected"
+    assert second_invite_same_chat == "chat_already_linked"
+    assert fake.invites[(owner_a, invite_a)].payload["connected_chat_id"] == "440001"
+    assert fake.invites[(owner_b, invite_b)].payload.get("connected_chat_id") is None
+    assert fake.chat_link.payload["user_id"] == owner_a
+    assert fake.chat_link.payload["invite_id"] == invite_a
+    assert [tx.writes for tx in fake.transactions] == [2, 1, 0, 0]
+    assert all(tx.reads == 2 for tx in fake.transactions)
+
 
 
 def test_telegram_stop_command_disables_contact(client, monkeypatch):
