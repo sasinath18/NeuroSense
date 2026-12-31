@@ -1,9 +1,9 @@
 # Isolated runtime for the research-only WESAD window candidate artifact.
-# The serialized LogisticRegression pipeline records scikit-learn 1.8.0.
+# Direct dependency pins reproduce the candidate's serialized sklearn environment.
 # Keep this separate from the production API runtime (scikit-learn 1.9.1).
 numpy==2.4.6
 pandas==2.2.3
-scipy
+scipy==1.18.1
 scikit-learn==1.8.0
 joblib==1.6.0
-pytest
+pytest==9.2.0
