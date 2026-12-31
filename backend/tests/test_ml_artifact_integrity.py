@@ -59,3 +59,21 @@ def test_production_evaluation_report_counts_and_metrics_are_internally_consiste
     macro_f1 = float(np.mean(class_f1))
     assert math.isclose(macro_f1, float(report["macro_f1"]), rel_tol=0, abs_tol=1e-12)
     assert "test split only" in report["evaluation_note"].lower()
+
+
+
+def test_final_random_forest_refit_uses_all_labeled_rows_after_validation():
+    from ml_model.train_model import FEATURE_COLUMNS, fit_final_model
+
+    values = np.arange(20 * len(FEATURE_COLUMNS), dtype=float).reshape(20, -1)
+    frame = pd.DataFrame(values, columns=FEATURE_COLUMNS)
+    frame.loc[19, FEATURE_COLUMNS[0]] = np.nan
+    labels = pd.Series([0, 1] * 10)
+
+    model = fit_final_model(frame, labels)
+
+    expected_median = float(frame[FEATURE_COLUMNS[0]].median())
+    actual_median = float(model.named_steps["imputer"].statistics_[0])
+    assert actual_median == expected_median
+    assert int(model.named_steps["classifier"].n_features_in_) == len(FEATURE_COLUMNS)
+    assert set(model.classes_) == {0, 1}
