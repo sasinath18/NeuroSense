@@ -100,6 +100,11 @@ class FakeStorageBucket:
 def client(tmp_path, monkeypatch):
     """Start the API with an isolated test database and no cloud services."""
     monkeypatch.setattr(api, "DB_PATH", tmp_path / "neurosense_test.db")
+    # These tests exercise summary generation directly. Disable the background
+    # loop so it cannot contend for the same isolated SQLite file.
+    async def idle_summary_scheduler():
+        return None
+    monkeypatch.setattr(api, "summary_scheduler", idle_summary_scheduler)
     monkeypatch.setattr(api, "APP_ENV", "development")
     monkeypatch.setattr(api, "FIREBASE_APP", None)
     monkeypatch.setattr(api, "FIRESTORE_CLIENT", None)
@@ -257,6 +262,306 @@ def test_sensor_cloud_backup_is_scoped_to_each_authenticated_user(client, monkey
         write[1] == write[2]["id"] and write[2]["user_id"] == user_id
         for write, user_id in zip(writes, users)
     )
+
+
+def test_failed_sensor_firestore_backup_is_retried_and_cleared(client, monkeypatch):
+    """A transient cloud write failure is queued locally and later replayed."""
+    user_id = "sensor-outbox-retry-user"
+    writes = []
+    monkeypatch.setattr(
+        api,
+        "firestore_write",
+        lambda *args, **kwargs: "failed",
+    )
+
+    response = client.post(
+        "/api/sensors",
+        json={
+            "heart_rate_bpm": 75,
+            "hrv_ms": 41,
+            "gsr_raw": 1820,
+            "signal_quality": "good",
+            "source": "simulated",
+        },
+        headers={"X-Demo-User": user_id},
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    reading_id = body["reading"]["id"]
+    assert body["cloud_sync"] == "failed"
+
+    with api.db_connection() as db:
+        queued = db.execute(
+            "SELECT reading_id, user_id, payload_json FROM sensor_firestore_outbox"
+        ).fetchall()
+    assert len(queued) == 1
+    assert queued[0]["reading_id"] == reading_id
+    assert queued[0]["user_id"] == user_id
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+
+    def successful_write(path, document_id, payload):
+        writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    assert api.retry_sensor_firestore_outbox() == 1
+    assert writes[0][0] == ("users", user_id, "sensor_readings")
+    assert writes[0][1] == reading_id
+    assert writes[0][2]["gsr_raw"] == 1820
+
+    with api.db_connection() as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) AS total FROM sensor_firestore_outbox"
+        ).fetchone()["total"]
+    assert remaining == 0
+
+
+def test_sensor_firestore_outbox_keeps_failed_retry_for_later(client, monkeypatch):
+    """A retry failure must retain the item and increment its attempt counter."""
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+    response = client.post(
+        "/api/sensors",
+        json={
+            "heart_rate_bpm": 77,
+            "gsr_raw": 1700,
+            "signal_quality": "moderate",
+            "source": "simulated",
+        },
+        headers={"X-Demo-User": "sensor-outbox-persistent-user"},
+    )
+    assert response.status_code == 201, response.text
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    assert api.retry_sensor_firestore_outbox() == 0
+
+    with api.db_connection() as db:
+        queued = db.execute(
+            "SELECT attempts, last_error FROM sensor_firestore_outbox"
+        ).fetchone()
+    assert queued["attempts"] == 1
+    assert queued["last_error"] == "failed"
+
+
+def test_sensor_reading_idempotency_key_returns_existing_record_without_duplicate_row(
+    client, monkeypatch
+):
+    user_id = "sensor-idempotency-user"
+    reading_id = "a1b2c3d4e5f607182736455667788990"
+    cloud_writes = []
+
+    def create_sensor_document(payload):
+        cloud_writes.append(dict(payload))
+        return "synced", None
+
+    monkeypatch.setattr(api, "firestore_create_sensor_reading", create_sensor_document)
+    payload = {
+        "reading_id": reading_id,
+        "timestamp": "2026-12-31T10:00:00+00:00",
+        "heart_rate_bpm": 74,
+        "hrv_ms": 42,
+        "gsr_raw": 1820,
+        "signal_quality": "moderate",
+        "source": "simulated",
+    }
+    headers = {"X-Demo-User": user_id}
+
+    first = client.post("/api/sensors", json=payload, headers=headers)
+    second = client.post("/api/sensors", json=payload, headers=headers)
+
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    assert first.json()["reading"]["id"] == reading_id
+    assert second.json()["reading"]["id"] == reading_id
+    assert second.json()["duplicate"] is True
+    assert second.json()["haptic_nudge"]["reason"] == "duplicate_reading"
+
+    with api.db_connection() as db:
+        total = db.execute(
+            "SELECT COUNT(*) AS total FROM sensor_readings WHERE id = ? AND user_id = ?",
+            (reading_id, user_id),
+        ).fetchone()["total"]
+    assert total == 1
+    assert len(cloud_writes) == 2
+
+
+def test_sensor_reading_idempotency_key_rejects_changed_payload(
+    client, monkeypatch
+):
+    reading_id = "b1b2c3d4e5f607182736455667788990"
+    monkeypatch.setattr(
+        api,
+        "firestore_create_sensor_reading",
+        lambda payload: ("synced", None),
+    )
+    headers = {"X-Demo-User": "sensor-idempotency-conflict-user"}
+
+    first = client.post(
+        "/api/sensors",
+        json={
+            "reading_id": reading_id,
+            "timestamp": "2026-12-31T10:00:00+00:00",
+            "heart_rate_bpm": 74,
+            "gsr_raw": 1820,
+            "signal_quality": "moderate",
+            "source": "simulated",
+        },
+        headers=headers,
+    )
+    changed = client.post(
+        "/api/sensors",
+        json={
+            "reading_id": reading_id,
+            "timestamp": "2026-12-31T10:00:00+00:00",
+            "heart_rate_bpm": 91,
+            "gsr_raw": 1900,
+            "signal_quality": "moderate",
+            "source": "simulated",
+        },
+        headers=headers,
+    )
+
+    assert first.status_code == 201, first.text
+    assert changed.status_code == 409
+    assert "different sensor payload" in changed.json()["detail"]
+
+
+def test_sensor_reading_idempotency_key_must_be_hexadecimal():
+    with pytest.raises(Exception):
+        api.SensorReadingIn(
+            reading_id="not-a-valid-reading-id",
+            heart_rate_bpm=75,
+            signal_quality="moderate",
+            source="wearable",
+        )
+
+
+def test_firestore_sensor_document_create_is_idempotent_after_lost_response(
+    monkeypatch,
+):
+    documents = {}
+    reading_id = "c1b2c3d4e5f607182736455667788990"
+
+    class Snapshot:
+        def __init__(self, payload):
+            self.exists = payload is not None
+            self.payload = payload
+
+        def to_dict(self):
+            return dict(self.payload or {})
+
+    class Document:
+        def __init__(self, key):
+            self.key = key
+
+        def collection(self, key):
+            return Collection(self.key + "/" + key)
+
+        def create(self, payload):
+            if self.key in documents:
+                raise RuntimeError("document already exists")
+            documents[self.key] = dict(payload)
+
+        def get(self, timeout=None):
+            assert timeout == 3
+            return Snapshot(documents.get(self.key))
+
+    class Collection:
+        def __init__(self, prefix):
+            self.prefix = prefix
+
+        def document(self, key):
+            return Document(self.prefix + "/" + key)
+
+        def collection(self, key):
+            return Collection(self.prefix + "/" + key)
+
+    class Client:
+        def collection(self, key):
+            return Collection(key)
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", Client())
+    payload = {
+        "id": reading_id,
+        "user_id": "sensor-cloud-idempotency-user",
+        "device_id": "neurosense-esp32-01",
+        "timestamp": "2026-12-31T10:00:00+00:00",
+        "received_at": "2026-12-31T10:00:01+00:00",
+        "heart_rate_bpm": 74.0,
+        "hrv_ms": 42.0,
+        "gsr_raw": 1820,
+        "skin_temperature_c": None,
+        "accel_x_g": 0.1,
+        "accel_y_g": None,
+        "accel_z_g": None,
+        "gyro_x_dps": None,
+        "gyro_y_dps": None,
+        "gyro_z_dps": None,
+        "signal_quality": "moderate",
+        "source": "wearable",
+        "ibi_features": None,
+        "stress_score": None,
+        "stress_probability": None,
+        "stress_status": "model_not_available",
+    }
+
+    first_status, first_existing = api.firestore_create_sensor_reading(payload)
+    retry_status, retry_existing = api.firestore_create_sensor_reading(payload)
+
+    assert first_status == "synced"
+    assert first_existing is None
+    assert retry_status == "exists"
+    assert retry_existing == payload
+    assert len(documents) == 1
+
+
+def test_sensor_reading_retry_after_sqlite_reset_reuses_existing_firestore_document(
+    client, monkeypatch
+):
+    user_id = "sensor-restart-idempotency-user"
+    reading_id = "d1b2c3d4e5f607182736455667788990"
+    cloud_documents = {}
+
+    def create_or_confirm(payload):
+        key = (payload["user_id"], payload["id"])
+        if key in cloud_documents:
+            return "exists", dict(cloud_documents[key])
+        cloud_documents[key] = dict(payload)
+        return "synced", None
+
+    monkeypatch.setattr(api, "firestore_create_sensor_reading", create_or_confirm)
+    request = {
+        "reading_id": reading_id,
+        "timestamp": "2026-12-31T10:00:00+00:00",
+        "heart_rate_bpm": 74,
+        "hrv_ms": 42,
+        "gsr_raw": 1820,
+        "signal_quality": "moderate",
+        "source": "simulated",
+    }
+    headers = {"X-Demo-User": user_id}
+
+    first = client.post("/api/sensors", json=request, headers=headers)
+    assert first.status_code == 201, first.text
+
+    # Model a Render restart: cloud data survives while the local SQLite cache
+    # and its retry outbox are cleared.
+    with api.db_connection() as db:
+        db.execute("DELETE FROM sensor_firestore_outbox WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM sensor_readings WHERE user_id = ?", (user_id,))
+
+    retried = client.post("/api/sensors", json=request, headers=headers)
+    assert retried.status_code == 201, retried.text
+    assert retried.json()["reading"]["id"] == reading_id
+    assert retried.json()["cloud_sync"] == "synced"
+    assert len(cloud_documents) == 1
+
+    with api.db_connection() as db:
+        total = db.execute(
+            "SELECT COUNT(*) AS total FROM sensor_readings WHERE id = ? AND user_id = ?",
+            (reading_id, user_id),
+        ).fetchone()["total"]
+    assert total == 1
 
 
 def test_sensor_history_reads_only_the_matching_users_firestore_subcollection(
@@ -556,6 +861,101 @@ def test_recovery_session_rejects_completion_before_start(client):
     assert response.json()["detail"] == "completed_at cannot be earlier than started_at."
 
 
+def test_failed_recovery_session_firestore_backup_is_retried_and_cleared(client, monkeypatch):
+    """A locally saved recovery session survives a temporary Firestore outage."""
+    user_id = "recovery-session-cloud-retry-user"
+    headers = {"X-Demo-User": user_id}
+    now = datetime.now(timezone.utc)
+    started = now - timedelta(minutes=2)
+    completed = now - timedelta(minutes=1)
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+    response = client.post(
+        "/api/recovery/sessions",
+        json={
+            "activity": "breathing",
+            "started_at": started.isoformat(),
+            "completed_at": completed.isoformat(),
+            "duration_seconds": 60,
+            "completed": True,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201
+    session_id = response.json()["session"]["session_id"]
+
+    with api.db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT session_id, user_id, attempts
+            FROM recovery_session_firestore_outbox
+            WHERE session_id = ?
+            """,
+            (session_id,),
+        ).fetchone()
+    assert pending is not None
+    assert pending["user_id"] == user_id
+    assert pending["attempts"] == 0
+
+    writes = []
+
+    def successful_write(path, document_id, payload):
+        writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    assert api.retry_recovery_session_firestore_outbox() == 1
+    assert writes[0][0] == ("users", user_id, "recovery_sessions")
+    assert writes[0][1] == session_id
+    assert writes[0][2]["session_id"] == session_id
+
+    with api.db_connection() as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) AS total FROM recovery_session_firestore_outbox WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()["total"]
+    assert remaining == 0
+
+
+def test_recovery_session_firestore_outbox_retains_failed_retry(client, monkeypatch):
+    """A second cloud failure increments attempts instead of dropping the session."""
+    user_id = "recovery-session-cloud-retry-failure-user"
+    now = datetime.now(timezone.utc)
+    response = client.post(
+        "/api/recovery/sessions",
+        json={
+            "activity": "breathing",
+            "started_at": (now - timedelta(minutes=2)).isoformat(),
+            "completed_at": (now - timedelta(minutes=1)).isoformat(),
+            "duration_seconds": 60,
+            "completed": True,
+        },
+        headers={"X-Demo-User": user_id},
+    )
+    assert response.status_code == 201
+    session_id = response.json()["session"]["session_id"]
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+    api.enqueue_recovery_session_firestore_sync(
+        user_id, session_id, response.json()["session"]
+    )
+    assert api.retry_recovery_session_firestore_outbox() == 0
+
+    with api.db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT attempts, last_error
+            FROM recovery_session_firestore_outbox
+            WHERE session_id = ?
+            """,
+            (session_id,),
+        ).fetchone()
+    assert pending["attempts"] == 1
+    assert pending["last_error"] == "failed"
+
+
 def test_recovery_session_returns_before_after_comparison(client):
     """Recovery API should compare wearable readings around the session."""
     headers = {"X-Demo-User": "api-test-recovery-comparison"}
@@ -841,8 +1241,9 @@ def test_device_reading_requires_valid_x_device_token(client):
     assert status_response.json()["connected"] is True
 
 
-def test_device_reading_accepts_optional_gsr_and_temperature_as_null(client):
-    """The current BOM can upload PPG/IBI while optional sensors are absent."""
+def test_device_reading_preserves_partial_sample_when_gsr_acquisition_fails(client):
+    """A transient GSR acquisition failure is represented as null, not fabricated."""
+
     user_id = "neurosense-no-gsr-device-user"
     device_id = "neurosense-no-gsr-device"
     paired = pair_test_device(client, user_id, device_id)
@@ -869,46 +1270,224 @@ def test_device_reading_accepts_optional_gsr_and_temperature_as_null(client):
     assert reading["skin_temperature_c"] is None
 
 
-def test_paired_device_persists_reported_gsr_and_temperature(client):
-    """The paired-device API must persist sensor channels when real values arrive."""
-    user_id = "neurosense-gsr-temperature-device-user"
-    device_id = "neurosense-gsr-temperature-device"
+@pytest.mark.parametrize("gsr_raw", [-1, 4096])
+def test_device_reading_rejects_gsr_outside_12_bit_adc_range(client, gsr_raw):
+    """GSR ADC input must remain within the ESP32's 0..4095 raw-count range."""
+    user_id = f"neurosense-invalid-gsr-user-{gsr_raw}"
+    device_id = f"neurosense-invalid-gsr-device-{abs(gsr_raw)}"
     paired = pair_test_device(client, user_id, device_id)
 
     response = client.post(
         f"/api/devices/{device_id}/readings",
         json={
             "heart_rate_bpm": 76,
-            "hrv_ms": 35,
-            "gsr_raw": 1842,
-            "skin_temperature_c": 33.4,
-            "ibi_ms": [800, 835, 800],
-            "signal_quality": "moderate",
+            "gsr_raw": gsr_raw,
+            "source": "wearable",
+        },
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("gsr_raw", [0, 4095])
+def test_device_reading_accepts_gsr_adc_boundary_values(client, gsr_raw):
+    """Both endpoints of the 12-bit ADC range are valid raw measurements."""
+    user_id = f"neurosense-valid-gsr-user-{gsr_raw}"
+    device_id = f"neurosense-valid-gsr-device-{gsr_raw}"
+    paired = pair_test_device(client, user_id, device_id)
+
+    response = client.post(
+        f"/api/devices/{device_id}/readings",
+        json={
+            "heart_rate_bpm": 76,
+            "gsr_raw": gsr_raw,
             "source": "wearable",
         },
         headers={"X-Device-Token": paired["device_token"]},
     )
 
     assert response.status_code == 201, response.text
-    reading = response.json()["reading"]
-    assert reading["gsr_raw"] == 1842
-    assert reading["skin_temperature_c"] == 33.4
+    assert response.json()["reading"]["gsr_raw"] == gsr_raw
 
-    latest = client.get(
-        "/api/sensors/latest",
-        headers={"X-Demo-User": user_id},
-    )
-    assert latest.status_code == 200
-    assert latest.json()["data"]["gsr_raw"] == 1842
-    assert latest.json()["data"]["skin_temperature_c"] == 33.4
 
-    history = client.get(
-        "/api/sensors/history?limit=10",
-        headers={"X-Demo-User": user_id},
+def test_pair_device_fails_closed_when_cloud_ownership_cannot_be_checked(client, monkeypatch):
+    """A Firestore outage must not look like an unowned device after SQLite loss."""
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+
+    response = client.post(
+        "/api/devices/pair",
+        json={
+            "device_id": "neurosense-pairing-read-outage-device",
+            "device_name": "NeuroSense ESP32",
+        },
+        headers={"X-Demo-User": "neurosense-pairing-read-outage-user"},
     )
-    assert history.status_code == 200
-    assert history.json()["readings"][0]["gsr_raw"] == 1842
-    assert history.json()["readings"][0]["skin_temperature_c"] == 33.4
+
+    assert response.status_code == 503
+    assert "ownership could not be verified" in response.json()["detail"].lower()
+    with api.db_connection() as db:
+        stored = db.execute(
+            "SELECT device_id FROM devices WHERE device_id = ?",
+            ("neurosense-pairing-read-outage-device",),
+        ).fetchone()
+    assert stored is None
+
+
+def test_firestore_device_ownership_claim_is_transactional_across_users(monkeypatch):
+    """The Firestore index serializes device claims across multiple API instances."""
+    device_id = "neurosense-firestore-transaction-device"
+    now = api.iso()
+
+    class FakeSnapshot:
+        def __init__(self, payload):
+            self.exists = payload is not None
+            self.payload = dict(payload or {})
+
+        def to_dict(self):
+            return dict(self.payload)
+
+    class FakeTransaction:
+        def __init__(self):
+            self.reads = 0
+            self.writes = 0
+
+        def set(self, reference, payload):
+            self.writes += 1
+            reference.payload = dict(payload)
+
+    class FakeDocument:
+        def __init__(self):
+            self.payload = None
+            self.transactions = []
+
+        def get(self, transaction=None):
+            assert transaction is not None
+            transaction.reads += 1
+            return FakeSnapshot(self.payload)
+
+    class FakeCollection:
+        def __init__(self, reference):
+            self.reference = reference
+
+        def document(self, name):
+            assert name == device_id
+            return self.reference
+
+    class FakeFirestore:
+        def __init__(self):
+            self.reference = FakeDocument()
+            self.transactions = []
+
+        def collection(self, name):
+            assert name == "devices"
+            return FakeCollection(self.reference)
+
+        def transaction(self):
+            transaction = FakeTransaction()
+            self.transactions.append(transaction)
+            return transaction
+
+    fake = FakeFirestore()
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", fake)
+    monkeypatch.setattr(api.firestore, "transactional", lambda function: function)
+
+    def record(owner):
+        return {
+            "device_id": device_id,
+            "user_id": owner,
+            "device_name": "NeuroSense ESP32",
+            "token_hash": (owner[0] * 64),
+            "created_at": now,
+            "last_seen": None,
+            "active": 1,
+        }
+
+    first = api.claim_firestore_device_ownership(record("owner-a"))
+    second = api.claim_firestore_device_ownership(record("owner-b"))
+    same_owner = api.claim_firestore_device_ownership(record("owner-a"))
+
+    assert first == "claimed"
+    assert second == "already_owned"
+    assert same_owner == "claimed"
+    assert fake.reference.payload["user_id"] == "owner-a"
+    assert [tx.writes for tx in fake.transactions] == [1, 0, 1]
+    assert all(tx.reads == 1 for tx in fake.transactions)
+
+
+def test_pair_device_rejects_cloud_owned_device_after_sqlite_reset(client, monkeypatch):
+    """The cloud ownership index must stop a different UID claiming a lost local device."""
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    owner_record = {
+        "device_id": "neurosense-cloud-owned-device",
+        "user_id": "neurosense-original-owner",
+        "active": True,
+        "token_hash": "a" * 64,
+    }
+    monkeypatch.setattr(
+        api,
+        "claim_firestore_device_ownership",
+        lambda record: (
+            "already_owned"
+            if record["device_id"] == owner_record["device_id"]
+            and record["user_id"] != owner_record["user_id"]
+            else "claimed"
+        ),
+    )
+
+    response = client.post(
+        "/api/devices/pair",
+        json={
+            "device_id": owner_record["device_id"],
+            "device_name": "Attempted reassignment",
+        },
+        headers={"X-Demo-User": "neurosense-new-owner"},
+    )
+
+    assert response.status_code == 409
+    with api.db_connection() as db:
+        stored = db.execute(
+            "SELECT device_id FROM devices WHERE device_id = ?",
+            (owner_record["device_id"],),
+        ).fetchone()
+    assert stored is None
+
+
+def test_concurrent_pairing_cannot_assign_one_device_to_two_users(client, monkeypatch):
+    """Only one account may win a simultaneous first-pair operation."""
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", None)
+    monkeypatch.setattr(api, "APP_ENV", "development")
+    device_id = "neurosense-concurrent-first-pair-device"
+    payload = SimpleNamespace(
+        device_id=device_id,
+        device_name="Concurrent Pair Test",
+    )
+
+    def attempt_pair(user_id):
+        try:
+            api.pair_device(payload, user_id)
+            return "success", user_id
+        except api.HTTPException as error:
+            return error.status_code, user_id
+
+    user_ids = ["neurosense-racing-owner-a", "neurosense-racing-owner-b"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(attempt_pair, user_ids))
+
+    assert [result[0] for result in results].count("success") == 1
+    assert [result[0] for result in results].count(409) == 1
+    winner = next(user_id for status, user_id in results if status == "success")
+
+    with api.db_connection() as db:
+        stored = db.execute(
+            "SELECT user_id FROM devices WHERE device_id = ?",
+            (device_id,),
+        ).fetchone()
+    assert stored is not None
+    assert stored["user_id"] == winner
 
 
 def test_device_cannot_be_paired_to_two_different_users(client):
@@ -1038,6 +1617,75 @@ def test_baseline_calibration_rejects_fewer_than_ten_readings(client):
     assert "at least 10" in response.json()["detail"].lower()
 
 
+def test_failed_baseline_firestore_backup_is_retried_and_cleared(client, monkeypatch):
+    """A calibrated baseline remains durable locally and retries cloud backup."""
+    user_id = "neurosense-baseline-cloud-retry"
+    add_ten_wearable_readings(client, user_id)
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+
+    calibrated = client.post(
+        "/api/baseline/calibrate",
+        headers={"X-Demo-User": user_id},
+    )
+    assert calibrated.status_code == 200
+    baseline = calibrated.json()["baseline"]
+    assert baseline["gsr_raw"] is not None
+
+    with api.db_connection() as db:
+        pending = db.execute(
+            "SELECT user_id, attempts FROM baseline_firestore_outbox WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    assert pending is not None
+    assert pending["attempts"] == 0
+
+    writes = []
+
+    def successful_write(path, document_id, payload):
+        writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    assert api.retry_baseline_firestore_outbox() == 1
+    assert writes[0][0] == ("users", user_id, "baselines")
+    assert writes[0][1] == "current"
+    assert writes[0][2]["gsr_raw"] == baseline["gsr_raw"]
+
+    with api.db_connection() as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) AS total FROM baseline_firestore_outbox WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["total"]
+    assert remaining == 0
+
+
+def test_baseline_cloud_retry_retains_failure_and_increments_attempts(client, monkeypatch):
+    """A repeated cloud failure keeps the latest per-user baseline pending."""
+    user_id = "neurosense-baseline-cloud-retry-failure"
+    payload = {
+        "user_id": user_id,
+        "calibrated_at": api.iso(),
+        "sample_count": 10,
+        "heart_rate_bpm": 72,
+        "hrv_ms": 40,
+        "gsr_raw": 1600,
+        "skin_temperature_c": 33.0,
+    }
+    api.enqueue_baseline_firestore_sync(user_id, payload)
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+
+    assert api.retry_baseline_firestore_outbox() == 0
+    with api.db_connection() as db:
+        pending = db.execute(
+            "SELECT attempts, last_error FROM baseline_firestore_outbox WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    assert pending["attempts"] == 1
+    assert pending["last_error"] == "failed"
+
+
 def test_baseline_calibration_saves_and_returns_personal_baseline(client):
     """API Test 4b: ten recent readings produce a retrievable baseline."""
     user_id = "neurosense-baseline-success"
@@ -1091,6 +1739,15 @@ def test_stress_prediction_api_uses_baseline_and_records_high_stress_event(
         "STRESS_MODEL",
         DeterministicStressModel(),
     )
+    event_writes = []
+
+    def fail_event_cloud_write(path, document_id, payload):
+        if path[-1] == "high_stress_events":
+            event_writes.append((path, document_id, dict(payload)))
+            return "failed"
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", fail_event_cloud_write)
 
     reading = post_wearable_reading(
         client,
@@ -1130,7 +1787,35 @@ def test_stress_prediction_api_uses_baseline_and_records_high_stress_event(
     assert events.status_code == 200
     assert events.json()["total"] == 1
     assert events.json()["events"][0]["stress_probability"] == 0.8
+    assert len(event_writes) == 1
+    event_id = event_writes[0][1]
+    assert event_id == f"stress-{reading.json()['reading']['id']}"
 
+    with api.db_connection() as db:
+        queued = db.execute(
+            "SELECT event_id, user_id, payload_json FROM stress_event_firestore_outbox"
+        ).fetchall()
+    assert len(queued) == 1
+    assert queued[0]["event_id"] == event_id
+    assert queued[0]["user_id"] == user_id
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    successful_writes = []
+
+    def sync_event_cloud_write(path, document_id, payload):
+        successful_writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", sync_event_cloud_write)
+    assert api.retry_stress_event_firestore_outbox() == 1
+    assert successful_writes[0][0] == ("users", user_id, "high_stress_events")
+    assert successful_writes[0][1] == event_id
+
+    with api.db_connection() as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) AS total FROM stress_event_firestore_outbox"
+        ).fetchone()["total"]
+    assert remaining == 0
 
 
 def test_stress_prediction_reports_missing_temperature_as_imputed(monkeypatch):
@@ -1426,6 +2111,18 @@ def test_haptic_command_is_created_polled_and_acknowledged(client):
         for item in polled.json()["commands"]
     )
 
+    # The first response may be lost after the backend marks this command
+    # delivered; it must remain visible until device ACK or expiry.
+    polled_again = client.get(
+        f"/api/devices/{device_id}/commands",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert polled_again.status_code == 200
+    assert any(
+        item["command_id"] == command["command_id"]
+        for item in polled_again.json()["commands"]
+    )
+
     acknowledged = client.post(
         f"/api/devices/{device_id}/commands/{command['command_id']}/ack",
         headers={"X-Device-Token": paired["device_token"]},
@@ -1433,6 +2130,187 @@ def test_haptic_command_is_created_polled_and_acknowledged(client):
     assert acknowledged.status_code == 200
     assert acknowledged.json()["success"] is True
     assert acknowledged.json()["status"] == "acknowledged"
+    assert acknowledged.json()["already_acknowledged"] is False
+
+    retried_acknowledgement = client.post(
+        f"/api/devices/{device_id}/commands/{command['command_id']}/ack",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert retried_acknowledgement.status_code == 200
+    assert retried_acknowledgement.json()["already_acknowledged"] is True
+
+    polled_after_ack = client.get(
+        f"/api/devices/{device_id}/commands",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert polled_after_ack.status_code == 200
+    assert polled_after_ack.json()["commands"] == []
+
+
+def test_haptic_ack_rehydrates_pending_command_after_local_database_loss(client, monkeypatch):
+    """A device ACK must retire a cloud-pending command after a server restart."""
+    user_id = "neurosense-haptic-pending-ack-restore-user"
+    device_id = "neurosense-haptic-pending-ack-restore-device"
+    paired = pair_test_device(client, user_id, device_id)
+    client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers={"X-Demo-User": user_id},
+    )
+    created = client.post(
+        "/api/haptic/commands",
+        json={"device_id": device_id, "duration_ms": 500},
+        headers={"X-Demo-User": user_id},
+    )
+    assert created.status_code == 201
+    command_id = created.json()["command_id"]
+
+    # Simulate the cloud snapshot staying at "pending" because the delivered
+    # state write failed just before the ephemeral SQLite database was lost.
+    cloud_command = {
+        "command_id": command_id,
+        "user_id": user_id,
+        "device_id": device_id,
+        "duration_ms": 500,
+        "command_status": "pending",
+        "created_at": api.iso(),
+        "delivered_at": None,
+        "acknowledged_at": None,
+    }
+    with api.db_connection() as db:
+        db.execute("DELETE FROM haptic_commands WHERE command_id = ?", (command_id,))
+
+    monkeypatch.setattr(
+        api,
+        "firestore_read_document",
+        lambda path, document_id: cloud_command
+        if path == ("users", user_id, "haptic_commands") and document_id == command_id
+        else None,
+    )
+
+    def successful_write(path, document_id, payload):
+        if path == ("users", user_id, "haptic_commands") and document_id == command_id:
+            cloud_command.update(dict(payload))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+
+    acknowledged = client.post(
+        f"/api/devices/{device_id}/commands/{command_id}/ack",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert acknowledged.status_code == 200
+    assert acknowledged.json()["status"] == "acknowledged"
+    assert acknowledged.json()["cloud_sync"] == "synced"
+    assert cloud_command["command_status"] == "acknowledged"
+
+    with api.db_connection() as db:
+        stored = db.execute(
+            "SELECT command_status FROM haptic_commands WHERE command_id = ?",
+            (command_id,),
+        ).fetchone()
+    assert stored["command_status"] == "acknowledged"
+
+    # After another local reset, cloud recovery must not redeliver the ACKed cue.
+    with api.db_connection() as db:
+        db.execute("DELETE FROM haptic_commands WHERE command_id = ?", (command_id,))
+    monkeypatch.setattr(
+        api,
+        "firestore_read_collection",
+        lambda path, **kwargs: [dict(cloud_command)]
+        if path == ("users", user_id, "haptic_commands") else [],
+    )
+    polled = client.get(
+        f"/api/devices/{device_id}/commands",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert polled.status_code == 200
+    assert polled.json()["commands"] == []
+
+
+def test_haptic_cloud_recovery_reads_newest_command_history_first(client, monkeypatch):
+    user_id = "neurosense-haptic-newest-first-user"
+    device_id = "neurosense-haptic-newest-first-device"
+    paired = pair_test_device(client, user_id, device_id)
+    client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers={"X-Demo-User": user_id},
+    )
+    captured = {}
+
+    def read_cloud(path, **kwargs):
+        if path == ("users", user_id, "haptic_commands"):
+            captured.update(kwargs)
+        return []
+
+    monkeypatch.setattr(api, "firestore_read_collection", read_cloud)
+    polled = client.get(
+        f"/api/devices/{device_id}/commands",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert polled.status_code == 200
+    assert captured["limit"] == 100
+    assert captured["order_by"] == "created_at"
+    assert captured["descending"] is True
+
+
+def test_haptic_ack_rehydrates_delivered_command_after_local_database_loss(client, monkeypatch):
+    user_id = "neurosense-haptic-ack-restore-user"
+    device_id = "neurosense-haptic-ack-restore-device"
+    paired = pair_test_device(client, user_id, device_id)
+    client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers={"X-Demo-User": user_id},
+    )
+    created = client.post(
+        "/api/haptic/commands",
+        json={"device_id": device_id, "duration_ms": 500},
+        headers={"X-Demo-User": user_id},
+    )
+    assert created.status_code == 201
+    command_id = created.json()["command_id"]
+
+    polled = client.get(
+        f"/api/devices/{device_id}/commands",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert polled.status_code == 200
+    assert any(item["command_id"] == command_id for item in polled.json()["commands"])
+
+    cloud_document = {
+        "command_id": command_id,
+        "user_id": user_id,
+        "device_id": device_id,
+        "duration_ms": 500,
+        "command_status": "delivered",
+        "created_at": api.iso(),
+        "delivered_at": api.iso(),
+        "acknowledged_at": None,
+    }
+    with api.db_connection() as db:
+        db.execute("DELETE FROM haptic_commands WHERE command_id = ?", (command_id,))
+
+    monkeypatch.setattr(
+        api, "firestore_read_document",
+        lambda path, document_id: cloud_document
+        if path == ("users", user_id, "haptic_commands") and document_id == command_id
+        else None,
+    )
+    acknowledged = client.post(
+        f"/api/devices/{device_id}/commands/{command_id}/ack",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert acknowledged.status_code == 200
+    assert acknowledged.json()["status"] == "acknowledged"
+
+    with api.db_connection() as db:
+        stored = db.execute(
+            "SELECT command_status FROM haptic_commands WHERE command_id = ?",
+            (command_id,),
+        ).fetchone()
+    assert stored["command_status"] == "acknowledged"
 
 
 def test_haptic_command_is_rejected_when_preference_is_off(client):
@@ -2134,6 +3012,57 @@ def test_root_endpoint_reports_neurosense_identity(client):
     assert body["status"] == "online"
 
 
+def test_summary_firestore_failure_does_not_commit_window_and_retry_recovers(client, monkeypatch):
+    """A failed cloud summary write leaves its window available for the next pass."""
+    user_id = "summary-cloud-retry-user"
+    old_timestamp = (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat()
+    reading = post_wearable_reading(
+        client,
+        user_id,
+        heart_rate_bpm=79,
+        hrv_ms=39,
+        gsr_raw=1740,
+        timestamp=old_timestamp,
+    )
+    assert reading.status_code == 201
+
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+    first = api.create_due_summaries()
+    assert first == 0
+
+    with api.db_connection() as db:
+        summaries = db.execute(
+            "SELECT COUNT(*) AS total FROM summaries WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["total"]
+        state = db.execute(
+            "SELECT last_period_end FROM monitoring_summary_state WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    assert summaries == 0
+    assert state is not None
+    assert api.parse_iso(state["last_period_end"]) <= api.parse_iso(old_timestamp)
+
+    writes = []
+
+    def successful_write(path, document_id, payload):
+        writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    recovered = api.create_due_summaries()
+    assert recovered == 1
+    assert writes
+    assert writes[0][0] == ("users", user_id, "summaries")
+
+    with api.db_connection() as db:
+        summaries = db.execute(
+            "SELECT COUNT(*) AS total FROM summaries WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["total"]
+    assert summaries == 1
+
+
 def test_three_hour_summary_generation_is_idempotent(client):
     """API Test 8b: the same three-hour summary window is not duplicated."""
     from datetime import datetime, timedelta, timezone
@@ -2215,12 +3144,13 @@ def test_cloud_device_records_restore_after_local_database_reset(client, monkeyp
     assert response.json()["devices"][0]["device_name"] == "Restored ESP32"
 
 
-def test_haptic_queue_is_not_delivered_after_user_disables_preference(client):
-    """Turning haptics OFF after queueing prevents a not-yet-delivered pulse."""
+def test_haptic_queue_is_cancelled_when_user_disables_preference(client):
+    """An OFF/ON toggle must not replay a command queued before opt-out."""
     user_id = "neurosense-haptic-opt-out-user"
     device_id = "neurosense-haptic-opt-out-device"
     paired = pair_test_device(client, user_id, device_id)
     headers = {"X-Demo-User": user_id}
+    token_headers = {"X-Device-Token": paired["device_token"]}
 
     enabled = client.put(
         "/api/settings/haptic",
@@ -2235,6 +3165,7 @@ def test_haptic_queue_is_not_delivered_after_user_disables_preference(client):
         headers=headers,
     )
     assert queued.status_code == 201
+    command_id = queued.json()["command_id"]
 
     disabled = client.put(
         "/api/settings/haptic",
@@ -2242,10 +3173,190 @@ def test_haptic_queue_is_not_delivered_after_user_disables_preference(client):
         headers=headers,
     )
     assert disabled.status_code == 200
+    assert disabled.json()["cancelled_commands"] == 1
 
+    state = client.get(
+        "/api/haptic/commands/" + command_id,
+        headers=headers,
+    )
+    assert state.status_code == 200
+    assert state.json()["status"] == "cancelled"
+
+    # Turning haptics ON again must not resurrect the old cue.
+    reenabled = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers=headers,
+    )
+    assert reenabled.status_code == 200
     polled = client.get(
         "/api/devices/{}/commands".format(device_id),
-        headers={"X-Device-Token": paired["device_token"]},
+        headers=token_headers,
+    )
+    assert polled.status_code == 200
+    assert polled.json()["commands"] == []
+
+
+def test_haptic_opt_out_persists_cloud_off_before_pending_command_read(
+    client, monkeypatch
+):
+    user_id = "neurosense-haptic-read-outage-user"
+    operations = []
+
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(
+        api,
+        "firestore_write",
+        lambda path, document_id, payload: (
+            operations.append(("write", path, document_id, dict(payload))) or "synced"
+        ),
+    )
+
+    def failed_read(path, **kwargs):
+        operations.append(("read", path))
+        return [], False
+
+    monkeypatch.setattr(api, "firestore_read_collection_checked", failed_read)
+
+    api.app.dependency_overrides[api.current_user_id] = lambda: user_id
+    try:
+        response = client.put(
+            "/api/settings/haptic",
+            json={"haptic_enabled": False},
+            headers={"X-Demo-User": user_id},
+        )
+    finally:
+        api.app.dependency_overrides.pop(api.current_user_id, None)
+
+    assert response.status_code == 503
+    assert operations[0][0] == "write"
+    assert operations[0][1] == ("users", user_id, "settings")
+    assert operations[0][2] == "preferences"
+    assert operations[0][3]["haptic_enabled"] is False
+    assert operations[1] == ("read", ("users", user_id, "haptic_commands"))
+
+
+def test_haptic_opt_out_returns_503_if_cloud_command_cancellation_fails(
+    client, monkeypatch
+):
+    user_id = "neurosense-haptic-cancel-write-failure-user"
+    cloud_command = {
+        "command_id": "cloud-pending-haptic-cue",
+        "user_id": user_id,
+        "device_id": "neurosense-haptic-cancel-device",
+        "duration_ms": 500,
+        "command_status": "pending",
+        "created_at": api.iso(),
+        "delivered_at": None,
+        "acknowledged_at": None,
+    }
+    operations = []
+
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(
+        api,
+        "firestore_read_collection_checked",
+        lambda path, **kwargs: (
+            [dict(cloud_command)] if path == ("users", user_id, "haptic_commands") else [],
+            True,
+        ),
+    )
+
+    def flaky_write(path, document_id, payload):
+        operations.append((path, document_id, dict(payload)))
+        if path == ("users", user_id, "haptic_commands"):
+            return "failed"
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", flaky_write)
+
+    api.app.dependency_overrides[api.current_user_id] = lambda: user_id
+    try:
+        response = client.put(
+            "/api/settings/haptic",
+            json={"haptic_enabled": False},
+            headers={"X-Demo-User": user_id},
+        )
+    finally:
+        api.app.dependency_overrides.pop(api.current_user_id, None)
+
+    assert response.status_code == 503
+    assert operations[0][0] == ("users", user_id, "settings")
+    assert operations[0][2]["haptic_enabled"] is False
+    assert operations[1][0] == ("users", user_id, "haptic_commands")
+    assert operations[1][2]["command_status"] == "cancelled"
+
+
+def test_haptic_opt_out_cancels_cloud_only_commands_after_sqlite_reset(client, monkeypatch):
+    """A cloud-pending cue is cancelled even when its local SQLite row is gone."""
+    user_id = "neurosense-haptic-cloud-opt-out-user"
+    device_id = "neurosense-haptic-cloud-opt-out-device"
+    paired = pair_test_device(client, user_id, device_id)
+    user_headers = {"X-Demo-User": user_id}
+    token_headers = {"X-Device-Token": paired["device_token"]}
+
+    enabled = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers=user_headers,
+    )
+    assert enabled.status_code == 200
+    queued = client.post(
+        "/api/haptic/commands",
+        json={"device_id": device_id, "duration_ms": 600},
+        headers=user_headers,
+    )
+    assert queued.status_code == 201
+    command_id = queued.json()["command_id"]
+
+    cloud_command = {
+        "command_id": command_id,
+        "user_id": user_id,
+        "device_id": device_id,
+        "duration_ms": 600,
+        "command_status": "pending",
+        "created_at": api.iso(),
+        "delivered_at": None,
+        "acknowledged_at": None,
+    }
+    with api.db_connection() as db:
+        db.execute("DELETE FROM haptic_commands WHERE command_id = ?", (command_id,))
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(
+        api,
+        "firestore_read_collection_checked",
+        lambda path, **kwargs: (
+            [dict(cloud_command)] if path == ("users", user_id, "haptic_commands") else [],
+            True,
+        ),
+    )
+
+    def successful_write(path, document_id, payload):
+        if path == ("users", user_id, "haptic_commands") and document_id == command_id:
+            cloud_command.update(dict(payload))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    disabled = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": False},
+        headers=user_headers,
+    )
+    assert disabled.status_code == 200
+    assert disabled.json()["cancelled_commands"] == 1
+    assert cloud_command["command_status"] == "cancelled"
+
+    client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers=user_headers,
+    )
+    polled = client.get(
+        "/api/devices/{}/commands".format(device_id),
+        headers=token_headers,
     )
     assert polled.status_code == 200
     assert polled.json()["commands"] == []
@@ -2665,6 +3776,462 @@ def test_telegram_test_endpoint_requires_an_opted_in_chat(client, monkeypatch):
     assert "No Telegram contact" in response.json()["detail"]
 
 
+def test_telegram_alert_cooldown_reservation_is_transactional_and_idempotent(monkeypatch):
+    """Concurrent alert attempts must observe one durable six-hour reservation."""
+    from datetime import datetime, timezone
+
+    user_id = "neurosense-telegram-transaction-user"
+
+    class FakeSnapshot:
+        def __init__(self, payload):
+            self.exists = payload is not None
+            self._payload = dict(payload or {})
+
+        def to_dict(self):
+            return dict(self._payload)
+
+    class FakeTransaction:
+        def __init__(self):
+            self.reads = 0
+            self.writes = 0
+
+        def set(self, reference, payload):
+            self.writes += 1
+            reference.payload = dict(payload)
+
+    class FakeDocument:
+        def __init__(self):
+            self.payload = None
+            self.read_transactions = []
+
+        def get(self, transaction=None):
+            self.read_transactions.append(transaction)
+            return FakeSnapshot(self.payload)
+
+    class FakeCollection:
+        def __init__(self, document):
+            self._document = document
+
+        def document(self, document_id):
+            assert document_id == "current"
+            return self._document
+
+    class FakeFirestore:
+        def __init__(self):
+            self.reference = FakeDocument()
+            self.transactions = []
+
+        def transaction(self):
+            transaction = FakeTransaction()
+            self.transactions.append(transaction)
+            return transaction
+
+    fake_firestore = FakeFirestore()
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", fake_firestore)
+    monkeypatch.setattr(
+        api,
+        "telegram_user_collection",
+        lambda owner, name: (
+            FakeCollection(fake_firestore.reference)
+            if owner == user_id and name == "telegram_emergency_alert_state"
+            else (_ for _ in ()).throw(AssertionError("Unexpected Firestore path"))
+        ),
+    )
+    monkeypatch.setattr(api.firestore, "transactional", lambda function: function)
+
+    now = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+    first_status, first_state = api.reserve_telegram_alert_cooldown(user_id, now)
+
+    assert first_status == "reserved"
+    assert first_state["user_id"] == user_id
+    assert first_state["last_attempt_status"] == "pending"
+    assert fake_firestore.reference.read_transactions[0] is fake_firestore.transactions[0]
+    assert fake_firestore.transactions[0].writes == 1
+
+    second_status, second_state = api.reserve_telegram_alert_cooldown(user_id, now)
+
+    assert second_status == "cooldown"
+    assert second_state["last_attempt_id"] == first_state["last_attempt_id"]
+    assert len(fake_firestore.reference.read_transactions) == 2
+    assert fake_firestore.transactions[1].writes == 0
+
+
+def test_telegram_webhook_registration_uses_secret_and_expected_route(monkeypatch):
+    configure_test_telegram(monkeypatch)
+    calls = []
+
+    def fake_api_call(method, payload):
+        calls.append((method, dict(payload)))
+        return {"ok": True, "result": True}
+
+    monkeypatch.setattr(api, "telegram_api_call", fake_api_call)
+
+    assert api.configure_telegram_webhook() is True
+    assert len(calls) == 1
+    method, payload = calls[0]
+    assert method == "setWebhook"
+    assert payload["url"] == "https://neurosense-test.onrender.com/api/telegram/webhook"
+    assert payload["secret_token"] == api.telegram_webhook_secret()
+    assert payload["allowed_updates"] == ["message"]
+    assert payload["drop_pending_updates"] is False
+
+
+def test_telegram_emergency_alert_requires_three_events_and_respects_cooldown(client, monkeypatch):
+    """Only three distinct high-stress events trigger one alert per cooldown."""
+    from datetime import timedelta
+
+    configure_test_telegram(monkeypatch)
+    user_id = "neurosense-telegram-alert-threshold"
+    sent = []
+    monkeypatch.setattr(
+        api,
+        "send_user_telegram_alert",
+        lambda owner, title, body: (
+            sent.append((owner, title, body)) or ("sent", 1)
+        ),
+    )
+
+    now = api.utc_now()
+    with api.db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO telegram_emergency_invites (
+                invite_id, user_id, contact_name, token_hash,
+                created_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "telegram-alert-threshold-invite",
+                user_id,
+                "Parent",
+                "b" * 64,
+                api.iso(now),
+                api.iso(now + timedelta(days=1)),
+            ),
+        )
+        db.execute(
+            """
+            INSERT INTO telegram_emergency_contacts (
+                contact_id, invite_id, user_id, chat_id,
+                created_at, last_seen_at, active
+            ) VALUES (?, ?, ?, ?, ?, ?, 1)
+            """,
+            (
+                "telegram-alert-threshold-contact",
+                "telegram-alert-threshold-invite",
+                user_id,
+                "440099",
+                api.iso(now),
+                api.iso(now),
+            ),
+        )
+        for index in range(2):
+            reading_id = f"telegram-alert-reading-{index}"
+            occurred_at = api.iso(now - timedelta(seconds=30 * index))
+            db.execute(
+                """
+                INSERT INTO sensor_readings (
+                    id, user_id, device_id, timestamp, received_at,
+                    signal_quality, source
+                ) VALUES (?, ?, ?, ?, ?, 'good', 'wearable')
+                """,
+                (reading_id, user_id, "telegram-alert-device", occurred_at, occurred_at),
+            )
+            db.execute(
+                """
+                INSERT INTO high_stress_events (
+                    event_id, user_id, reading_id, stress_probability, occurred_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (f"telegram-alert-event-{index}", user_id, reading_id, 0.95, occurred_at),
+            )
+
+    assert api.maybe_send_emergency_telegram_alert(user_id, 0.99) == "awaiting_repeated_readings"
+    assert sent == []
+
+    reading_id = "telegram-alert-reading-2"
+    occurred_at = api.iso(now - timedelta(seconds=60))
+    with api.db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO sensor_readings (
+                id, user_id, device_id, timestamp, received_at,
+                signal_quality, source
+            ) VALUES (?, ?, ?, ?, ?, 'good', 'wearable')
+            """,
+            (reading_id, user_id, "telegram-alert-device", occurred_at, occurred_at),
+        )
+        db.execute(
+            """
+            INSERT INTO high_stress_events (
+                event_id, user_id, reading_id, stress_probability, occurred_at
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            ("telegram-alert-event-2", user_id, reading_id, 0.97, occurred_at),
+        )
+
+    assert api.maybe_send_emergency_telegram_alert(user_id, 0.99) == "sent"
+    assert len(sent) == 1
+    assert sent[0][0] == user_id
+    assert api.maybe_send_emergency_telegram_alert(user_id, 0.99) == "cooldown"
+    assert len(sent) == 1
+
+
+def test_telegram_contact_limit_does_not_consume_invitation_or_claim_chat(monkeypatch):
+    """A full contact list must not burn a one-use invite before acceptance."""
+    user_id = "neurosense-telegram-contact-limit-user"
+    invite_id = "neurosense-telegram-contact-limit-invite"
+    token = "contact-limit-test-token"
+    sent = []
+    claim_calls = []
+
+    class Snapshot:
+        def __init__(self, payload):
+            self.exists = payload is not None
+            self.payload = dict(payload or {})
+
+        def to_dict(self):
+            return dict(self.payload)
+
+    class Document:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def get(self):
+            return Snapshot(self.payload)
+
+    class Collection:
+        def __init__(self, kind):
+            self.kind = kind
+
+        def document(self, document_id):
+            if self.kind == "invites":
+                assert document_id == invite_id
+                return Document({
+                    "invite_id": invite_id,
+                    "user_id": user_id,
+                    "contact_name": "Parent",
+                    "expires_at": api.iso(api.utc_now() + api.timedelta(days=1)),
+                    "revoked_at": None,
+                })
+            assert self.kind == "contacts"
+            return Document(None)
+
+        def stream(self):
+            return [
+                Snapshot({"active": True, "user_id": user_id})
+                for _ in range(api.TELEGRAM_MAX_CONTACTS)
+            ]
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(api, "telegram_webhook_secret", lambda: "test-secret")
+    monkeypatch.setattr(
+        api,
+        "telegram_global_document",
+        lambda name, document_id: (
+            Document({"user_id": user_id, "invite_id": invite_id})
+            if name == "telegram_invite_tokens" and document_id == api.token_digest(token)
+            else (_ for _ in ()).throw(AssertionError("No chat-link claim should happen"))
+        ),
+    )
+    monkeypatch.setattr(
+        api,
+        "telegram_user_collection",
+        lambda owner, name: (
+            Collection("invites")
+            if owner == user_id and name == "telegram_emergency_invites"
+            else Collection("contacts")
+            if owner == user_id and name == "telegram_emergency_contacts"
+            else (_ for _ in ()).throw(AssertionError("Unexpected Telegram collection"))
+        ),
+    )
+    monkeypatch.setattr(
+        api,
+        "telegram_firestore_documents",
+        lambda _collection: [
+            {"active": True, "user_id": user_id}
+            for _ in range(api.TELEGRAM_MAX_CONTACTS)
+        ],
+    )
+    monkeypatch.setattr(
+        api,
+        "claim_telegram_invite_for_chat",
+        lambda *args, **kwargs: (claim_calls.append((args, kwargs)) or "claimed"),
+    )
+    monkeypatch.setattr(
+        api,
+        "send_telegram_message",
+        lambda chat_id, text: sent.append((chat_id, text)),
+    )
+
+    response = api.telegram_webhook(
+        {
+            "message": {
+                "chat": {"type": "private", "id": 440003},
+                "from": {"id": 440003, "username": "newcontact", "first_name": "New"},
+                "text": "/start " + token,
+            }
+        },
+        "test-secret",
+    )
+
+    assert response == {"ok": True}
+    assert claim_calls == []
+    assert "contact limit" in sent[-1][1].lower()
+
+
+def test_telegram_invitation_is_bound_to_one_chat_and_same_chat_retry_is_safe(client, monkeypatch):
+    """One invite cannot silently fan out alerts to multiple Telegram accounts."""
+    configure_test_telegram(monkeypatch)
+    sent = []
+    monkeypatch.setattr(
+        api,
+        "telegram_api_call",
+        lambda method, payload: (sent.append((method, payload)) or {"ok": True, "result": True}),
+    )
+    user_id = "neurosense-telegram-single-use-invite"
+    invite = create_test_telegram_invite(client, user_id, "Parent")
+    token = invite["invite_url"].split("start=", 1)[1]
+
+    first = start_test_telegram_contact(client, token, 440001, "parent")
+    assert first.status_code == 200
+
+    same_chat_retry = start_test_telegram_contact(client, token, 440001, "parent")
+    assert same_chat_retry.status_code == 200
+
+    second_chat = start_test_telegram_contact(client, token, 440002, "otherperson")
+    assert second_chat.status_code == 200
+    assert "already been connected to another Telegram account" in sent[-1][1]["text"]
+
+    listed = client.get(
+        "/api/telegram-contacts",
+        headers={"X-Demo-User": user_id},
+    )
+    assert listed.status_code == 200
+    assert len(listed.json()["contacts"]) == 1
+    assert listed.json()["contacts"][0]["status"] == "connected"
+
+
+def test_firestore_telegram_invite_claim_atomically_owns_both_invite_chat_and_contact(monkeypatch):
+    """Invite, private chat link and active contact are one atomic claim."""
+    from datetime import datetime, timedelta, timezone
+
+    owner_a = "neurosense-telegram-firestore-invite-owner-a"
+    owner_b = "neurosense-telegram-firestore-invite-owner-b"
+    invite_a = "telegram-invite-claim-a"
+    invite_b = "telegram-invite-claim-b"
+    now = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+    chat_id = "440001"
+    chat_document_id = api.telegram_chat_document_id(chat_id)
+
+    class FakeSnapshot:
+        def __init__(self, payload):
+            self.exists = payload is not None
+            self.payload = dict(payload or {})
+
+        def to_dict(self):
+            return dict(self.payload)
+
+    class FakeTransaction:
+        def __init__(self):
+            self.writes = 0
+            self.reads = 0
+
+        def set(self, reference, payload, merge=False):
+            self.writes += 1
+            if merge:
+                reference.payload.update(dict(payload))
+            else:
+                reference.payload = dict(payload)
+
+    class FakeDocument:
+        def __init__(self, payload=None):
+            self.payload = dict(payload or {})
+
+        def get(self, transaction=None):
+            assert transaction is not None
+            transaction.reads += 1
+            return FakeSnapshot(self.payload)
+
+    class FakeCollection:
+        def __init__(self, owner, collection_name):
+            self.owner = owner
+            self.collection_name = collection_name
+
+        def document(self, document_id):
+            if self.collection_name == "telegram_emergency_invites":
+                return fake.invites[(self.owner, document_id)]
+            assert self.collection_name == "telegram_emergency_contacts"
+            return fake.contacts.setdefault(
+                (self.owner, document_id),
+                FakeDocument(),
+            )
+
+    class FakeFirestore:
+        def __init__(self):
+            expires_at = api.iso(now + timedelta(days=1))
+            self.invites = {
+                (owner_a, invite_a): FakeDocument({
+                    "invite_id": invite_a,
+                    "user_id": owner_a,
+                    "expires_at": expires_at,
+                    "revoked_at": None,
+                }),
+                (owner_b, invite_b): FakeDocument({
+                    "invite_id": invite_b,
+                    "user_id": owner_b,
+                    "expires_at": expires_at,
+                    "revoked_at": None,
+                }),
+            }
+            self.chat_links = {}
+            self.contacts = {}
+            self.transactions = []
+
+        def transaction(self):
+            transaction = FakeTransaction()
+            self.transactions.append(transaction)
+            return transaction
+
+    fake = FakeFirestore()
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", fake)
+    monkeypatch.setattr(api.firestore, "transactional", lambda function: function)
+    monkeypatch.setattr(
+        api,
+        "telegram_user_collection",
+        lambda owner, name: FakeCollection(owner, name),
+    )
+    monkeypatch.setattr(
+        api,
+        "telegram_global_document",
+        lambda name, document_id: (
+            fake.chat_links.setdefault(document_id, FakeDocument())
+            if name == "telegram_chat_links"
+            else (_ for _ in ()).throw(AssertionError("Unexpected global Firestore document"))
+        ),
+    )
+
+    first = api.claim_telegram_invite_for_chat(owner_a, invite_a, chat_id, now)
+    same_chat_retry = api.claim_telegram_invite_for_chat(owner_a, invite_a, chat_id, now)
+    second_chat = api.claim_telegram_invite_for_chat(owner_a, invite_a, "440002", now)
+    second_invite_same_chat = api.claim_telegram_invite_for_chat(owner_b, invite_b, chat_id, now)
+
+    assert first == "claimed"
+    assert same_chat_retry == "claimed"
+    assert second_chat == "already_connected"
+    assert second_invite_same_chat == "chat_already_linked"
+    assert fake.invites[(owner_a, invite_a)].payload["connected_chat_id"] == chat_id
+    assert fake.invites[(owner_b, invite_b)].payload.get("connected_chat_id") is None
+    assert fake.chat_links[chat_document_id].payload["user_id"] == owner_a
+    assert fake.chat_links[chat_document_id].payload["invite_id"] == invite_a
+    assert fake.contacts[(owner_a, chat_document_id)].payload["active"] is True
+    assert fake.contacts[(owner_a, chat_document_id)].payload["user_id"] == owner_a
+    assert [tx.writes for tx in fake.transactions] == [3, 2, 0, 0]
+    assert all(tx.reads == 3 for tx in fake.transactions)
+
+
+
 def test_telegram_stop_command_disables_contact(client, monkeypatch):
     configure_test_telegram(monkeypatch)
     monkeypatch.setattr(api, "telegram_api_call", lambda method, payload: {"ok": True, "result": True})
@@ -3071,88 +4638,479 @@ def test_recovery_comparison_includes_only_measured_stress_and_motion_values():
     assert comparison["gyroscope_magnitude_dps"]["after"] == 2.0
 
 
-def test_health_requires_firebase_auth_and_firestore_in_hosted_environment(
-    client,
-    monkeypatch,
+def test_liveness_probe_does_not_depend_on_database(client):
+    response = client.get("/livez")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "alive"}
+
+
+def test_readiness_probe_reports_ready_in_development(client):
+    response = client.get("/readyz")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ready",
+        "database": "healthy",
+        "authentication": "development_demo",
+        "web_authentication": "not_configured",
+        "firestore_client": "not_configured",
+        "persistence_mode": "local_sqlite_only",
+        "note": (
+            "Production write endpoints acknowledge user data only after Firestore "
+            "confirms the write. SQLite is an ephemeral local cache/retry buffer."
+        ),
+    }
+
+
+def test_readiness_probe_fails_closed_in_production_without_firebase(
+    client, monkeypatch
 ):
     monkeypatch.setattr(api, "APP_ENV", "production")
     monkeypatch.setattr(api, "FIREBASE_APP", None)
-    monkeypatch.setattr(api, "FIRESTORE_CLIENT", None)
-    monkeypatch.setattr(
-        api,
-        "FIREBASE_WEB_CONFIG",
-        {
-            "apiKey": "",
-            "authDomain": "",
-            "projectId": "",
-            "appId": "",
-            "messagingSenderId": "",
-        },
-    )
 
-    response = client.get("/health")
+    response = client.get("/readyz")
 
     assert response.status_code == 503
-    body = response.json()
-    assert body["status"] == "degraded"
-    assert body["database"] == "healthy"
-    assert body["critical_dependencies"] == {
-        "database": True,
-        "firebase_auth": False,
-        "firestore": False,
+    assert response.json()["detail"]["authentication"] == "not_configured"
+
+
+def test_readiness_probe_reports_database_failure(client, monkeypatch):
+    from contextlib import contextmanager
+
+    @contextmanager
+    def unavailable_database():
+        raise RuntimeError("database unavailable")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(api, "db_connection", unavailable_database)
+
+    response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == {
+        "status": "not_ready",
+        "database": "unavailable",
     }
-    assert body["failed_dependencies"] == ["firebase_auth", "firestore"]
 
 
-def test_health_is_ready_in_hosted_environment_when_required_services_are_configured(
-    client,
-    monkeypatch,
+
+def test_readiness_probe_fails_closed_without_durable_production_storage(
+    client, monkeypatch
+):
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIREBASE_APP", object())
+    monkeypatch.setattr(api, "firebase_web_configured", lambda: True)
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", None)
+
+    response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["persistence"] == "firestore_not_configured"
+
+
+def test_readiness_probe_accepts_fully_configured_production_services(
+    client, monkeypatch
 ):
     monkeypatch.setattr(api, "APP_ENV", "production")
     monkeypatch.setattr(api, "FIREBASE_APP", object())
     monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
-    monkeypatch.setattr(
-        api,
-        "FIREBASE_WEB_CONFIG",
-        {
-            "apiKey": "public-test-key",
-            "authDomain": "test.example",
-            "projectId": "test-project",
-            "appId": "test-app",
-            "messagingSenderId": "123456",
-        },
-    )
+    monkeypatch.setattr(api, "firebase_web_configured", lambda: True)
+    monkeypatch.setattr(api, "firestore_connectivity_check", lambda: True)
 
-    response = client.get("/health")
+    response = client.get("/readyz")
 
     assert response.status_code == 200
-    body = response.json()
-    assert body["status"] == "healthy"
-    assert body["critical_dependencies"] == {
-        "database": True,
-        "firebase_auth": True,
-        "firestore": True,
+    assert response.json() == {
+        "status": "ready",
+        "database": "healthy",
+        "authentication": "firebase_admin_configured",
+        "web_authentication": "configured",
+        "firestore_client": "reachable",
+        "persistence_mode": "firestore_durable_with_sqlite_cache",
+        "note": (
+            "Production write endpoints acknowledge user data only after Firestore "
+            "confirms the write. SQLite is an ephemeral local cache/retry buffer."
+        ),
     }
-    assert body["failed_dependencies"] == []
 
 
-def test_health_returns_service_unavailable_when_local_database_is_down(
-    client,
-    monkeypatch,
+
+
+def test_readiness_probe_fails_closed_when_firestore_is_unreachable(
+    client, monkeypatch
 ):
-    class UnavailableDatabase:
-        def __enter__(self):
-            raise OSError("simulated database outage")
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIREBASE_APP", object())
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "firebase_web_configured", lambda: True)
+    monkeypatch.setattr(api, "firestore_connectivity_check", lambda: False)
 
-        def __exit__(self, exc_type, exc_value, traceback):
-            return False
-
-    monkeypatch.setattr(api, "db_connection", UnavailableDatabase)
-    response = client.get("/health")
+    response = client.get("/readyz")
 
     assert response.status_code == 503
-    body = response.json()
-    assert body["status"] == "degraded"
-    assert body["database"] == "unavailable"
-    assert body["critical_dependencies"]["database"] is False
-    assert "database" in body["failed_dependencies"]
+    assert response.json()["detail"]["persistence"] == "firestore_unreachable"
+
+
+def test_production_sensor_write_is_not_acknowledged_when_firestore_fails(
+    client, monkeypatch
+):
+    user_id = "production-sensor-persistence-user"
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+    api.app.dependency_overrides[api.current_user_id] = lambda: user_id
+    try:
+        response = client.post(
+            "/api/sensors",
+            json={
+                "heart_rate_bpm": 74,
+                "hrv_ms": 42,
+                "gsr_raw": 1800,
+                "signal_quality": "moderate",
+                "source": "simulated",
+            },
+        )
+    finally:
+        api.app.dependency_overrides.pop(api.current_user_id, None)
+
+    assert response.status_code == 503
+    assert "not confirmed saved" in response.json()["detail"]
+
+    # The local retry row remains for in-process recovery, but the caller was
+    # not told the reading had been durably saved.
+    with api.db_connection() as db:
+        pending = db.execute(
+            "SELECT COUNT(*) AS total FROM sensor_firestore_outbox WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["total"]
+    assert pending == 1
+
+
+def test_haptic_command_firestore_outbox_tracks_latest_acknowledged_state(client, monkeypatch):
+    """A failed cloud backup must retry the latest command state, not stale pending data."""
+    user_id = "neurosense-haptic-cloud-retry-user"
+    device_id = "neurosense-haptic-cloud-retry-device"
+    paired = pair_test_device(client, user_id, device_id)
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "firestore_read_collection", lambda *args, **kwargs: [])
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+
+    enabled = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers={"X-Demo-User": user_id},
+    )
+    assert enabled.status_code == 200
+
+    created = client.post(
+        "/api/haptic/commands",
+        json={"device_id": device_id, "duration_ms": 400},
+        headers={"X-Demo-User": user_id},
+    )
+    assert created.status_code == 201
+    command_id = created.json()["command_id"]
+
+    polled = client.get(
+        f"/api/devices/{device_id}/commands",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert polled.status_code == 200
+    assert any(item["command_id"] == command_id for item in polled.json()["commands"])
+
+    acknowledged = client.post(
+        f"/api/devices/{device_id}/commands/{command_id}/ack",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert acknowledged.status_code == 200
+
+    with api.db_connection() as db:
+        queued = db.execute(
+            """
+            SELECT payload_json, attempts
+            FROM haptic_command_firestore_outbox
+            WHERE command_id = ? AND user_id = ?
+            """,
+            (command_id, user_id),
+        ).fetchone()
+    assert queued is not None
+    assert api.json.loads(queued["payload_json"])["command_status"] == "acknowledged"
+
+    writes = []
+    def successful_write(path, document_id, payload):
+        writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    assert api.retry_haptic_command_firestore_outbox() == 1
+    assert writes[-1][0] == ("users", user_id, "haptic_commands")
+    assert writes[-1][1] == command_id
+    assert writes[-1][2]["command_status"] == "acknowledged"
+
+    with api.db_connection() as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) AS total FROM haptic_command_firestore_outbox WHERE command_id = ?",
+            (command_id,),
+        ).fetchone()["total"]
+    assert remaining == 0
+
+
+def test_baseline_retry_does_not_delete_new_snapshot_enqueued_during_write(client, monkeypatch):
+    """A completed older cloud write must not clear a newer local baseline snapshot."""
+    user_id = "baseline-outbox-concurrent-update-user"
+    original = {
+        "user_id": user_id,
+        "calibrated_at": api.iso(),
+        "sample_count": 10,
+        "heart_rate_bpm": 70,
+        "hrv_ms": 40,
+        "gsr_raw": 1500,
+    }
+    newer = {**original, "calibrated_at": api.iso(), "heart_rate_bpm": 75}
+    api.enqueue_baseline_firestore_sync(user_id, original)
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+
+    def write_and_enqueue_newer(_path, _document_id, _payload):
+        api.enqueue_baseline_firestore_sync(user_id, newer)
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", write_and_enqueue_newer)
+    assert api.retry_baseline_firestore_outbox() == 1
+
+    with api.db_connection() as db:
+        pending = db.execute(
+            "SELECT payload_json FROM baseline_firestore_outbox WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    assert pending is not None
+    assert api.json.loads(pending["payload_json"])["heart_rate_bpm"] == 75
+
+
+def test_concurrent_automatic_haptic_checks_queue_only_one_command(client, monkeypatch):
+    """A per-user cooldown check is serialized across simultaneous sensor callbacks."""
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timedelta, timezone
+
+    user_id = "automatic-haptic-concurrency-user"
+    device_id = "automatic-haptic-concurrency-device"
+    pair_test_device(client, user_id, device_id)
+
+    now = datetime.now(timezone.utc)
+    for seconds_ago in (90, 45, 0):
+        reading = post_wearable_reading(
+            client,
+            user_id,
+            heart_rate_bpm=100,
+            hrv_ms=30,
+            gsr_raw=1700,
+            signal_quality="good",
+            timestamp=(now - timedelta(seconds=seconds_ago)).isoformat(),
+        )
+        assert reading.status_code == 201
+
+    enabled = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers={"X-Demo-User": user_id},
+    )
+    assert enabled.status_code == 200
+    monkeypatch.setattr(
+        api,
+        "baseline_for_user",
+        lambda _user_id: {"heart_rate_bpm": 70, "hrv_ms": 50},
+    )
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "synced")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(
+            lambda _index: api.maybe_queue_personal_haptic_nudge(
+                user_id,
+                device_id,
+                {"source": "wearable", "signal_quality": "good"},
+            ),
+            range(2),
+        ))
+
+    assert sum(1 for result in results if result["queued"]) == 1
+    assert sum(1 for result in results if result.get("reason") == "cooldown") == 1
+    with api.db_connection() as db:
+        commands = db.execute(
+            "SELECT COUNT(*) AS total FROM haptic_commands WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["total"]
+    assert commands == 1
+
+
+def test_readiness_probe_fails_closed_without_firebase_web_auth_config(
+    client, monkeypatch
+):
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIREBASE_APP", object())
+    monkeypatch.setattr(api, "firebase_web_configured", lambda: False)
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+
+    response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == {
+        "status": "not_ready",
+        "web_authentication": "not_configured",
+    }
+
+
+
+def test_successful_stale_haptic_write_does_not_clear_newer_outbox_state(client, monkeypatch):
+    """A delivered-state write must not delete an ACK queued while that write is in flight."""
+    user_id = "haptic-concurrent-cloud-state-user"
+    command_id = "haptic-concurrent-cloud-state-command"
+    delivered = {
+        "command_id": command_id,
+        "user_id": user_id,
+        "device_id": "haptic-concurrent-cloud-state-device",
+        "duration_ms": 300,
+        "command_status": "delivered",
+        "created_at": api.iso(),
+        "delivered_at": api.iso(),
+        "acknowledged_at": None,
+    }
+    acknowledged = {
+        **delivered,
+        "command_status": "acknowledged",
+        "acknowledged_at": api.iso(),
+    }
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: (
+        api.enqueue_haptic_command_firestore_sync(user_id, command_id, acknowledged)
+        or "synced"
+    ))
+
+    assert api.sync_haptic_command_to_firestore(
+        user_id, command_id, delivered
+    ) == "synced"
+
+    with api.db_connection() as db:
+        pending = db.execute(
+            "SELECT payload_json FROM haptic_command_firestore_outbox WHERE command_id = ?",
+            (command_id,),
+        ).fetchone()
+    assert pending is not None
+    assert api.json.loads(pending["payload_json"])["command_status"] == "acknowledged"
+
+
+def test_settings_and_device_metadata_firestore_outbox_retry_latest_documents(client, monkeypatch):
+    user_id = "generic-firestore-outbox-user"
+    device_id = "generic-firestore-outbox-device"
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "firestore_read_document", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        api, "claim_firestore_device_ownership",
+        lambda record: "claimed",
+    )
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+    paired = pair_test_device(client, user_id, device_id)
+    assert paired["success"] is True
+
+    first = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers={"X-Demo-User": user_id},
+    )
+    assert first.status_code == 200
+
+    second = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": False},
+        headers={"X-Demo-User": user_id},
+    )
+    assert second.status_code == 200
+
+    with api.db_connection() as db:
+        settings_pending = db.execute(
+            """
+            SELECT payload_json FROM firestore_document_outbox
+            WHERE user_id = ? AND collection_path_json = ?
+              AND document_id = 'preferences'
+            """,
+            (user_id, api.json.dumps(["users", user_id, "settings"], separators=(",", ":"))),
+        ).fetchone()
+        device_pending = db.execute(
+            """
+            SELECT COUNT(*) AS total FROM firestore_document_outbox
+            WHERE user_id = ? AND document_id = ?
+            """,
+            (user_id, device_id),
+        ).fetchone()["total"]
+
+    assert settings_pending is not None
+    assert api.json.loads(settings_pending["payload_json"])["haptic_enabled"] is False
+    assert device_pending == 2  # global ownership index and UID-scoped device record
+
+    writes = []
+    def successful_write(path, document_id, payload):
+        writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    assert api.retry_firestore_document_outbox() == 3
+    assert any(path == ("devices",) and doc_id == device_id
+               for path, doc_id, _payload in writes)
+    assert any(path == ("users", user_id, "settings")
+               and doc_id == "preferences"
+               and payload["haptic_enabled"] is False
+               for path, doc_id, payload in writes)
+    with api.db_connection() as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) AS total FROM firestore_document_outbox WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["total"]
+    assert remaining == 0
+
+
+def test_firestore_document_outbox_rejects_cross_user_paths_and_payloads():
+    with pytest.raises(ValueError, match="UID-scoped"):
+        api.enqueue_firestore_document_sync(
+            "owner-a", ("users", "owner-b", "settings"),
+            "preferences", {"haptic_enabled": True},
+        )
+    with pytest.raises(ValueError, match="owner"):
+        api.enqueue_firestore_document_sync(
+            "owner-a", ("devices",), "device-a",
+            {"user_id": "owner-b", "device_id": "device-a"},
+        )
+
+
+def test_older_firestore_failure_cannot_replace_newer_document_outbox_snapshot(client, monkeypatch):
+    user_id = "generic-outbox-request-order-user"
+    path = ("users", user_id, "settings")
+    document_id = "preferences"
+    older_payload = {"haptic_enabled": True, "updated_at": "older"}
+    newer_payload = {"haptic_enabled": False, "updated_at": "newer"}
+    old_request_at = api.iso(api.utc_now() - api.timedelta(seconds=2))
+    new_request_at = api.iso(api.utc_now())
+
+    monkeypatch.setattr(api, "iso", lambda *_args, **_kwargs: old_request_at)
+
+    def fail_after_newer_request(_path, _document_id, _payload):
+        api.enqueue_firestore_document_sync(
+            user_id, path, document_id, newer_payload,
+            requested_at=new_request_at,
+        )
+        return "failed"
+
+    monkeypatch.setattr(api, "firestore_write", fail_after_newer_request)
+    assert api.sync_firestore_document(
+        user_id, path, document_id, older_payload
+    ) == "failed"
+
+    with api.db_connection() as db:
+        row = db.execute(
+            """
+            SELECT payload_json, created_at FROM firestore_document_outbox
+            WHERE user_id = ? AND document_id = ?
+            """,
+            (user_id, document_id),
+        ).fetchone()
+
+    assert row is not None
+    assert api.json.loads(row["payload_json"]) == newer_payload
+    assert row["created_at"] == new_request_at
