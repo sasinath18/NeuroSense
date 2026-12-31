@@ -2899,10 +2899,16 @@ def sync_haptic_command_to_firestore(
         payload,
     )
     if status == "synced":
+        normalized = dict(payload)
+        normalized["command_id"] = command_id
+        normalized["user_id"] = user_id
         with db_connection() as db:
             db.execute(
-                "DELETE FROM haptic_command_firestore_outbox WHERE command_id = ? AND user_id = ?",
-                (command_id, user_id),
+                """
+                DELETE FROM haptic_command_firestore_outbox
+                WHERE command_id = ? AND user_id = ? AND payload_json = ?
+                """,
+                (command_id, user_id, json.dumps(normalized)),
             )
     else:
         enqueue_haptic_command_firestore_sync(user_id, command_id, payload)
