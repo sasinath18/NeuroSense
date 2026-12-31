@@ -51,7 +51,7 @@ from backend.face_stress import FaceStressService
 from fastapi import (
     Depends, FastAPI, Header, HTTPException, Query, status
 )
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi import UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -3372,39 +3372,61 @@ def home():
 
 @app.get("/health")
 def health():
+    """Render readiness probe for dependencies required to serve real users.
 
+    Development remains usable without cloud services. In hosted environments,
+    Firebase Admin/Auth and Firestore are required because production user APIs
+    depend on verified Firebase identities and durable cloud-backed records.
+    Optional integrations (music storage, Telegram, experimental ML) are
+    reported as capabilities but do not make the whole API unready.
+    """
     try:
-
         with db_connection() as db:
             db.execute("SELECT 1")
-
         database_status = "healthy"
-
     except Exception:
-
+        logger.exception("Health check could not access the local database.")
         database_status = "unavailable"
 
-    return {
-        "status": (
-            "healthy"
-            if database_status == "healthy"
-            else "degraded"
+    hosted_environment = APP_ENV != "development"
+    critical_dependencies = {
+        "database": database_status == "healthy",
+        "firebase_auth": (
+            FIREBASE_APP is not None and firebase_web_configured()
+            if hosted_environment else True
         ),
+        "firestore": (
+            FIRESTORE_CLIENT is not None
+            if hosted_environment else True
+        ),
+    }
+    failed_dependencies = [
+        name for name, ready in critical_dependencies.items() if not ready
+    ]
+    ready = not failed_dependencies
 
+    payload = {
+        "status": "healthy" if ready else "degraded",
         "database": database_status,
         "firebase_configured": FIREBASE_APP is not None,
         "firebase_sign_in_ready": (
             firebase_web_configured() and FIREBASE_APP is not None
         ),
-        # These are configuration-presence indicators, not external service probes.
+        "firebase_firestore_configured": FIRESTORE_CLIENT is not None,
         "firebase_storage_configured": bool(
             FIREBASE_APP is not None and FIREBASE_STORAGE_BUCKET
         ),
         "telegram_alerts_configured": telegram_configured(),
         "ml_model_loaded": STRESS_MODEL is not None,
         "face_valence_model_loaded": FACE_VALENCE_MODEL is not None,
-        "timestamp": iso()
+        "critical_dependencies": critical_dependencies,
+        "failed_dependencies": failed_dependencies,
+        "timestamp": iso(),
     }
+    return JSONResponse(
+        status_code=200 if ready else status.HTTP_503_SERVICE_UNAVAILABLE,
+        content=payload,
+    )
 
 
 @app.get("/api/public-config")
