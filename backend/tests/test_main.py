@@ -3678,6 +3678,13 @@ def test_telegram_contact_limit_does_not_consume_invitation_or_claim_chat(monkey
         def to_dict(self):
             return dict(self.payload)
 
+    class Document:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def get(self):
+            return Snapshot(self.payload)
+
     class Collection:
         def __init__(self, kind):
             self.kind = kind
@@ -3685,7 +3692,7 @@ def test_telegram_contact_limit_does_not_consume_invitation_or_claim_chat(monkey
         def document(self, document_id):
             if self.kind == "invites":
                 assert document_id == invite_id
-                return Snapshot({
+                return Document({
                     "invite_id": invite_id,
                     "user_id": user_id,
                     "contact_name": "Parent",
@@ -3693,7 +3700,7 @@ def test_telegram_contact_limit_does_not_consume_invitation_or_claim_chat(monkey
                     "revoked_at": None,
                 })
             assert self.kind == "contacts"
-            return Snapshot(None)
+            return Document(None)
 
         def stream(self):
             return [
@@ -3708,7 +3715,7 @@ def test_telegram_contact_limit_does_not_consume_invitation_or_claim_chat(monkey
         api,
         "telegram_global_document",
         lambda name, document_id: (
-            Snapshot({"user_id": user_id, "invite_id": invite_id})
+            Document({"user_id": user_id, "invite_id": invite_id})
             if name == "telegram_invite_tokens" and document_id == api.token_digest(token)
             else (_ for _ in ()).throw(AssertionError("No chat-link claim should happen"))
         ),
