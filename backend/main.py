@@ -564,6 +564,17 @@ def initialize_database() -> None:
         CREATE INDEX IF NOT EXISTS idx_recovery_session_outbox_retry
         ON recovery_session_firestore_outbox(last_attempt_at, created_at);
 
+        CREATE TABLE IF NOT EXISTS baseline_firestore_outbox (
+            user_id TEXT PRIMARY KEY,
+            payload_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_attempt_at TEXT,
+            last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_baseline_outbox_retry
+        ON baseline_firestore_outbox(last_attempt_at, created_at);
+
         """)
 
         # Retire the legacy single-phone contact table; emergency contacts
@@ -2156,6 +2167,77 @@ def baseline_for_user(
     )
 
 
+def enqueue_baseline_firestore_sync(user_id: str, payload: dict) -> None:
+    """Persist the latest baseline snapshot for retry after a cloud outage."""
+    with db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO baseline_firestore_outbox (
+                user_id, payload_json, attempts, created_at
+            ) VALUES (?, ?, 0, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                created_at = excluded.created_at,
+                attempts = 0,
+                last_attempt_at = NULL,
+                last_error = NULL
+            """,
+            (user_id, json.dumps(payload), iso()),
+        )
+
+
+def retry_baseline_firestore_outbox(limit: int = 25) -> int:
+    """Retry latest UID-scoped baseline snapshots; one pending snapshot per user."""
+    if FIRESTORE_CLIENT is None:
+        return 0
+    safe_limit = max(1, min(100, int(limit)))
+    with db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT user_id, payload_json
+            FROM baseline_firestore_outbox
+            ORDER BY last_attempt_at ASC, created_at ASC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+
+    synced = 0
+    for item in pending:
+        user_id = str(item["user_id"])
+        try:
+            payload = json.loads(item["payload_json"])
+            if not isinstance(payload, dict) or payload.get("user_id") != user_id:
+                raise ValueError("Baseline outbox identity is invalid.")
+            status = firestore_write(
+                ("users", user_id, "baselines"), "current", payload
+            )
+        except Exception as exc:
+            logger.exception("Baseline Firestore retry failed for user %s.", user_id)
+            status = "failed"
+            error_text = str(exc)[:500]
+        else:
+            error_text = status
+
+        with db_connection() as db:
+            if status == "synced":
+                db.execute(
+                    "DELETE FROM baseline_firestore_outbox WHERE user_id = ?",
+                    (user_id,),
+                )
+                synced += 1
+            else:
+                db.execute(
+                    """
+                    UPDATE baseline_firestore_outbox
+                    SET attempts = attempts + 1, last_attempt_at = ?, last_error = ?
+                    WHERE user_id = ?
+                    """,
+                    (iso(), error_text, user_id),
+                )
+    return synced
+
+
 def calibrate_baseline(
     user_id: str,
     lookback_minutes: int = 10
@@ -2287,11 +2369,13 @@ def calibrate_baseline(
             )
         )
 
-    firestore_write(
+    cloud_sync = firestore_write(
         ("users", user_id, "baselines"),
         "current",
         baseline
     )
+    if cloud_sync not in {"synced", "not_configured"}:
+        enqueue_baseline_firestore_sync(user_id, baseline)
 
     return baseline
 
@@ -3556,6 +3640,13 @@ async def summary_scheduler():
                 logger.info(
                     "Recovered %s pending recovery-session Firestore backup(s).",
                     recovery_sessions_retried,
+                )
+
+            baselines_retried = retry_baseline_firestore_outbox()
+            if baselines_retried:
+                logger.info(
+                    "Recovered %s pending baseline Firestore backup(s).",
+                    baselines_retried,
                 )
 
             count = create_due_summaries()
