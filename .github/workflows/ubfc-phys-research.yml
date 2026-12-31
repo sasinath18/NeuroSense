@@ -1,0 +1,35 @@
+name: UBFC-Phys local-audit regression tests
+
+on:
+  push:
+    branches:
+      - ubfc-phys-research-audit-jan2027
+    paths:
+      - ".github/workflows/ubfc-phys-research.yml"
+      - "ml_model/ubfc_phys_research/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/ubfc-phys-research.yml"
+      - "ml_model/ubfc_phys_research/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ubfc-phys-audit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Validate Python syntax
+        run: python -m py_compile ml_model/ubfc_phys_research/audit_ubfc_phys.py ml_model/ubfc_phys_research/test_audit_ubfc_phys.py
+      - name: Run synthetic dataset-audit tests
+        run: python -m unittest discover -s ml_model/ubfc_phys_research -p "test_*.py" -v
