@@ -1,64 +1,89 @@
-# WESAD 63-feature window model — strict LOSO audit
+# WESAD 63-feature window model — validation audit
 
-**Run date:** 2026-12-30  
-**Input:** prepared WESAD-derived 60-second wrist-sensor feature table  
-**Data:** 883 windows, 15 participants, 63 features; 570 baseline and 313 stress windows  
-**Validation:** Leave-One-Participant-Out (15 folds). Each complete participant was held out. No held-out participant appeared in its fold's training data.
+**Data:** 883 labelled 60-second WESAD-derived windows; 15 participants; 63 features; 570 baseline and 313 stress windows.  
+**Data source:** the user's Library package. The feature table is not copied into the repository.  
+**Scope:** research candidate only; not evaluated on NeuroSense physical hardware and not connected to production inference.
 
-## Main result
+## 1. Packaged candidate: exact 5-fold reproduction
 
-| Candidate | Accuracy | Balanced accuracy | Stress F1 | Stress recall | ROC-AUC |
-|---|---:|---:|---:|---:|---:|
-| Logistic Regression | 85.16% | **85.27%** | **0.804** | **0.856** | **0.941** |
-| Linear SVM | 83.58% | 83.39% | 0.781 | 0.827 | 0.930 |
-| Extra Trees | 83.24% | 81.26% | 0.759 | 0.744 | 0.910 |
-| Random Forest | 81.77% | 80.12% | 0.743 | 0.744 | 0.899 |
-| Majority baseline | 64.55% | 50.00% | 0.000 | 0.000 | 0.500 |
+The packaged model recipe and report were reproduced from the available feature table:
 
-Logistic Regression is the strongest research candidate in this strict comparison. It was **not** promoted to the live backend model.
+- Median imputation
+- RobustScaler
+- LogisticRegression: C=0.5, class_weight=balanced, max_iter=2000, random_state=42
+- StratifiedGroupKFold: 5 folds, shuffle enabled, random state 42
+- Participant groups kept disjoint across each fold
 
-## Participant spread and reliability
+| Metric | Result |
+|---|---:|
+| Accuracy | **86.52%** |
+| Balanced accuracy | **86.32%** |
+| Stress precision | 78.36% |
+| Stress recall | 85.62% |
+| Stress F1 | 81.83% |
+| ROC-AUC | 94.29% |
+| MCC | 0.7133 |
+| Raw OOF Brier score | 0.1004 |
+| Raw OOF 10-bin ECE | 0.0562 |
 
-Logistic Regression participant-level balanced-accuracy mean: 85.28%; SD: 12.53 percentage points; range: 51.28%–100%. The lowest held-out participant score was 51.28%, showing that pooled performance hides significant cross-person variability.
+Participant balanced accuracy mean: 86.35%; sample SD: 12.20 percentage points; range: **50%–100%**. Weakest participant was S7; strongest was S4. The five test-fold participant groups and fold metrics reproduce the saved training report.
 
-Raw out-of-fold probability Brier score: 0.1065. Ten-bin ECE: 0.0785. These are diagnostics only; no probability calibration was fitted. Raw probabilities are not calibrated confidence.
+## 2. Candidate-matched strict 15-fold LOSO
 
-## Modality ablation
+The candidate-matched LOSO evaluator uses the same RobustScaler + LogisticRegression(C=0.5) recipe. Each of the 15 participants is held out once; all preprocessing is fitted inside each training fold.
+
+| Metric | Result |
+|---|---:|
+| Accuracy | **84.94%** |
+| Balanced accuracy | **85.02%** |
+| Stress precision | 75.42% |
+| Stress recall | 85.30% |
+| Stress F1 | 80.06% |
+| ROC-AUC | 94.14% |
+| MCC | 0.6836 |
+| Raw OOF Brier score | 0.1025 |
+| Raw OOF 10-bin ECE | 0.0766 |
+
+Participant balanced accuracy mean: 85.03%; sample SD: 12.90 percentage points; range: **50%–100%**. This is the strict cross-participant result for the packaged candidate. The 5-fold GroupKFold and 15-fold LOSO scores are separate validation protocols, not a before/after comparison.
+
+## 3. Separate earlier LR reference recipe
+
+An earlier LOSO run used StandardScaler + LogisticRegression(C=1.0, max_iter=3000). It reached 85.16% accuracy, 85.27% balanced accuracy, 80.36% stress F1, 85.62% recall and 94.07% ROC-AUC. The evaluator retains this under the distinct name LogisticRegression_C1_StandardScaler_reference.
+
+This is a different model recipe. Do not present its slightly higher balanced-accuracy result as improvement from the packaged C=0.5 / RobustScaler candidate, and do not treat it as the artifact supplied in the Library package.
+
+## 4. Modality ablation — candidate-matched LOSO
 
 | Features | Balanced accuracy | ROC-AUC |
 |---|---:|---:|
-| EDA only | 64.32% | 0.770 |
-| BVP only | 81.72% | 0.881 |
-| Temperature only | 63.03% | 0.651 |
-| ACC only | 84.34% | 0.922 |
-| EDA + BVP | 81.64% | 0.879 |
-| EDA + BVP + temperature | 80.03% | 0.887 |
-| All four modalities | **85.27%** | **0.941** |
+| EDA only | 64.25% | 0.7680 |
+| BVP only | 81.46% | 0.8799 |
+| Temperature only | 63.21% | 0.6515 |
+| ACC only | **85.52%** | 0.9256 |
+| All four modalities | 85.02% | 0.9414 |
 
-ACC-only performance is unusually strong and close to the full model. Movement or protocol/activity differences may contribute to the label; this must be investigated before interpreting the classifier as stress-specific.
+ACC-only exceeds the all-modality balanced accuracy by about 0.50 percentage points in this strict LOSO run. The earlier C=1.0 / StandardScaler protocol also found ACC-only close to the all-modality model (84.34% vs 85.27%). This raises a serious possibility that movement, task, or protocol differences are predictive of the dataset label. The model is not yet demonstrated to isolate physiological stress. Required follow-up: inspect task/condition timing, run activity-matched or condition-controlled evaluations, and validate on independent participants with self-report labels.
 
-## Critical model distinction
+## 5. Stored OOF export integrity warning
 
-This audit evaluates the **63-feature WESAD window model** from the prepared training package. The production backend currently loads a separate **8-feature Random Forest** (file: neurosense_stress_model.joblib) built around HR, HRV, GSR, temperature and baseline deltas. Its source training CSV is not present in the repository and that deployed artifact has **not** been evaluated by this 63-feature LOSO run.
+The user Library package contains a historical OOF CSV and subject-performance CSV. The pooled confusion matrix in that export matches the saved five-fold report, but the row-level labels/predictions and subject-level metrics do not reproduce the fold provenance against the feature table. The historical OOF rows have no window timestamp key for safe alignment. The report-consistent OOF predictions have been rebuilt from the feature table, declared model recipe and group splitter. Do not use the old exported subject metrics for per-person conclusions.
 
-## Remaining acceptance blockers
+The reproducible commands are:
 
-1. Validate the physical sensor domain on the actual NeuroSense device.
-2. Calibrate ESP32 GSR ADC counts to verified conductance units before using the WESAD EDA feature.
-3. Validate MAX30102 pulse/IBI/HRV against a reference; do not equate its raw IR waveform with WESAD BVP.
-4. Confirm and integrate the actual skin-temperature sensor.
-5. Collect synchronized device data plus timestamped participant self-reports across multiple participants.
-6. Investigate movement/task confounding and calibrate probabilities using training participants only.
-7. Genuine face-stress labels and valid aligned model outputs are still required before multimodal fusion.
+    python ml_model/evaluate_wesad_window_groupkfold.py --dataset data/local/NeuroSense_WESAD_Stress_Features.csv --output-dir data/local/wesad_groupkfold5
 
-## Reproduce
+    python ml_model/evaluate_wesad_window_loso.py --dataset data/local/NeuroSense_WESAD_Stress_Features.csv --output-dir data/local/wesad_loso
 
-The raw WESAD archive and original signals are not committed. Supply the local feature CSV created from the authorized WESAD release:
+Both commands write model reports and per-participant predictions locally. Do not commit the raw feature table, row-level predictions or participant metrics to Git.
 
-~~~bash
-python ml_model/evaluate_wesad_window_loso.py \
-  --dataset data/local/NeuroSense_WESAD_Stress_Features.csv \
-  --output-dir data/local/wesad_loso
-~~~
+## 6. Hardware and deployment limits
 
-Per-participant metrics and OOF predictions are written locally; the script does not upload or commit them.
+1. ESP32 GPIO34 GSR readings are raw ADC counts, not calibrated conductance in µS. Verify the exact GSR module, analog circuit, safe range and calibration.
+2. MAX30102-derived HR/HRV is not automatically equivalent to WESAD's 64 Hz BVP signal. Validate against a reference.
+3. Identify and integrate the actual temperature sensor and validate its units/rate.
+4. MPU6050 telemetry is not yet a timestamp-aligned, calibrated 32 Hz ACC window with WESAD preprocessing parity.
+5. Collect synchronized device data and timestamped participant self-reports from multiple consented participants.
+6. Calibrate probability outputs using training participants only, then assess on an independent participant cohort.
+7. Face Scan is an auxiliary input in combined Wearable + Face mode only. Genuine face-stress labels and browser feature parity are prerequisites before any fusion work.
+
+The production backend still uses its separate 8-feature Random Forest. Neither 63-feature result replaces it. No WESAD model or artifact is promoted to production by this branch.
