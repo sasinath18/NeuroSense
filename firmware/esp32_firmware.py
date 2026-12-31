@@ -1035,9 +1035,25 @@ def flush_pending_haptic_acks():
             remaining.append(command_id)
             continue
 
-        if status_code == 200 or status_code == 404 or status_code == 409:
+        if status_code in (404, 409):
+            # Missing or expired commands are terminal; retrying cannot deliver
+            # a useful acknowledgement and would retain the journal forever.
             acknowledged += 1
-            print("Haptic acknowledgement completed:", command_id, status_code)
+            print("Haptic acknowledgement is terminal:", command_id, status_code)
+        elif status_code == 200:
+            try:
+                body = response.split("\\r\\n\\r\\n", 1)[1]
+                cloud_sync = ujson.loads(body).get("cloud_sync")
+            except Exception as error:
+                cloud_sync = None
+                print("Could not confirm cloud acknowledgement state:", error)
+
+            if cloud_sync == "synced" or cloud_sync == "not_configured":
+                acknowledged += 1
+                print("Haptic acknowledgement persisted:", command_id, cloud_sync)
+            else:
+                remaining.append(command_id)
+                print("Haptic acknowledgement deferred; cloud sync:", cloud_sync)
         else:
             remaining.append(command_id)
             print("Haptic acknowledgement deferred. HTTP:", status_code)
