@@ -2949,8 +2949,25 @@ def sync_firestore_document(
                 (user_id, path_json, document_id, payload_json),
             )
     elif status == "failed":
+        retry_payload = dict(payload)
+        if collection_path == ("users", user_id, "settings") and document_id == "preferences":
+            # A slower failed request must not enqueue an older preference
+            # snapshot after a newer request already reached Firestore.
+            current = get_settings(user_id)
+            retry_payload = {
+                "haptic_enabled": bool(current.get("haptic_enabled")),
+                "music_mode": current.get("music_mode", "manual"),
+                "warning_sound_enabled": bool(current.get("warning_sound_enabled")),
+                "notifications_enabled": bool(current.get("notifications_enabled")),
+                "monitoring_interval_seconds": int(
+                    current.get("monitoring_interval_seconds") or DEFAULT_MONITORING_INTERVAL_SECONDS
+                ),
+                "monitoring_interval_value": int(current.get("monitoring_interval_value") or 10),
+                "monitoring_interval_unit": current.get("monitoring_interval_unit", "minutes"),
+                "updated_at": current.get("updated_at") or payload.get("updated_at") or requested_at,
+            }
         enqueue_firestore_document_sync(
-            user_id, collection_path, document_id, payload,
+            user_id, collection_path, document_id, retry_payload,
             requested_at=requested_at,
         )
     return status
