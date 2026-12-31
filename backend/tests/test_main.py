@@ -259,6 +259,85 @@ def test_sensor_cloud_backup_is_scoped_to_each_authenticated_user(client, monkey
     )
 
 
+def test_failed_sensor_firestore_backup_is_retried_and_cleared(client, monkeypatch):
+    """A transient cloud write failure is queued locally and later replayed."""
+    user_id = "sensor-outbox-retry-user"
+    writes = []
+    monkeypatch.setattr(
+        api,
+        "firestore_write",
+        lambda *args, **kwargs: "failed",
+    )
+
+    response = client.post(
+        "/api/sensors",
+        json={
+            "heart_rate_bpm": 75,
+            "hrv_ms": 41,
+            "gsr_raw": 1820,
+            "signal_quality": "good",
+            "source": "simulated",
+        },
+        headers={"X-Demo-User": user_id},
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    reading_id = body["reading"]["id"]
+    assert body["cloud_sync"] == "failed"
+
+    with api.db_connection() as db:
+        queued = db.execute(
+            "SELECT reading_id, user_id, payload_json FROM sensor_firestore_outbox"
+        ).fetchall()
+    assert len(queued) == 1
+    assert queued[0]["reading_id"] == reading_id
+    assert queued[0]["user_id"] == user_id
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+
+    def successful_write(path, document_id, payload):
+        writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    assert api.retry_sensor_firestore_outbox() == 1
+    assert writes[0][0] == ("users", user_id, "sensor_readings")
+    assert writes[0][1] == reading_id
+    assert writes[0][2]["gsr_raw"] == 1820
+
+    with api.db_connection() as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) AS total FROM sensor_firestore_outbox"
+        ).fetchone()["total"]
+    assert remaining == 0
+
+
+def test_sensor_firestore_outbox_keeps_failed_retry_for_later(client, monkeypatch):
+    """A retry failure must retain the item and increment its attempt counter."""
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+    response = client.post(
+        "/api/sensors",
+        json={
+            "heart_rate_bpm": 77,
+            "gsr_raw": 1700,
+            "signal_quality": "moderate",
+            "source": "simulated",
+        },
+        headers={"X-Demo-User": "sensor-outbox-persistent-user"},
+    )
+    assert response.status_code == 201, response.text
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    assert api.retry_sensor_firestore_outbox() == 0
+
+    with api.db_connection() as db:
+        queued = db.execute(
+            "SELECT attempts, last_error FROM sensor_firestore_outbox"
+        ).fetchone()
+    assert queued["attempts"] == 1
+    assert queued["last_error"] == "failed"
+
+
 def test_sensor_history_reads_only_the_matching_users_firestore_subcollection(
     client,
     monkeypatch,
