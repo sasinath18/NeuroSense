@@ -2885,6 +2885,7 @@ def enqueue_firestore_document_sync(
     collection_path: tuple[str, ...],
     document_id: str,
     payload: dict,
+    requested_at: str | None = None,
 ) -> None:
     """Persist a user-owned Firestore document write for retry."""
     path = tuple(str(part) for part in collection_path)
@@ -2918,8 +2919,9 @@ def enqueue_firestore_document_sync(
                 created_at = excluded.created_at,
                 last_attempt_at = NULL,
                 last_error = NULL
+            WHERE excluded.created_at >= firestore_document_outbox.created_at
             """,
-            (user_id, path_json, document_id, payload_json, iso()),
+            (user_id, path_json, document_id, payload_json, requested_at or iso()),
         )
 
 
@@ -2930,6 +2932,7 @@ def sync_firestore_document(
     payload: dict,
 ) -> str:
     """Write a Firestore document and queue transient failures for retry."""
+    requested_at = iso()
     status = firestore_write(collection_path, document_id, payload)
     path_json = json.dumps(
         [str(part) for part in collection_path], separators=(",", ":")
@@ -2947,7 +2950,8 @@ def sync_firestore_document(
             )
     elif status == "failed":
         enqueue_firestore_document_sync(
-            user_id, collection_path, document_id, payload
+            user_id, collection_path, document_id, payload,
+            requested_at=requested_at,
         )
     return status
 
