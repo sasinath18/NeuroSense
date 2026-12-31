@@ -989,3 +989,153 @@ def test_haptic_ack_journal_is_retained_until_cloud_sync_is_confirmed(tmp_path):
     assert namespace["load_pending_haptic_acks"]() == ["cloud-not-yet-synced"]
     assert flush() == 1
     assert namespace["load_pending_haptic_acks"]() == []
+
+
+def _sensor_queue_namespace(tmp_path, **overrides):
+    import binascii
+    import json
+    import os
+    import time
+
+    return {
+        "SENSOR_UPLOAD_QUEUE_PATH": str(tmp_path / "sensor-uploads"),
+        "SENSOR_UPLOAD_QUEUE_MAX_ITEMS": 8,
+        "SENSOR_UPLOAD_QUEUE_GENERATION": 0,
+        "SENSOR_UPLOAD_QUEUE_RETRY_INTERVAL_MS": 10000,
+        "API_PATH": "/api/devices/test/readings",
+        "ujson": json,
+        "os": os,
+        "time": time,
+        "ubinascii": binascii,
+        "machine": type("FakeMachine", (), {
+            "unique_id": staticmethod(lambda: b"test-chip")
+        })(),
+        **overrides,
+    }
+
+
+def _load_sensor_queue_functions(tree, namespace):
+    for helper_name in (
+        "new_sensor_reading_id",
+        "load_pending_sensor_uploads",
+        "save_pending_sensor_uploads",
+        "queue_sensor_upload",
+        "flush_pending_sensor_uploads",
+        "upload_sensor_reading",
+    ):
+        _load_function(tree, helper_name, namespace)
+
+
+def test_sensor_upload_queue_recovers_previous_snapshot_after_interrupted_write(tmp_path):
+    import json
+
+    tree = _firmware_tree()
+    namespace = _sensor_queue_namespace(tmp_path)
+    _load_sensor_queue_functions(tree, namespace)
+
+    first = {"reading_id": "reading-one", "gsr_raw": 1000}
+    second = {"reading_id": "reading-two", "gsr_raw": 1100}
+    namespace["save_pending_sensor_uploads"]([first])
+    namespace["save_pending_sensor_uploads"]([first, second])
+
+    # Generation 2 is slot zero. Simulate power loss while that slot is being
+    # written; generation 1 in slot one must remain recoverable.
+    with open(namespace["SENSOR_UPLOAD_QUEUE_PATH"] + ".0", "w") as handle:
+        handle.write("{truncated")
+
+    restarted = _sensor_queue_namespace(tmp_path)
+    _load_sensor_queue_functions(tree, restarted)
+    assert restarted["load_pending_sensor_uploads"]() == [first]
+    assert restarted["SENSOR_UPLOAD_QUEUE_GENERATION"] == 1
+
+
+def test_sensor_upload_queue_keeps_fifo_order_until_backend_acknowledges(tmp_path):
+    tree = _firmware_tree()
+    namespace = _sensor_queue_namespace(tmp_path)
+    _load_sensor_queue_functions(tree, namespace)
+
+    first = {"reading_id": "reading-first", "gsr_raw": 1000}
+    second = {"reading_id": "reading-second", "gsr_raw": 1100}
+    assert namespace["queue_sensor_upload"](first) is True
+    assert namespace["queue_sensor_upload"](second) is True
+
+    replies = [503, 201, 201]
+    sent_ids = []
+
+    def fake_http_request(method, path, payload):
+        assert method == "POST"
+        assert path == "/api/devices/test/readings"
+        sent_ids.append(payload["reading_id"])
+        return replies.pop(0), "response"
+
+    namespace["http_request"] = fake_http_request
+
+    assert namespace["flush_pending_sensor_uploads"](limit=2) == 0
+    assert namespace["load_pending_sensor_uploads"]() == [first, second]
+
+    assert namespace["flush_pending_sensor_uploads"](limit=2) == 2
+    assert namespace["load_pending_sensor_uploads"]() == []
+    assert sent_ids == [
+        "reading-first",
+        "reading-first",
+        "reading-second",
+    ]
+
+
+def test_sensor_upload_queue_never_evicts_oldest_item_when_capacity_is_full(tmp_path):
+    tree = _firmware_tree()
+    namespace = _sensor_queue_namespace(
+        tmp_path,
+        SENSOR_UPLOAD_QUEUE_MAX_ITEMS=1,
+    )
+    _load_sensor_queue_functions(tree, namespace)
+
+    first = {"reading_id": "oldest-reading"}
+    second = {"reading_id": "new-reading"}
+    assert namespace["queue_sensor_upload"](first) is True
+    assert namespace["queue_sensor_upload"](second) is False
+    assert namespace["load_pending_sensor_uploads"]() == [first]
+
+
+def test_failed_sensor_http_upload_is_saved_with_a_stable_reading_id(tmp_path):
+    import re
+
+    tree = _firmware_tree()
+    calls = []
+    namespace = _sensor_queue_namespace(tmp_path)
+    _load_sensor_queue_functions(tree, namespace)
+
+    def fake_http_request(method, path, payload):
+        calls.append((method, path, dict(payload)))
+        return 503, "service unavailable"
+
+    namespace["http_request"] = fake_http_request
+    status_code = namespace["upload_sensor_reading"](
+        {"heart_rate_bpm": 72.0, "hrv_ms": 35.0, "ibi_ms": [810.0, 830.0, 820.0]},
+        1234,
+        {"accel_x_g": 0.1},
+    )
+
+    assert status_code == 503
+    assert len(calls) == 1
+    queued = namespace["load_pending_sensor_uploads"]()
+    assert len(queued) == 1
+    assert re.fullmatch(r"[0-9a-f]{16,64}", queued[0]["reading_id"])
+    assert queued[0]["gsr_raw"] == 1234
+    assert queued[0]["accel_x_g"] == 0.1
+
+
+def test_firmware_main_retries_persistent_sensor_queue_after_startup():
+    tree = _firmware_tree()
+    main = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "main"
+    )
+    calls = {
+        node.func.id
+        for node in ast.walk(main)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "load_pending_sensor_uploads" in calls
+    assert "flush_pending_sensor_uploads" in calls
+
