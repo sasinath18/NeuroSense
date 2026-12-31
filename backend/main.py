@@ -3972,6 +3972,12 @@ def readiness():
             detail={"status": "not_ready", "authentication": "not_configured"},
         )
 
+    if APP_ENV != "development" and not firebase_web_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"status": "not_ready", "web_authentication": "not_configured"},
+        )
+
     if APP_ENV != "development" and FIRESTORE_CLIENT is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
