@@ -1,61 +1,75 @@
 # NeuroSense ML validation matrix and close-out
 
-**Working branch:** `ml-engineering-completion-jan2027`  
-**Base:** `backend-completion-jan2027`  
-**Production:** the `main` branch and live Render service are not changed by this ML work.
+**Working branch:** ml-engineering-completion-jan2027  
+**Base:** backend-completion-jan2027  
+**Production:** main and the live Render service remain unchanged.
 
-This document separates software readiness from evidence that can only come from authorized source data, synchronized participant sessions, or physical-device measurements. A passing unit test is not a model-accuracy result.
+This matrix separates code/test readiness from evidence requiring licensed data, real users or physical hardware. Unit tests are not model accuracy.
 
 ## 1. Wearable model comparison
 
-| Model | Input | Existing evaluation | Current interpretation |
+| Model / recipe | Input and validation | Result | Interpretation |
 |---|---|---|---|
-| Production Random Forest | 8 features: HR, HRV, GSR, skin temperature and four personal-baseline deltas | 1,780 rows; one participant-disjoint 80/20 holdout; 86.87% accuracy; 0.8564 macro F1 | This is the historical production artifact/report. The source CSV and exact selected participant split are not in the repository, so it cannot currently be retrained or independently reproduced from a clean checkout. |
-| WESAD Logistic Regression candidate | 63 features from a synchronized 60-second EDA/BVP/TEMP/ACC window | 5-fold StratifiedGroupKFold: 883 windows / 15 participants; accuracy 86.52%, balanced accuracy 86.32%, stress F1 81.83%, ROC-AUC 94.29% | Research-only. Participant balanced-accuracy range was 54.88%–100%. |
-| WESAD Logistic Regression candidate | Same 63-feature window contract | 15-fold LOSO: accuracy 85.16%, balanced accuracy 85.27%, stress F1 0.804, recall 0.856, ROC-AUC 0.941 | Prefer this strict LOSO result as the cross-participant summary. Participant balanced accuracy mean 85.28%, SD 12.53 percentage points, range 51.28%–100%. Raw probability Brier 0.1065 and ECE 0.0785 are diagnostics, not calibration. |
-| Transformer / deep-learning research candidates | Four consecutive 63-feature windows | Nested 15-fold: tuned Transformer 84.89% balanced accuracy; Logistic Regression 91.57%. Separate 5-fold refinement: Transformer 83.95%; Logistic Regression 89.98%. | The validation protocols differ. Logistic Regression remains the stronger classical reference in both reported comparisons. Keep Transformer/CNN/GRU/LSTM experiments as research/academic work, not production replacements. |
+| Production Random Forest | 8 features; 1,780 rows; one participant-disjoint 80/20 holdout | 86.87% accuracy; 0.8564 macro F1 | Existing production artifact/report. Original stress_dataset.csv and held-out split manifest are unavailable; saved result is not independently reproducible. |
+| Packaged WESAD Logistic Regression, C=0.5 + RobustScaler | 63 features; 883 windows / 15 participants; 5-fold StratifiedGroupKFold, seed 42 | 86.52% accuracy; 86.32% balanced accuracy; 81.83% stress F1; 85.62% recall; 94.29% ROC-AUC | Report fold membership and aggregate metrics reproduced exactly from the Library feature table. Participant BA mean 86.35%, SD 12.20 pp, range 50%–100%. |
+| Same packaged WESAD recipe, strict LOSO | Same 63-feature table; 15 Leave-One-Participant-Out folds | 84.94% accuracy; 85.02% balanced accuracy; 80.06% stress F1; 85.30% recall; 94.14% ROC-AUC | Candidate-matched cross-participant result. Participant BA mean 85.03%, SD 12.90 pp, range 50%–100%. |
+| Earlier WESAD LR reference, C=1.0 + StandardScaler | Same feature table; 15-fold LOSO | 85.16% accuracy; 85.27% balanced accuracy; 80.36% stress F1; 85.62% recall; 94.07% ROC-AUC | Different estimator recipe retained as a separate reference. Do not call this an improvement over the packaged model. |
+| Transformer / deep-learning research | 4-window sequences; separate nested 15-fold and 5-fold protocols | Tuned Transformer: 84.89% BA in one nested protocol and 83.95% BA in another; LR reference is higher in both | Retain for academic exploration only; further tuning on the same small cohort is not a production priority. |
 
-**Do not rank these rows by raw percentage.** The production RF uses another feature contract and one grouped holdout. The 63-feature candidate uses two different grouped cross-validation protocols. The transformer reports use their own sequence construction and outer folds. These are not one shared benchmark.
+**Do not rank these results as one shared benchmark.** Production RF uses another feature contract and one grouped holdout. The WESAD candidate uses 63 features and separate grouped cross-validation designs. Transformer experiments use sequence construction and different outer folds.
 
-The 63-feature LOSO audit also reports ACC-only balanced accuracy of 84.34%, close to the all-modality result of 85.27%. Movement, task or protocol information may be contributing to the label. A stress-specific interpretation requires that confounding be investigated.
+### Report and export integrity
 
-## 2. Software work completed or present
+- The 5-fold GroupKFold fold membership, per-fold metrics and aggregate metrics reproduce exactly using the packaged candidate recipe: median imputation, RobustScaler and LogisticRegression(C=0.5, balanced class weights, max_iter=2000), with StratifiedGroupKFold(shuffle=True, random_state=42).
+- The supplied historical OOF and subject-performance CSVs do not reproduce participant-level metrics against the feature table. The old OOF file lacks timestamp keys for safe alignment. Use the newly rebuilt report-consistent OOF outputs from the evaluator; keep row-level files local and do not commit participant data.
+- The feature table is available in the user's Library package but is intentionally not copied into Git.
 
-- Production 8-feature RF training and a strict participant-held-out LOSO evaluation command exist. The LOSO evaluator reports participant-level scores, leakage checks and raw probability diagnostics without overwriting the production artifact.
-- The 63-feature candidate has a packaged Logistic Regression artifact, ordered schema, isolated scikit-learn 1.8.0 runtime and offline inference helper. The helper now enforces exact sample counts for 60-second windows, at least 80% finite coverage, and dropout-safe adjacent-difference features.
-- The Transformer sequence builder enforces participant/time/condition/label boundaries; nested LOSO and a separate grouped-fold refinement are documented.
-- The EmpathicSchool MediaPipe blendshape trainer includes dataset preflight/audit, self-report label handling, LOSO training/evaluation gates and feature-contract checks.
-- An EmoWork facial-feature-only trainer exists. It predicts that dataset's continuous 1–20 self-reported stress target, not the EmpathicSchool 0/1/2 classes; its simulated call-centre domain is not a substitute for student-domain validation.
-- The late-fusion trainer validates shared labels, session/window alignment, and declared participant-held-out OOF provenance; it compares wearable-only, face-only and fusion under LOSO.
-- CI contract tests cover the candidate inference helpers, face data preflight, fusion data contract, and model sequence construction. The production RF artifact/report consistency check is added in this branch.
+### Activity confounding signal
 
-These are code and contract deliverables only. They do not establish that a candidate is suitable for real users.
+The candidate-matched strict LOSO ablation reached **85.52% balanced accuracy using ACC-only**, compared with 85.02% for all four modalities. The older C=1.0 reference run also found ACC-only close to the all-modality model. Activity/task/protocol confounding must be investigated before interpreting these results as stress-specific.
+
+## 2. Software deliverables completed or present
+
+- Production 8-feature RF training, participant-grouped holdout evaluation and separate LOSO evaluation code.
+- Production RF artifact loading/prediction contract and report-integrity CI tests.
+- Production RF training script now evaluates the participant-held-out test split first, then refits a fresh final artifact on all labelled rows; the saved report explicitly separates holdout training rows from final artifact training rows. This code path has not been run on the missing production dataset.
+- Packaged 63-feature WESAD Logistic Regression artifact, ordered schema, isolated scikit-learn 1.8.0 runtime and exact 60-second window inference contract.
+- Reproducible 5-fold StratifiedGroupKFold evaluator and candidate-matched 15-fold LOSO evaluator. Both emit OOF predictions and participant metrics locally only.
+- WESAD inference now enforces exact sample counts, 80% finite coverage and preserves missing-sample positions when calculating adjacent differences. This prevents the model helper from joining samples across dropped-out time spans.
+- Transformer sequence boundaries and prior nested/grouped evaluation results are documented; stronger Logistic Regression remains the research reference.
+- EmpathicSchool and EmoWork face-training pipelines exist with explicit label/domain gates.
+- Late-fusion trainer validates shared stress labels, participant-held-out OOF base predictions and synchronized same-session windows.
+- CI covers the existing production model, grouped evaluator contract, WESAD signal contract, face preflight, fusion contract and other backend/firmware/frontend tests.
+
+These deliverables do not establish suitability for real users.
 
 ## 3. Remaining data-/hardware-gated acceptance
 
-| Gate | Why it cannot be completed from code alone | Required evidence |
+| Gate | Why it remains pending | Evidence required |
 |---|---|---|
-| Reproduce production RF | The original `data/stress_dataset.csv` and exact held-out participant IDs are absent | Authorized source CSV, pinned environment, deterministic split manifest, fresh report and artifact hash |
-| WESAD-to-device parity | Current firmware GSR values are raw 12-bit ADC counts; no verified conversion to µS; MAX30102 HR/HRV is not a 64 Hz BVP stream; temperature is not calibrated; MPU6050 telemetry is not a synchronized 32 Hz ACC window | Safe GSR circuit verification/calibration, reference pulse validation, identified temperature sensor, timestamped 3-axis ACC, synchronized 60-second windows with training-equivalent preprocessing |
-| External wearable validation | WESAD is not NeuroSense device/user validation | Multiple consented participants, pre-defined labels, participant-held-out test, per-person metrics and error review |
-| Face Scan auxiliary model | No authorized video + matched self-reported stress-label pairs are present; AFFEC valence/arousal and DevEmo expression classes are not stress labels | Authorized EmpathicSchool access and video-sharing consent, matching task-level `V.mp4` + `Stress_level.csv`, MediaPipe extraction, complete LOSO and browser feature parity |
-| Face model alternative | EmoWork is access-controlled and represents simulated customer-service work; its continuous target/domain differs | Accepted DUA, authorized facial-feature CSV + self-report labels, LOSO report, then independent student/study-context validation and live feature parity |
-| Wearable + Face fusion | No paired, synchronized, same-participant/session windows with shared ground truth and both OOF base-model probabilities | Consent-compliant paired dataset; OOF predictions for each base model with the participant excluded; timestamp alignment; LOSO baseline comparison |
-| Probability calibration | Current Brier/ECE values assess raw OOF probabilities only | Fit calibration inside training folds only, assess on held-out participants, then confirm on an external cohort |
+| Production RF reproduction | Original data/stress_dataset.csv is not in repository or accessible Library | Authorized source CSV, exact participant split manifest, pinned dependencies and fresh artifact/report |
+| NeuroSense wearable-domain validation | WESAD data are not from the current physical device | Safe/calibrated GSR conversion to µS; MAX30102 reference comparison; verified temperature sensor; synchronized 3-axis ACC; training-equivalent 60-second windows |
+| Activity/condition confounding | ACC-only slightly exceeds all-modality balanced accuracy | Activity-matched/condition-controlled evaluation, independent cohorts and participant-level error analysis |
+| External wearable validation | WESAD's 15 participants do not represent NeuroSense hardware users | Multiple consented participants, pre-defined self-report labels, independent held-out people, subgroup/error review |
+| Face Scan stress model | No authorized matched video + self-reported stress labels found | Authorized EmpathicSchool video-sharing permissions and matching V.mp4 + Stress_level.csv; MediaPipe features; complete LOSO; browser feature parity |
+| EmoWork face model alternative | Access-controlled data, continuous 1–20 self-report target and call-centre domain | Accepted DUA, authorized feature/label files, LOSO and then independent validation in NeuroSense context |
+| Wearable + Face fusion | No paired aligned face/wearable windows with common stress ground truth and valid base-model OOF probabilities | Consent-compliant paired participants/sessions, alignment within contract tolerance, held-out OOF outputs, same-split unimodal vs fusion comparison |
+| Probability calibration | Available Brier/ECE numbers are raw probability diagnostics only | Fit calibration inside training folds; test on held-out participants; confirm on external cohort |
 
-GSR is a required NeuroSense sensor; it must not be removed from the architecture or treated as optional. It is enabled in the current firmware branch but remains raw and uncalibrated. Face Scan remains an auxiliary input in the combined Wearable + Face experience. Wearable sensors remain the primary stress signal; no standalone Face-only stress mode is authorized.
+GSR is a required sensor. It is enabled in the current firmware branch but remains raw ADC counts and uncalibrated. Face Scan remains auxiliary in the combined Wearable + Face mode; wearable sensors remain primary. No standalone Face-only stress mode is approved.
 
-## 4. Exact work order once data becomes available
+AFFEC predicts felt valence/arousal, not stress. DevEmo+ predicts expression categories (the available experiment is Neutral vs Confusion), not stress. QoL_Stress's task-phase label is not independently verified psychological stress. Do not relabel these datasets or integrate them as stress detectors.
 
-1. Restore the authorized production training CSV locally and reproduce the 8-feature RF report in the pinned production environment. Record the participant split and artifact SHA; do not commit participant data.
-2. Restore the authorized WESAD feature CSV and OOF prediction exports locally. Re-run both grouped 5-fold and 15-fold LOSO reports separately; confirm feature order, fold provenance and model artifact compatibility.
-3. Run the ACC/activity confound analysis and inspect per-participant errors. Do not tune against the same held-out folds.
-4. Collect calibrated and synchronized NeuroSense hardware windows plus self-report labels. Verify the WESAD signal mapping before any model comparison.
-5. Complete authorized face-only training and browser extractor parity; keep the face signal auxiliary.
-6. Generate same-participant OOF wearable and face probabilities, then run paired late fusion. Compare it against both unimodal baselines using the same participants and windows.
-7. Fit and assess probability calibration using training participants only; require a separate external participant test.
-8. Only after all acceptance gates pass, consider a reviewed production change. Do not merge this branch, replace the production RF, or deploy a candidate based only on WESAD metrics.
+## 4. Work sequence after pending evidence arrives
 
-## 5. Current deployment boundary
+1. Restore the authorized production CSV and reproduce the 8-feature RF holdout; record the split and final artifact hash.
+2. Investigate ACC/task confounding using condition-aware and activity-matched tests.
+3. Bench-validate NeuroSense GSR, MAX30102, temperature and MPU6050, then collect synchronized participant-labelled windows.
+4. Run external participant validation and training-fold-only probability calibration.
+5. Obtain authorized face-stress data and verify browser feature parity; keep face as auxiliary.
+6. Generate held-out wearable/face OOF probabilities for the same participants and sessions; only then evaluate fusion.
+7. Consider any production model change only after independent acceptance review.
 
-No ML candidate is wired into the production inference path by this branch. No model artifact is promoted, no frontend/firmware behavior is changed here, and no Render deployment is performed. NeuroSense remains a research/wellness prototype, not a medical diagnostic system.
+## 5. Deployment boundary
+
+No ML candidate is wired into the production API by this branch. No artifact is promoted, no frontend/firmware behavior is changed by ML work, and no Render deployment is performed. The production model remains the existing separate 8-feature Random Forest. NeuroSense remains a research/wellness prototype, not a medical diagnostic system.
