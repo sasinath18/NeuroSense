@@ -552,6 +552,18 @@ def initialize_database() -> None:
         CREATE INDEX IF NOT EXISTS idx_stress_event_outbox_retry
         ON stress_event_firestore_outbox(last_attempt_at, created_at);
 
+        CREATE TABLE IF NOT EXISTS recovery_session_firestore_outbox (
+            session_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_attempt_at TEXT,
+            last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_recovery_session_outbox_retry
+        ON recovery_session_firestore_outbox(last_attempt_at, created_at);
+
         """)
 
         # Retire the legacy single-phone contact table; emergency contacts
@@ -2399,6 +2411,88 @@ def retry_stress_event_firestore_outbox(limit: int = 25) -> int:
     return synced
 
 
+def enqueue_recovery_session_firestore_sync(
+    user_id: str, session_id: str, payload: dict
+) -> None:
+    """Keep failed recovery-session cloud writes pending for idempotent retry."""
+    with db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO recovery_session_firestore_outbox (
+                session_id, user_id, payload_json, attempts, created_at
+            ) VALUES (?, ?, ?, 0, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                user_id = excluded.user_id
+            """,
+            (session_id, user_id, json.dumps(payload), iso()),
+        )
+
+
+def retry_recovery_session_firestore_outbox(limit: int = 25) -> int:
+    """Retry pending recovery-session writes to their owner's Firestore collection."""
+    if FIRESTORE_CLIENT is None:
+        return 0
+    safe_limit = max(1, min(100, int(limit)))
+    with db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT session_id, user_id, payload_json
+            FROM recovery_session_firestore_outbox
+            ORDER BY last_attempt_at ASC, created_at ASC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+
+    synced = 0
+    for item in pending:
+        session_id = str(item["session_id"])
+        user_id = str(item["user_id"])
+        try:
+            payload = json.loads(item["payload_json"])
+            if (
+                not isinstance(payload, dict)
+                or payload.get("session_id") != session_id
+                or payload.get("user_id") != user_id
+            ):
+                raise ValueError("Recovery session outbox identity is invalid.")
+            status = firestore_write(
+                ("users", user_id, "recovery_sessions"),
+                session_id,
+                payload,
+            )
+        except Exception as exc:
+            logger.exception("Recovery session Firestore retry failed for %s.", session_id)
+            status = "failed"
+            error_text = str(exc)[:500]
+        else:
+            error_text = status
+
+        with db_connection() as db:
+            if status == "synced":
+                db.execute(
+                    """
+                    DELETE FROM recovery_session_firestore_outbox
+                    WHERE session_id = ? AND user_id = ?
+                    """,
+                    (session_id, user_id),
+                )
+                synced += 1
+            else:
+                db.execute(
+                    """
+                    UPDATE recovery_session_firestore_outbox
+                    SET attempts = attempts + 1,
+                        last_attempt_at = ?,
+                        last_error = ?
+                    WHERE session_id = ? AND user_id = ?
+                    """,
+                    (iso(), error_text, session_id, user_id),
+                )
+    return synced
+
+
 def predict_stress(
     user_id: str,
     reading: dict
@@ -3455,6 +3549,13 @@ async def summary_scheduler():
                 logger.info(
                     "Recovered %s pending high-stress event Firestore backup(s).",
                     stress_events_retried,
+                )
+
+            recovery_sessions_retried = retry_recovery_session_firestore_outbox()
+            if recovery_sessions_retried:
+                logger.info(
+                    "Recovered %s pending recovery-session Firestore backup(s).",
+                    recovery_sessions_retried,
                 )
 
             count = create_due_summaries()
@@ -5119,11 +5220,13 @@ def save_recovery_session(
         "completed": payload.completed
     }
 
-    firestore_write(
+    cloud_sync = firestore_write(
         ("users", user_id, "recovery_sessions"),
         session_id,
         session_doc
     )
+    if cloud_sync not in {"synced", "not_configured"}:
+        enqueue_recovery_session_firestore_sync(user_id, session_id, session_doc)
 
     comparison = build_recovery_comparison(
         before,
