@@ -26,6 +26,7 @@ import ujson
 import math
 import ssl
 import ntptime
+import os
 
 from machine import Pin, I2C, ADC
 
@@ -54,6 +55,7 @@ DEVICE_TOKEN_HEADER = "X-Device-Token"
 API_PATH = "/api/devices/{}/readings".format(DEVICE_ID)
 COMMAND_PATH = "/api/devices/{}/commands".format(DEVICE_ID)
 COMMAND_POLL_INTERVAL_MS = 1000
+HAPTIC_ACK_QUEUE_PATH = "neurosense_haptic_ack_queue.json"
 TLS_CONTEXT = None
 
 # Sensor upload interval
@@ -966,10 +968,91 @@ def pulse_motor(duration_ms=300):
     motor.value(0)
 
 
+def load_pending_haptic_acks():
+    """Load unique pending acknowledgement IDs from the ESP32 filesystem journal."""
+    command_ids = []
+    for path in (HAPTIC_ACK_QUEUE_PATH, HAPTIC_ACK_QUEUE_PATH + ".tmp"):
+        try:
+            with open(path, "r") as queue_file:
+                payload = ujson.loads(queue_file.read())
+            values = payload.get("command_ids", []) if isinstance(payload, dict) else []
+            if isinstance(values, list):
+                for value in values:
+                    command_id = str(value)
+                    if command_id and command_id not in command_ids:
+                        command_ids.append(command_id)
+        except OSError:
+            continue
+        except Exception as error:
+            print("Could not read haptic acknowledgement journal:", error)
+    return command_ids
+
+
+def save_pending_haptic_acks(command_ids):
+    """Write the acknowledgement journal via a recoverable temporary file."""
+    unique_ids = []
+    for value in command_ids:
+        command_id = str(value)
+        if command_id and command_id not in unique_ids:
+            unique_ids.append(command_id)
+
+    temporary_path = HAPTIC_ACK_QUEUE_PATH + ".tmp"
+    with open(temporary_path, "w") as queue_file:
+        queue_file.write(ujson.dumps({"command_ids": unique_ids}))
+
+    # If power fails between removing the previous journal and renaming the
+    # temporary file, load_pending_haptic_acks() merges both journal paths.
+    try:
+        os.remove(HAPTIC_ACK_QUEUE_PATH)
+    except OSError:
+        pass
+    os.rename(temporary_path, HAPTIC_ACK_QUEUE_PATH)
+
+
+def add_pending_haptic_ack(command_id):
+    """Persist a command ID before motor activation to prevent replay after reboot."""
+    command_id = str(command_id)
+    if not command_id:
+        raise ValueError("Haptic command ID is required.")
+    pending = load_pending_haptic_acks()
+    if command_id not in pending:
+        pending.append(command_id)
+        save_pending_haptic_acks(pending)
+    return pending
+
+
+def flush_pending_haptic_acks():
+    """Retry queued acknowledgements; repeated server ACKs are idempotent."""
+    pending = load_pending_haptic_acks()
+    remaining = []
+    acknowledged = 0
+    for command_id in pending:
+        ack_path = COMMAND_PATH + "/" + command_id + "/ack"
+        try:
+            status_code, _ = http_request("POST", ack_path, {})
+        except Exception as error:
+            print("Haptic acknowledgement retry failed:", error)
+            remaining.append(command_id)
+            continue
+
+        if status_code == 200 or status_code == 404 or status_code == 409:
+            acknowledged += 1
+            print("Haptic acknowledgement completed:", command_id, status_code)
+        else:
+            remaining.append(command_id)
+            print("Haptic acknowledgement deferred. HTTP:", status_code)
+
+    save_pending_haptic_acks(remaining)
+    return acknowledged
+
+
 def poll_and_process_haptic_commands():
-    """Poll authenticated commands and pulse only for bounded durations."""
+    """Poll commands and persist their IDs before any haptic output."""
     if DEVICE_TOKEN == "PASTE_NEW_DEVICE_TOKEN_HERE":
         return
+
+    # A failed acknowledgement from an earlier poll/reboot is retried first.
+    flush_pending_haptic_acks()
 
     status_code, response = http_request("GET", COMMAND_PATH)
     if status_code != 200:
@@ -989,18 +1072,22 @@ def poll_and_process_haptic_commands():
         if not command_id:
             continue
 
+        # Save first. If flash persistence fails, do not pulse because the
+        # device could otherwise replay the same command after a reboot.
+        try:
+            add_pending_haptic_ack(command_id)
+        except Exception as error:
+            motor.value(0)
+            print("Could not persist haptic command ID; skipping pulse:", error)
+            continue
+
         if HAPTIC_ENABLED:
             pulse_motor(duration_ms)
         else:
             motor.value(0)
             print("Haptic command ignored by local safety gate.")
 
-        ack_path = COMMAND_PATH + "/" + str(command_id) + "/ack"
-        ack_status, _ = http_request("POST", ack_path, {})
-        if ack_status == 200:
-            print("Haptic command acknowledged:", command_id)
-        else:
-            print("Haptic acknowledgement failed. HTTP:", ack_status)
+    flush_pending_haptic_acks()
 
 
 # ============================================================
@@ -1079,7 +1166,7 @@ def main():
                 print("\n------------------------------")
 
                 if gsr_value is None:
-                    print("GSR sensor disabled (not fitted in the current BOM).")
+                    print("GSR acquisition unavailable; check sensor connection and ADC wiring.")
                 else:
                     print("GSR ADC:", gsr_value)
 
