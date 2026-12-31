@@ -1166,19 +1166,26 @@ def claim_telegram_invite_for_chat(
     chat_id: str,
     now: datetime,
 ) -> str:
-    """Atomically bind one invitation to its first Telegram private chat."""
+    """Atomically bind one invite and its Telegram chat to a single UID."""
     invite_ref = telegram_user_collection(
         user_id, "telegram_emergency_invites"
     ).document(invite_id)
+    chat_document_id = telegram_chat_document_id(chat_id)
+    chat_link_ref = telegram_global_document(
+        "telegram_chat_links", chat_document_id
+    )
     transaction = FIRESTORE_CLIENT.transaction()
     now_text = iso(now)
 
     @firestore.transactional
     def claim(transaction):
-        snapshot = invite_ref.get(transaction=transaction)
-        if not snapshot.exists:
+        # Read both ownership records in one transaction so two distinct
+        # invitations cannot simultaneously claim the same Telegram chat.
+        invite_snapshot = invite_ref.get(transaction=transaction)
+        chat_link_snapshot = chat_link_ref.get(transaction=transaction)
+        if not invite_snapshot.exists:
             return "invalid"
-        invite = snapshot.to_dict() or {}
+        invite = invite_snapshot.to_dict() or {}
         if invite.get("revoked_at"):
             return "invalid"
         try:
@@ -1187,9 +1194,20 @@ def claim_telegram_invite_for_chat(
         except (KeyError, TypeError, ValueError):
             return "invalid"
 
+        existing_link = (
+            chat_link_snapshot.to_dict() or {}
+            if chat_link_snapshot.exists else {}
+        )
+        if existing_link and (
+            str(existing_link.get("invite_id") or "") != invite_id
+            or str(existing_link.get("user_id") or "") != user_id
+        ):
+            return "chat_already_linked"
+
         existing_chat_id = str(invite.get("connected_chat_id") or "")
         if existing_chat_id and existing_chat_id != chat_id:
             return "already_connected"
+
         if not existing_chat_id:
             transaction.set(
                 invite_ref,
@@ -1199,6 +1217,16 @@ def claim_telegram_invite_for_chat(
                 },
                 merge=True,
             )
+        transaction.set(
+            chat_link_ref,
+            {
+                "user_id": user_id,
+                "invite_id": invite_id,
+                "contact_id": chat_document_id,
+                "active": True,
+            },
+            merge=True,
+        )
         return "claimed"
 
     return claim(transaction)
@@ -7664,6 +7692,9 @@ def telegram_webhook(
                 return {"ok": True}
             if invite_claim == "already_connected":
                 send_telegram_message(chat_id, "This invitation has already been connected to another Telegram account. Ask the NeuroSense user for a new invitation.")
+                return {"ok": True}
+            if invite_claim == "chat_already_linked":
+                send_telegram_message(chat_id, "This Telegram account is already linked to another NeuroSense contact. Ask the owner to remove the previous link first.")
                 return {"ok": True}
 
             chat_link_ref = telegram_global_document(
