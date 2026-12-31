@@ -51,7 +51,7 @@ from backend.face_stress import FaceStressService
 from fastapi import (
     Depends, FastAPI, Header, HTTPException, Query, status
 )
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, Response
 from fastapi import UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -138,6 +138,15 @@ DEFAULT_MONITORING_INTERVAL_SECONDS = 600
 MIN_MONITORING_INTERVAL_SECONDS = 5
 MAX_MONITORING_INTERVAL_SECONDS = 86400
 MAX_SUMMARY_WINDOWS_PER_PASS = 24
+# Summary generation is intentionally polled at a bounded interval. A one-second
+# loop causes unnecessary SQLite/Firestore work on an otherwise idle service.
+try:
+    SUMMARY_SCHEDULER_INTERVAL_SECONDS = max(
+        15,
+        min(300, int(os.getenv("NEUROSENSE_SUMMARY_POLL_INTERVAL_SECONDS", "60"))),
+    )
+except ValueError:
+    SUMMARY_SCHEDULER_INTERVAL_SECONDS = 60
 MAX_READING_AGE_HOURS = 24
 MAX_FUTURE_CLOCK_SKEW_MINUTES = 5
 
@@ -356,6 +365,18 @@ def initialize_database() -> None:
         CREATE INDEX IF NOT EXISTS idx_readings_device_time
         ON sensor_readings(device_id, timestamp);
 
+        CREATE TABLE IF NOT EXISTS sensor_firestore_outbox (
+            reading_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_attempt_at TEXT,
+            last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_sensor_firestore_outbox_user
+        ON sensor_firestore_outbox(user_id, created_at);
+
 
 
         CREATE TABLE IF NOT EXISTS reading_feedback (
@@ -470,6 +491,31 @@ def initialize_database() -> None:
             device_id, command_status, created_at
         );
 
+        CREATE TABLE IF NOT EXISTS haptic_command_firestore_outbox (
+            command_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_attempt_at TEXT,
+            last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_haptic_command_outbox_retry
+        ON haptic_command_firestore_outbox(last_attempt_at, created_at);
+
+        CREATE TABLE IF NOT EXISTS firestore_document_outbox (
+            user_id TEXT NOT NULL,
+            collection_path_json TEXT NOT NULL,
+            document_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_attempt_at TEXT,
+            last_error TEXT,
+            PRIMARY KEY(user_id, collection_path_json, document_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_firestore_document_outbox_retry
+        ON firestore_document_outbox(last_attempt_at, created_at);
 
         CREATE TABLE IF NOT EXISTS recovery_sessions (
             session_id TEXT PRIMARY KEY,
@@ -518,6 +564,41 @@ def initialize_database() -> None:
             FOREIGN KEY(reading_id)
                 REFERENCES sensor_readings(id)
         );
+
+        CREATE TABLE IF NOT EXISTS stress_event_firestore_outbox (
+            event_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_attempt_at TEXT,
+            last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_stress_event_outbox_retry
+        ON stress_event_firestore_outbox(last_attempt_at, created_at);
+
+        CREATE TABLE IF NOT EXISTS recovery_session_firestore_outbox (
+            session_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_attempt_at TEXT,
+            last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_recovery_session_outbox_retry
+        ON recovery_session_firestore_outbox(last_attempt_at, created_at);
+
+        CREATE TABLE IF NOT EXISTS baseline_firestore_outbox (
+            user_id TEXT PRIMARY KEY,
+            payload_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_attempt_at TEXT,
+            last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_baseline_outbox_retry
+        ON baseline_firestore_outbox(last_attempt_at, created_at);
 
         """)
 
@@ -845,21 +926,56 @@ def firestore_write(
         return "failed"
 
 
-def firestore_read_document(
-    collection_path: tuple[str, ...],
-    document_id: str
-) -> dict | None:
+def require_cloud_persistence(operation: str, cloud_status: str) -> None:
+    """Do not acknowledge production writes unless Firestore confirms durability.
 
+    SQLite remains a local cache and retry buffer. On the ephemeral Render
+    filesystem, a queued-only write is not durable across a process restart.
+    Development keeps its local-only workflow.
+    """
+    if APP_ENV == "development" or cloud_status == "synced":
+        return
+
+    if cloud_status == "not_configured":
+        detail = f"{operation} was not saved because durable cloud storage is not configured."
+    else:
+        detail = f"{operation} was not confirmed saved to cloud storage. Please retry."
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=detail,
+    )
+
+
+def firestore_connectivity_check() -> bool:
+    """Verify that the configured Firestore client can reach the remote service."""
     if FIRESTORE_CLIENT is None:
-        return None
+        return False
+    try:
+        # A read of a dedicated, non-user document checks remote reachability
+        # without creating or changing application data.
+        FIRESTORE_CLIENT.collection("_neurosense_system").document("readiness").get(
+            timeout=2
+        )
+        return True
+    except Exception:
+        logger.exception("Firestore readiness connectivity check failed.")
+        return False
+
+
+def firestore_read_document_checked(
+    collection_path: tuple[str, ...],
+    document_id: str,
+) -> tuple[dict | None, bool]:
+    """Read one Firestore document and distinguish absence from read failure."""
+    if FIRESTORE_CLIENT is None:
+        return None, False
 
     if not collection_path or len(collection_path) % 2 == 0:
         logger.error("Invalid Firestore collection path: %s", collection_path)
-        return None
+        return None, False
 
     try:
         reference = FIRESTORE_CLIENT.collection(collection_path[0])
-
         for index, segment in enumerate(collection_path[1:], start=1):
             if index % 2 == 1:
                 reference = reference.document(segment)
@@ -867,19 +983,28 @@ def firestore_read_document(
                 reference = reference.collection(segment)
 
         snapshot = reference.document(document_id).get()
-
         if not snapshot.exists:
-            return None
-
-        return snapshot.to_dict() or {}
-
+            return None, True
+        return snapshot.to_dict() or {}, True
     except Exception:
         logger.exception(
             "Firestore document read failed for %s/%s",
             collection_path,
-            document_id
+            document_id,
         )
-        return None
+        return None, False
+
+
+def firestore_read_document(
+    collection_path: tuple[str, ...],
+    document_id: str,
+) -> dict | None:
+    """Read a document; use the checked helper when absence must be distinguished from outage."""
+    document, _read_succeeded = firestore_read_document_checked(
+        collection_path,
+        document_id,
+    )
+    return document
 
 
 def firestore_delete_document(
@@ -906,26 +1031,22 @@ def firestore_delete_document(
         return "failed"
 
 
-def firestore_read_collection(
+def firestore_read_collection_checked(
     collection_path: tuple[str, ...],
     limit: int = 100,
     order_by: str | None = None,
-    descending: bool = True
-) -> list[dict]:
-
+    descending: bool = True,
+) -> tuple[list[dict], bool]:
+    """Read a Firestore collection and distinguish an empty result from an outage."""
     if FIRESTORE_CLIENT is None:
-        return []
+        return [], False
 
-    # A collection path alternates collection/document segments and
-    # therefore contains an odd number of segments, e.g.
-    # ("users", user_id, "sensor_readings").
     if not collection_path or len(collection_path) % 2 == 0:
         logger.error("Invalid Firestore collection path: %s", collection_path)
-        return []
+        return [], False
 
     try:
         reference = FIRESTORE_CLIENT.collection(collection_path[0])
-
         for index, segment in enumerate(collection_path[1:], start=1):
             if index % 2 == 1:
                 reference = reference.document(segment)
@@ -938,27 +1059,36 @@ def firestore_read_collection(
                 if descending
                 else firestore.Query.ASCENDING
             )
-            reference = reference.order_by(
-                order_by,
-                direction=direction
-            )
+            reference = reference.order_by(order_by, direction=direction)
 
         documents = reference.limit(limit).stream()
         results = []
-
         for document in documents:
             data = document.to_dict() or {}
             data.setdefault("document_id", document.id)
             results.append(data)
-
-        return results
-
+        return results, True
     except Exception:
         logger.exception(
             "Firestore collection read failed for %s",
-            collection_path
+            collection_path,
         )
-        return []
+        return [], False
+
+
+def firestore_read_collection(
+    collection_path: tuple[str, ...],
+    limit: int = 100,
+    order_by: str | None = None,
+    descending: bool = True
+) -> list[dict]:
+    results, _read_succeeded = firestore_read_collection_checked(
+        collection_path,
+        limit=limit,
+        order_by=order_by,
+        descending=descending,
+    )
+    return results
 
 
 def firestore_read_collection_between(
@@ -1069,6 +1199,106 @@ def send_telegram_message(chat_id: str | int, text: str) -> bool:
         {"chat_id": str(chat_id), "text": text[:4000], "disable_web_page_preview": True},
     )
     return bool(result.get("ok"))
+
+
+def claim_telegram_invite_for_chat(
+    user_id: str,
+    invite_id: str,
+    chat_id: str,
+    now: datetime,
+    sender: dict | None = None,
+) -> str:
+    """Atomically bind an invite, a Telegram chat and the active contact record."""
+    invite_ref = telegram_user_collection(
+        user_id, "telegram_emergency_invites"
+    ).document(invite_id)
+    chat_document_id = telegram_chat_document_id(chat_id)
+    chat_link_ref = telegram_global_document(
+        "telegram_chat_links", chat_document_id
+    )
+    contact_ref = telegram_user_collection(
+        user_id, "telegram_emergency_contacts"
+    ).document(chat_document_id)
+    transaction = FIRESTORE_CLIENT.transaction()
+    now_text = iso(now)
+    sender = sender or {}
+
+    @firestore.transactional
+    def claim(transaction):
+        # Read all records before writes. Revocation deletes/updates the
+        # invite and its contact/link; Firestore retries this transaction if
+        # a revoke overlaps with an in-flight /start.
+        invite_snapshot = invite_ref.get(transaction=transaction)
+        chat_link_snapshot = chat_link_ref.get(transaction=transaction)
+        contact_snapshot = contact_ref.get(transaction=transaction)
+        if not invite_snapshot.exists:
+            return "invalid"
+        invite = invite_snapshot.to_dict() or {}
+        if invite.get("revoked_at"):
+            return "invalid"
+        try:
+            if parse_iso(str(invite["expires_at"])) <= now:
+                return "expired"
+        except (KeyError, TypeError, ValueError):
+            return "invalid"
+
+        existing_link = (
+            chat_link_snapshot.to_dict() or {}
+            if chat_link_snapshot.exists else {}
+        )
+        if existing_link and (
+            str(existing_link.get("invite_id") or "") != invite_id
+            or str(existing_link.get("user_id") or "") != user_id
+        ):
+            return "chat_already_linked"
+
+        existing_chat_id = str(invite.get("connected_chat_id") or "")
+        if existing_chat_id and existing_chat_id != chat_id:
+            return "already_connected"
+
+        previous_contact = (
+            contact_snapshot.to_dict() or {}
+            if contact_snapshot.exists else {}
+        )
+        contact_data = {
+            "contact_id": chat_document_id,
+            "invite_id": invite_id,
+            "user_id": user_id,
+            "chat_id": chat_id,
+            "telegram_user_id": (
+                str(sender.get("id"))
+                if sender.get("id") is not None else None
+            ),
+            "username": str(sender.get("username") or "")[:64] or None,
+            "first_name": str(sender.get("first_name") or "")[:120] or None,
+            "created_at": previous_contact.get("created_at") or now_text,
+            "last_seen_at": now_text,
+            "active": True,
+        }
+
+        if not existing_chat_id:
+            transaction.set(
+                invite_ref,
+                {
+                    "connected_chat_id": chat_id,
+                    "accepted_at": now_text,
+                },
+                merge=True,
+            )
+        transaction.set(
+            chat_link_ref,
+            {
+                "user_id": user_id,
+                "invite_id": invite_id,
+                "contact_id": chat_document_id,
+                "active": True,
+            },
+            merge=True,
+        )
+        transaction.set(contact_ref, contact_data)
+        return "claimed"
+
+    return claim(transaction)
 
 
 def telegram_chat_document_id(chat_id: str | int) -> str:
@@ -1233,6 +1463,53 @@ def configured_music_bucket():
 
 
 
+def reserve_telegram_alert_cooldown(
+    user_id: str,
+    now: datetime,
+) -> tuple[str, dict]:
+    """Atomically reserve an alert cooldown so concurrent requests cannot double-send."""
+    state_ref = telegram_user_collection(
+        user_id, "telegram_emergency_alert_state"
+    ).document("current")
+    now_text = iso(now)
+    reservation_id = uuid.uuid4().hex
+    transaction = FIRESTORE_CLIENT.transaction()
+
+    @firestore.transactional
+    def reserve(transaction):
+        snapshot = state_ref.get(transaction=transaction)
+        current_state = (
+            snapshot.to_dict() or {}
+            if snapshot.exists else {}
+        )
+        last_attempt = (
+            current_state.get("last_attempt_at")
+            or current_state.get("last_alert_at")
+        )
+        if last_attempt:
+            try:
+                if now - parse_iso(str(last_attempt)) < timedelta(hours=6):
+                    return "cooldown", current_state
+            except (TypeError, ValueError):
+                # A malformed timestamp should not permanently lock alerts.
+                logger.warning(
+                    "Ignoring invalid Telegram alert cooldown timestamp for user %s.",
+                    user_id,
+                )
+
+        reserved_state = {
+            **current_state,
+            "user_id": user_id,
+            "last_attempt_at": now_text,
+            "last_attempt_id": reservation_id,
+            "last_attempt_status": "pending",
+        }
+        transaction.set(state_ref, reserved_state)
+        return "reserved", reserved_state
+
+    return reserve(transaction)
+
+
 def maybe_send_emergency_telegram_alert(user_id: str, probability: float) -> str:
     """Send a Telegram check-in using cloud-backed event history and cooldown."""
     if probability < HIGH_STRESS_THRESHOLD:
@@ -1274,11 +1551,6 @@ def maybe_send_emergency_telegram_alert(user_id: str, probability: float) -> str
             state_ref = telegram_user_collection(
                 user_id, "telegram_emergency_alert_state"
             ).document("current")
-            state_snapshot = state_ref.get()
-            cloud_state = (
-                state_snapshot.to_dict() or {}
-                if state_snapshot.exists else {}
-            )
             active_chat_ids = telegram_firestore_active_chat_ids(user_id)
         except Exception:
             logger.exception("Could not recover Telegram alert history or cooldown from Firestore.")
@@ -1303,32 +1575,22 @@ def maybe_send_emergency_telegram_alert(user_id: str, probability: float) -> str
         if len(event_by_reading) < 3:
             return "awaiting_repeated_readings"
 
-        last_attempt = cloud_state.get("last_attempt_at") or cloud_state.get("last_alert_at")
-        if last_attempt:
-            try:
-                if now - parse_iso(str(last_attempt)) < timedelta(hours=6):
-                    return "cooldown"
-            except (TypeError, ValueError):
-                logger.warning("Ignoring invalid Telegram alert cooldown timestamp for user %s.", user_id)
-
         if not active_chat_ids:
             return "no_registered_contacts"
 
-        # Reserve the cooldown before contacting Telegram. If the process
-        # stops after delivery but before the response is persisted, a restart
-        # must not immediately send the same check-in again.
-        reserved_state = {
-            **cloud_state,
-            "user_id": user_id,
-            "last_attempt_at": now_text,
-            "last_attempt_id": uuid.uuid4().hex,
-            "last_attempt_status": "pending",
-        }
+        # The transaction reads the latest shared cooldown and reserves it in
+        # one atomic operation. Firestore retries the transaction if another
+        # request modifies this state concurrently.
         try:
-            state_ref.set(reserved_state)
+            reservation_status, reserved_state = reserve_telegram_alert_cooldown(
+                user_id,
+                now,
+            )
         except Exception:
             logger.exception("Could not reserve durable Telegram alert cooldown.")
             return "storage_failed"
+        if reservation_status != "reserved":
+            return reservation_status
 
         delivery, sent_count = send_user_telegram_alert(
             user_id,
@@ -1418,6 +1680,14 @@ class StrictModel(BaseModel):
 
 
 class SensorReadingIn(StrictModel):
+
+    # Optional client-generated idempotency key. ESP32 firmware retains this
+    # ID with each queued payload so an ACK lost after a successful cloud write
+    # cannot create a second reading when the same payload is retried.
+    reading_id: str | None = Field(
+        default=None, min_length=16, max_length=64,
+        pattern=r"^[0-9a-f]{16,64}$",
+    )
 
     timestamp: datetime | None = None
 
@@ -1691,8 +1961,10 @@ def sync_device_record(device: dict) -> dict:
         "active": bool(device.get("active", 1)),
     }
     return {
-        "global": firestore_write(("devices",), device_id, payload),
-        "user": firestore_write(("users", user_id, "devices"), device_id, payload),
+        "global": sync_firestore_document(user_id, ("devices",), device_id, payload),
+        "user": sync_firestore_document(
+            user_id, ("users", user_id, "devices"), device_id, payload
+        ),
     }
 
 
@@ -2111,6 +2383,78 @@ def baseline_for_user(
     )
 
 
+def enqueue_baseline_firestore_sync(user_id: str, payload: dict) -> None:
+    """Persist the latest baseline snapshot for retry after a cloud outage."""
+    with db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO baseline_firestore_outbox (
+                user_id, payload_json, attempts, created_at
+            ) VALUES (?, ?, 0, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                created_at = excluded.created_at,
+                attempts = 0,
+                last_attempt_at = NULL,
+                last_error = NULL
+            """,
+            (user_id, json.dumps(payload), iso()),
+        )
+
+
+def retry_baseline_firestore_outbox(limit: int = 25) -> int:
+    """Retry latest UID-scoped baseline snapshots; one pending snapshot per user."""
+    if FIRESTORE_CLIENT is None:
+        return 0
+    safe_limit = max(1, min(100, int(limit)))
+    with db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT user_id, payload_json
+            FROM baseline_firestore_outbox
+            ORDER BY last_attempt_at ASC, created_at ASC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+
+    synced = 0
+    for item in pending:
+        user_id = str(item["user_id"])
+        original_json = str(item["payload_json"])
+        try:
+            payload = json.loads(original_json)
+            if not isinstance(payload, dict) or payload.get("user_id") != user_id:
+                raise ValueError("Baseline outbox identity is invalid.")
+            status = firestore_write(
+                ("users", user_id, "baselines"), "current", payload
+            )
+        except Exception as exc:
+            logger.exception("Baseline Firestore retry failed for user %s.", user_id)
+            status = "failed"
+            error_text = str(exc)[:500]
+        else:
+            error_text = status
+
+        with db_connection() as db:
+            if status == "synced":
+                db.execute(
+                    "DELETE FROM baseline_firestore_outbox WHERE user_id = ? AND payload_json = ?",
+                    (user_id, original_json),
+                )
+                synced += 1
+            else:
+                db.execute(
+                    """
+                    UPDATE baseline_firestore_outbox
+                    SET attempts = attempts + 1, last_attempt_at = ?, last_error = ?
+                    WHERE user_id = ? AND payload_json = ?
+                    """,
+                    (iso(), error_text, user_id, original_json),
+                )
+    return synced
+
+
 def calibrate_baseline(
     user_id: str,
     lookback_minutes: int = 10
@@ -2242,11 +2586,14 @@ def calibrate_baseline(
             )
         )
 
-    firestore_write(
+    cloud_sync = firestore_write(
         ("users", user_id, "baselines"),
         "current",
         baseline
     )
+    if cloud_sync != "synced":
+        enqueue_baseline_firestore_sync(user_id, baseline)
+    require_cloud_persistence("Baseline calibration", cloud_sync)
 
     return baseline
 
@@ -2291,6 +2638,163 @@ def build_model_features(
         "gsr_delta": float("nan"),
         "skin_temperature_delta": delta("skin_temperature_c"),
     }
+
+
+def enqueue_stress_event_firestore_sync(user_id: str, event_id: str, payload: dict) -> None:
+    """Keep a failed high-stress event backup pending for idempotent retry."""
+    with db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO stress_event_firestore_outbox (
+                event_id, user_id, payload_json, attempts, created_at
+            ) VALUES (?, ?, ?, 0, ?)
+            ON CONFLICT(event_id) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                user_id = excluded.user_id
+            """,
+            (event_id, user_id, json.dumps(payload), iso()),
+        )
+
+
+def retry_stress_event_firestore_outbox(limit: int = 25) -> int:
+    """Retry pending high-stress event backups without creating duplicate cloud docs."""
+    if FIRESTORE_CLIENT is None:
+        return 0
+    safe_limit = max(1, min(100, int(limit)))
+    with db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT event_id, user_id, payload_json
+            FROM stress_event_firestore_outbox
+            ORDER BY last_attempt_at ASC, created_at ASC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+
+    synced = 0
+    for item in pending:
+        event_id = str(item["event_id"])
+        user_id = str(item["user_id"])
+        original_json = str(item["payload_json"])
+        try:
+            payload = json.loads(original_json)
+            if not isinstance(payload, dict) or payload.get("event_id") != event_id:
+                raise ValueError("Stress event outbox identity is invalid.")
+            status = firestore_write(
+                ("users", user_id, "high_stress_events"),
+                event_id,
+                payload,
+            )
+        except Exception as exc:
+            logger.exception("Stress event Firestore retry failed for %s.", event_id)
+            status = "failed"
+            error_text = str(exc)[:500]
+        else:
+            error_text = status
+
+        with db_connection() as db:
+            if status == "synced":
+                db.execute(
+                    "DELETE FROM stress_event_firestore_outbox WHERE event_id = ? AND user_id = ? AND payload_json = ?",
+                    (event_id, user_id, original_json),
+                )
+                synced += 1
+            else:
+                db.execute(
+                    """
+                    UPDATE stress_event_firestore_outbox
+                    SET attempts = attempts + 1,
+                        last_attempt_at = ?,
+                        last_error = ?
+                    WHERE event_id = ? AND user_id = ? AND payload_json = ?
+                    """,
+                    (iso(), error_text, event_id, user_id, original_json),
+                )
+    return synced
+
+
+def enqueue_recovery_session_firestore_sync(
+    user_id: str, session_id: str, payload: dict
+) -> None:
+    """Keep failed recovery-session cloud writes pending for idempotent retry."""
+    with db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO recovery_session_firestore_outbox (
+                session_id, user_id, payload_json, attempts, created_at
+            ) VALUES (?, ?, ?, 0, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                user_id = excluded.user_id
+            """,
+            (session_id, user_id, json.dumps(payload), iso()),
+        )
+
+
+def retry_recovery_session_firestore_outbox(limit: int = 25) -> int:
+    """Retry pending recovery-session writes to their owner's Firestore collection."""
+    if FIRESTORE_CLIENT is None:
+        return 0
+    safe_limit = max(1, min(100, int(limit)))
+    with db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT session_id, user_id, payload_json
+            FROM recovery_session_firestore_outbox
+            ORDER BY last_attempt_at ASC, created_at ASC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+
+    synced = 0
+    for item in pending:
+        session_id = str(item["session_id"])
+        user_id = str(item["user_id"])
+        original_json = str(item["payload_json"])
+        try:
+            payload = json.loads(original_json)
+            if (
+                not isinstance(payload, dict)
+                or payload.get("session_id") != session_id
+                or payload.get("user_id") != user_id
+            ):
+                raise ValueError("Recovery session outbox identity is invalid.")
+            status = firestore_write(
+                ("users", user_id, "recovery_sessions"),
+                session_id,
+                payload,
+            )
+        except Exception as exc:
+            logger.exception("Recovery session Firestore retry failed for %s.", session_id)
+            status = "failed"
+            error_text = str(exc)[:500]
+        else:
+            error_text = status
+
+        with db_connection() as db:
+            if status == "synced":
+                db.execute(
+                    """
+                    DELETE FROM recovery_session_firestore_outbox
+                    WHERE session_id = ? AND user_id = ? AND payload_json = ?
+                    """,
+                    (session_id, user_id, original_json),
+                )
+                synced += 1
+            else:
+                db.execute(
+                    """
+                    UPDATE recovery_session_firestore_outbox
+                    SET attempts = attempts + 1,
+                        last_attempt_at = ?,
+                        last_error = ?
+                    WHERE session_id = ? AND user_id = ? AND payload_json = ?
+                    """,
+                    (iso(), error_text, session_id, user_id, original_json),
+                )
+    return synced
 
 
 def predict_stress(
@@ -2423,7 +2927,15 @@ def predict_stress(
 
             if probability >= HIGH_STRESS_THRESHOLD:
 
-                event_id = str(uuid.uuid4())
+                # A deterministic event ID makes retries idempotent across process restarts.
+                event_id = f"stress-{reading['id']}"
+                event_payload = {
+                    "event_id": event_id,
+                    "user_id": user_id,
+                    "reading_id": reading["id"],
+                    "stress_probability": probability,
+                    "occurred_at": reading["timestamp"],
+                }
 
                 with db_connection() as db:
 
@@ -2447,17 +2959,16 @@ def predict_stress(
                         )
                     )
 
-                firestore_write(
+                event_cloud_status = firestore_write(
                     ("users", user_id, "high_stress_events"),
                     event_id,
-                    {
-                        "event_id": event_id,
-                        "user_id": user_id,
-                        "reading_id": reading["id"],
-                        "stress_probability": probability,
-                        "occurred_at": reading["timestamp"]
-                    }
+                    event_payload,
                 )
+                if event_cloud_status != "synced":
+                    enqueue_stress_event_firestore_sync(
+                        user_id, event_id, event_payload
+                    )
+                result["cloud_event_sync"] = event_cloud_status
 
                 # NeuroSense uses Telegram as its only emergency-contact channel.
                 # Do not dispatch the legacy Firebase Web Push path.
@@ -2558,6 +3069,312 @@ def stored_or_predicted_stress(user_id: str, reading: dict) -> dict:
         }
     return predict_stress(user_id, reading)
 
+
+
+def enqueue_firestore_document_sync(
+    user_id: str,
+    collection_path: tuple[str, ...],
+    document_id: str,
+    payload: dict,
+    requested_at: str | None = None,
+) -> None:
+    """Persist a user-owned Firestore document write for retry."""
+    path = tuple(str(part) for part in collection_path)
+    if not document_id:
+        raise ValueError("Firestore outbox document ID is required.")
+    if not (
+        path == ("devices",)
+        or (
+            len(path) == 3
+            and path[0] == "users"
+            and path[1] == user_id
+        )
+    ):
+        raise ValueError("Firestore outbox only accepts root device or UID-scoped user documents.")
+    if payload.get("user_id") not in (None, user_id):
+        raise ValueError("Firestore outbox payload owner does not match the authenticated user.")
+
+    path_json = json.dumps(list(path), separators=(",", ":"))
+    payload_json = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    with db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO firestore_document_outbox (
+                user_id, collection_path_json, document_id, payload_json,
+                attempts, created_at
+            ) VALUES (?, ?, ?, ?, 0, ?)
+            ON CONFLICT(user_id, collection_path_json, document_id)
+            DO UPDATE SET
+                payload_json = excluded.payload_json,
+                attempts = 0,
+                created_at = excluded.created_at,
+                last_attempt_at = NULL,
+                last_error = NULL
+            WHERE excluded.created_at >= firestore_document_outbox.created_at
+            """,
+            (user_id, path_json, document_id, payload_json, requested_at or iso()),
+        )
+
+
+def sync_firestore_document(
+    user_id: str,
+    collection_path: tuple[str, ...],
+    document_id: str,
+    payload: dict,
+) -> str:
+    """Write a Firestore document and queue transient failures for retry."""
+    requested_at = iso()
+    status = firestore_write(collection_path, document_id, payload)
+    path_json = json.dumps(
+        [str(part) for part in collection_path], separators=(",", ":")
+    )
+    payload_json = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    if status == "synced":
+        with db_connection() as db:
+            db.execute(
+                """
+                DELETE FROM firestore_document_outbox
+                WHERE user_id = ? AND collection_path_json = ?
+                  AND document_id = ? AND payload_json = ?
+                """,
+                (user_id, path_json, document_id, payload_json),
+            )
+    elif status == "failed":
+        retry_payload = dict(payload)
+        if collection_path == ("users", user_id, "settings") and document_id == "preferences":
+            # A slower failed request must not enqueue an older preference
+            # snapshot after a newer request already reached Firestore.
+            current = get_settings(user_id)
+            retry_payload = {
+                "haptic_enabled": bool(current.get("haptic_enabled")),
+                "music_mode": current.get("music_mode", "manual"),
+                "warning_sound_enabled": bool(current.get("warning_sound_enabled")),
+                "notifications_enabled": bool(current.get("notifications_enabled")),
+                "monitoring_interval_seconds": int(
+                    current.get("monitoring_interval_seconds") or DEFAULT_MONITORING_INTERVAL_SECONDS
+                ),
+                "monitoring_interval_value": int(current.get("monitoring_interval_value") or 10),
+                "monitoring_interval_unit": current.get("monitoring_interval_unit", "minutes"),
+                "updated_at": current.get("updated_at") or payload.get("updated_at") or requested_at,
+            }
+        enqueue_firestore_document_sync(
+            user_id, collection_path, document_id, retry_payload,
+            requested_at=requested_at,
+        )
+    return status
+
+
+def retry_firestore_document_outbox(limit: int = 25) -> int:
+    """Retry queued UID-scoped and root-device Firestore document writes."""
+    if FIRESTORE_CLIENT is None:
+        return 0
+    safe_limit = max(1, min(100, int(limit)))
+    with db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT user_id, collection_path_json, document_id, payload_json
+            FROM firestore_document_outbox
+            ORDER BY last_attempt_at ASC, created_at ASC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+
+    synced = 0
+    for item in pending:
+        user_id = str(item["user_id"])
+        path_json = str(item["collection_path_json"])
+        document_id = str(item["document_id"])
+        original_json = str(item["payload_json"])
+        try:
+            path = tuple(json.loads(path_json))
+            payload = json.loads(original_json)
+            if (
+                not isinstance(payload, dict)
+                or not document_id
+                or not (
+                    path == ("devices",)
+                    or (
+                        len(path) == 3
+                        and path[0] == "users"
+                        and path[1] == user_id
+                    )
+                )
+                or payload.get("user_id") not in (None, user_id)
+            ):
+                raise ValueError("Firestore document outbox identity is invalid.")
+            status = firestore_write(path, document_id, payload)
+        except Exception as exc:
+            logger.exception("Firestore document retry failed for %s.", document_id)
+            status = "failed"
+            error_text = str(exc)[:500]
+        else:
+            error_text = status
+
+        with db_connection() as db:
+            if status == "synced":
+                db.execute(
+                    """
+                    DELETE FROM firestore_document_outbox
+                    WHERE user_id = ? AND collection_path_json = ?
+                      AND document_id = ? AND payload_json = ?
+                    """,
+                    (user_id, path_json, document_id, original_json),
+                )
+                synced += 1
+            else:
+                db.execute(
+                    """
+                    UPDATE firestore_document_outbox
+                    SET attempts = attempts + 1,
+                        last_attempt_at = ?,
+                        last_error = ?
+                    WHERE user_id = ? AND collection_path_json = ?
+                      AND document_id = ? AND payload_json = ?
+                    """,
+                    (iso(), error_text, user_id, path_json, document_id, original_json),
+                )
+    return synced
+
+
+def enqueue_haptic_command_firestore_sync(
+    user_id: str, command_id: str, payload: dict
+) -> None:
+    """Keep the latest haptic command state pending for Firestore synchronization."""
+    normalized = dict(payload)
+    normalized["command_id"] = command_id
+    normalized["user_id"] = user_id
+    with db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO haptic_command_firestore_outbox (
+                command_id, user_id, payload_json, attempts, created_at
+            ) VALUES (?, ?, ?, 0, ?)
+            ON CONFLICT(command_id) DO UPDATE SET
+                user_id = excluded.user_id,
+                payload_json = excluded.payload_json,
+                attempts = 0,
+                created_at = excluded.created_at,
+                last_attempt_at = NULL,
+                last_error = NULL
+            """,
+            (command_id, user_id, json.dumps(normalized), iso()),
+        )
+
+
+def sync_haptic_command_to_firestore(
+    user_id: str, command_id: str, payload: dict
+) -> str:
+    """Write a command snapshot and queue the latest state when cloud sync fails."""
+    status = firestore_write(
+        ("users", user_id, "haptic_commands"),
+        command_id,
+        payload,
+    )
+    if status == "synced":
+        normalized = dict(payload)
+        normalized["command_id"] = command_id
+        normalized["user_id"] = user_id
+        with db_connection() as db:
+            db.execute(
+                """
+                DELETE FROM haptic_command_firestore_outbox
+                WHERE command_id = ? AND user_id = ? AND payload_json = ?
+                """,
+                (command_id, user_id, json.dumps(normalized)),
+            )
+    else:
+        enqueue_haptic_command_firestore_sync(user_id, command_id, payload)
+    return status
+
+
+def retry_haptic_command_firestore_outbox(limit: int = 25) -> int:
+    """Retry bounded haptic command backups using the newest locally known state."""
+    if FIRESTORE_CLIENT is None:
+        return 0
+    safe_limit = max(1, min(100, int(limit)))
+    with db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT command_id, user_id, payload_json
+            FROM haptic_command_firestore_outbox
+            ORDER BY last_attempt_at ASC, created_at ASC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+
+    synced = 0
+    for item in pending:
+        command_id = str(item["command_id"])
+        user_id = str(item["user_id"])
+        original_json = str(item["payload_json"])
+        try:
+            payload = json.loads(original_json)
+            if (
+                not isinstance(payload, dict)
+                or payload.get("command_id") != command_id
+                or payload.get("user_id") != user_id
+            ):
+                raise ValueError("Haptic command outbox identity is invalid.")
+
+            # A command can move from pending -> delivered -> acknowledged while
+            # an older snapshot is waiting. Refresh the state before every retry.
+            with db_connection() as db:
+                current = db.execute(
+                    """
+                    SELECT command_id, user_id, device_id, duration_ms,
+                           command_status, created_at, delivered_at, acknowledged_at
+                    FROM haptic_commands
+                    WHERE command_id = ? AND user_id = ?
+                    """,
+                    (command_id, user_id),
+                ).fetchone()
+            if current is not None:
+                payload.update(dict(current))
+
+            if (
+                not payload.get("device_id")
+                or not 100 <= int(payload.get("duration_ms")) <= 3000
+            ):
+                raise ValueError("Haptic command outbox payload is outside the safe command contract.")
+
+            status = firestore_write(
+                ("users", user_id, "haptic_commands"),
+                command_id,
+                payload,
+            )
+        except Exception as exc:
+            logger.exception("Haptic command Firestore retry failed for %s.", command_id)
+            status = "failed"
+            error_text = str(exc)[:500]
+        else:
+            error_text = status
+
+        with db_connection() as db:
+            if status == "synced":
+                # Compare the exact snapshot so a newer state enqueued concurrently
+                # cannot be deleted by this older retry.
+                db.execute(
+                    """
+                    DELETE FROM haptic_command_firestore_outbox
+                    WHERE command_id = ? AND user_id = ? AND payload_json = ?
+                    """,
+                    (command_id, user_id, original_json),
+                )
+                synced += 1
+            else:
+                db.execute(
+                    """
+                    UPDATE haptic_command_firestore_outbox
+                    SET attempts = attempts + 1,
+                        last_attempt_at = ?,
+                        last_error = ?
+                    WHERE command_id = ? AND user_id = ? AND payload_json = ?
+                    """,
+                    (iso(), error_text, command_id, user_id, original_json),
+                )
+    return synced
 
 
 def maybe_queue_personal_haptic_nudge(
@@ -2722,6 +3539,67 @@ def maybe_queue_personal_haptic_nudge(
         "trigger": "sustained_personal_hr_hrv_deviation",
     }
     with db_connection() as db:
+        # Re-check opt-in, pairing and cooldown while holding the SQLite write
+        # lock. Two near-simultaneous sensor uploads must not queue two nudges.
+        db.execute("BEGIN IMMEDIATE")
+        current_settings = db.execute(
+            "SELECT haptic_enabled FROM user_settings WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if current_settings is None:
+            # A Render restart may clear the local SQLite row. get_settings()
+            # has already rehydrated the effective UID-scoped Firestore
+            # preference; restore that opt-in under the write lock before the
+            # final safety check. A concurrent local opt-out wins this race.
+            db.execute(
+                """
+                INSERT OR IGNORE INTO user_settings (
+                    user_id, haptic_enabled, music_mode,
+                    warning_sound_enabled, notifications_enabled,
+                    monitoring_interval_seconds, monitoring_interval_value,
+                    monitoring_interval_unit, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    int(bool(settings.get("haptic_enabled"))),
+                    str(settings.get("music_mode") or "manual"),
+                    int(bool(settings.get("warning_sound_enabled"))),
+                    int(bool(settings.get("notifications_enabled"))),
+                    int(settings.get("monitoring_interval_seconds") or DEFAULT_MONITORING_INTERVAL_SECONDS),
+                    int(settings.get("monitoring_interval_value") or 10),
+                    str(settings.get("monitoring_interval_unit") or "minutes"),
+                    str(settings.get("updated_at") or iso()),
+                ),
+            )
+            current_settings = db.execute(
+                "SELECT haptic_enabled FROM user_settings WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+        if current_settings is None or not bool(current_settings["haptic_enabled"]):
+            return {"queued": False, "reason": "haptic_opt_out"}
+
+        active_device = db.execute(
+            """
+            SELECT 1 FROM devices
+            WHERE device_id = ? AND user_id = ? AND active = 1
+            """,
+            (device_id, user_id),
+        ).fetchone()
+        if active_device is None:
+            return {"queued": False, "reason": "no_active_paired_device"}
+
+        latest_command = db.execute(
+            "SELECT created_at FROM haptic_commands WHERE user_id = ? ORDER BY created_at DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if latest_command:
+            try:
+                if (utc_now() - parse_iso(latest_command["created_at"])).total_seconds() < 900:
+                    return {"queued": False, "reason": "cooldown"}
+            except Exception:
+                return {"queued": False, "reason": "cooldown_timestamp_invalid"}
+
         db.execute(
             """
             INSERT INTO haptic_commands (
@@ -2732,9 +3610,162 @@ def maybe_queue_personal_haptic_nudge(
             """,
             (command_id, user_id, device_id, created_at),
         )
-    firestore_write(("users", user_id, "haptic_commands"), command_id, command)
+    sync_haptic_command_to_firestore(user_id, command_id, command)
     return {"queued": True, "command_id": command_id, "duration_ms": 300,
             "reason": "sustained_personal_hr_hrv_deviation"}
+
+
+def enqueue_sensor_firestore_sync(user_id: str, reading_id: str, payload: dict) -> None:
+    """Persist a failed sensor cloud write for bounded, idempotent retry."""
+    with db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO sensor_firestore_outbox (
+                reading_id, user_id, payload_json, attempts, created_at
+            ) VALUES (?, ?, ?, 0, ?)
+            ON CONFLICT(reading_id) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                user_id = excluded.user_id
+            """,
+            (reading_id, user_id, json.dumps(payload), iso()),
+        )
+
+
+def retry_sensor_firestore_outbox(limit: int = 25) -> int:
+    """Retry a bounded batch of pending sensor backups; Firestore set is idempotent."""
+    if FIRESTORE_CLIENT is None:
+        return 0
+    safe_limit = max(1, min(100, int(limit)))
+    with db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT reading_id, user_id, payload_json
+            FROM sensor_firestore_outbox
+            ORDER BY last_attempt_at ASC, created_at ASC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+
+    synced = 0
+    for item in pending:
+        reading_id = str(item["reading_id"])
+        user_id = str(item["user_id"])
+        original_json = str(item["payload_json"])
+        try:
+            payload = json.loads(original_json)
+            if not isinstance(payload, dict) or payload.get("id") != reading_id:
+                raise ValueError("Outbox payload identity is invalid.")
+            status = firestore_write(
+                ("users", user_id, "sensor_readings"),
+                reading_id,
+                payload,
+            )
+        except Exception as exc:
+            logger.exception("Sensor Firestore outbox retry failed for %s.", reading_id)
+            status = "failed"
+            error_text = str(exc)[:500]
+        else:
+            error_text = status
+
+        with db_connection() as db:
+            if status == "synced":
+                db.execute(
+                    "DELETE FROM sensor_firestore_outbox WHERE reading_id = ? AND user_id = ? AND payload_json = ?",
+                    (reading_id, user_id, original_json),
+                )
+                synced += 1
+            else:
+                db.execute(
+                    """
+                    UPDATE sensor_firestore_outbox
+                    SET attempts = attempts + 1,
+                        last_attempt_at = ?,
+                        last_error = ?
+                    WHERE reading_id = ? AND user_id = ? AND payload_json = ?
+                    """,
+                    (iso(), error_text, reading_id, user_id, original_json),
+                )
+    return synced
+
+
+def firestore_create_sensor_reading(payload: dict) -> tuple[str, dict | None]:
+    """Create a sensor document once; read it back when the create may be a retry.
+
+    Firestore's document create precondition is the cross-instance idempotency
+    guard. A retry after a lost HTTP response receives ALREADY_EXISTS, then
+    verifies the existing document instead of overwriting another payload.
+    """
+    if FIRESTORE_CLIENT is None:
+        return "not_configured", None
+
+    user_id = str(payload.get("user_id") or "")
+    reading_id = str(payload.get("id") or "")
+    if not user_id or not reading_id:
+        return "failed", None
+
+    try:
+        document_ref = (
+            FIRESTORE_CLIENT.collection("users")
+            .document(user_id)
+            .collection("sensor_readings")
+            .document(reading_id)
+        )
+        try:
+            document_ref.create(payload)
+            return "synced", None
+        except Exception:
+            # The create may have committed but the response was lost, or the
+            # document may already exist from an earlier delivery. A bounded
+            # read distinguishes those cases from a Firestore outage.
+            snapshot = document_ref.get(timeout=3)
+            if not snapshot.exists:
+                logger.exception(
+                    "Firestore sensor create failed without an existing document for %s.",
+                    reading_id,
+                )
+                return "failed", None
+            return "exists", snapshot.to_dict() or {}
+    except Exception:
+        logger.exception(
+            "Firestore sensor idempotency write failed for %s.",
+            reading_id,
+        )
+        return "failed", None
+
+
+def sensor_payload_matches(
+    existing: dict,
+    expected: dict,
+    user_id: str,
+    device_id: str,
+    reading_id: str,
+) -> bool:
+    """Compare immutable reading identity and measurements, ignoring receive time."""
+    if (
+        str(existing.get("id") or "") != reading_id
+        or str(existing.get("user_id") or "") != user_id
+        or str(existing.get("device_id") or "") != device_id
+    ):
+        return False
+
+    fields = (
+        "timestamp",
+        "heart_rate_bpm",
+        "hrv_ms",
+        "gsr_raw",
+        "skin_temperature_c",
+        "accel_x_g",
+        "accel_y_g",
+        "accel_z_g",
+        "gyro_x_dps",
+        "gyro_y_dps",
+        "gyro_z_dps",
+        "signal_quality",
+        "source",
+        "ibi_features",
+    )
+    return all(existing.get(field) == expected.get(field) for field in fields)
 
 
 def store_sensor_reading(
@@ -2745,13 +3776,157 @@ def store_sensor_reading(
 
     payload = prepare_sensor_payload(reading)
 
-    reading_id = str(uuid.uuid4())
+    reading_id = reading.reading_id or uuid.uuid4().hex
 
     ibi_json = (
         json.dumps(reading.ibi_ms)
         if reading.ibi_ms
         else None
     )
+
+    # A duplicate upload can arrive after the backend committed SQLite but
+    # before the ESP32 received the response. Reuse the original record and
+    # cloud outbox instead of running inference or creating a second event.
+    if reading.reading_id:
+        with db_connection() as db:
+            existing_row = db.execute(
+                "SELECT * FROM sensor_readings WHERE id = ?",
+                (reading_id,),
+            ).fetchone()
+            outbox_row = db.execute(
+                "SELECT payload_json FROM sensor_firestore_outbox WHERE reading_id = ? AND user_id = ?",
+                (reading_id, user_id),
+            ).fetchone()
+
+        if existing_row is not None:
+            existing_local = dict(existing_row)
+            if (
+                str(existing_local.get("user_id") or "") != user_id
+                or str(existing_local.get("device_id") or "") != device_id
+                or existing_local.get("ibi_ms_json") != ibi_json
+                or any(
+                    existing_local.get(field) != payload.get(field)
+                    for field in (
+                        "timestamp", "heart_rate_bpm", "hrv_ms", "gsr_raw",
+                        "skin_temperature_c", "accel_x_g", "accel_y_g",
+                        "accel_z_g", "gyro_x_dps", "gyro_y_dps",
+                        "gyro_z_dps", "signal_quality", "source",
+                    )
+                )
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="This reading ID was already used for a different sensor payload.",
+                )
+
+            if outbox_row is not None:
+                stored = json.loads(outbox_row["payload_json"])
+            else:
+                stored = {
+                    "id": reading_id,
+                    "user_id": user_id,
+                    "device_id": device_id,
+                    "received_at": existing_local["received_at"],
+                    **{
+                        field: existing_local.get(field)
+                        for field in (
+                            "timestamp", "heart_rate_bpm", "hrv_ms", "gsr_raw",
+                            "skin_temperature_c", "accel_x_g", "accel_y_g",
+                            "accel_z_g", "gyro_x_dps", "gyro_y_dps",
+                            "gyro_z_dps", "signal_quality", "source",
+                        )
+                    },
+                    "ibi_features": payload.get("ibi_features"),
+                    "stress_score": existing_local.get("stress_score"),
+                    "stress_probability": existing_local.get("stress_probability"),
+                    "stress_status": existing_local.get("stress_status"),
+                }
+
+            if not sensor_payload_matches(
+                stored, payload, user_id, device_id, reading_id
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="This reading ID does not match its previously stored sensor payload.",
+                )
+
+            cloud_status, existing_cloud = firestore_create_sensor_reading(stored)
+            if cloud_status == "exists":
+                if not sensor_payload_matches(
+                    existing_cloud or {}, payload, user_id, device_id, reading_id
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="This reading ID already belongs to a different cloud record.",
+                    )
+                stored = existing_cloud
+                cloud_status = "synced"
+            elif cloud_status != "synced":
+                enqueue_sensor_firestore_sync(user_id, reading_id, stored)
+
+            require_cloud_persistence("Sensor reading", cloud_status)
+            if cloud_status == "synced":
+                with db_connection() as db:
+                    db.execute(
+                        "DELETE FROM sensor_firestore_outbox WHERE reading_id = ? AND user_id = ?",
+                        (reading_id, user_id),
+                    )
+
+            # If the first request committed a high-stress event locally but
+            # lost its HTTP response, retry that event before acknowledging the
+            # duplicate sensor upload. The event ID is deterministic.
+            event_id = "stress-" + reading_id
+            with db_connection() as db:
+                existing_event = db.execute(
+                    """
+                    SELECT event_id, reading_id, stress_probability, occurred_at
+                    FROM high_stress_events
+                    WHERE event_id = ? AND user_id = ?
+                    """,
+                    (event_id, user_id),
+                ).fetchone()
+                event_outbox = db.execute(
+                    """
+                    SELECT payload_json FROM stress_event_firestore_outbox
+                    WHERE event_id = ? AND user_id = ?
+                    """,
+                    (event_id, user_id),
+                ).fetchone()
+            if existing_event is not None:
+                if event_outbox is not None:
+                    event_payload = json.loads(event_outbox["payload_json"])
+                else:
+                    event_payload = {
+                        "event_id": event_id,
+                        "user_id": user_id,
+                        "reading_id": reading_id,
+                        "stress_probability": existing_event["stress_probability"],
+                        "occurred_at": existing_event["occurred_at"],
+                    }
+                event_cloud_status = firestore_write(
+                    ("users", user_id, "high_stress_events"),
+                    event_id,
+                    event_payload,
+                )
+                if event_cloud_status != "synced":
+                    enqueue_stress_event_firestore_sync(
+                        user_id, event_id, event_payload
+                    )
+                require_cloud_persistence("High-stress event", event_cloud_status)
+
+            duplicate_prediction = {
+                "status": stored.get("stress_status") or "duplicate_reading",
+                "stress_score": stored.get("stress_score"),
+                "stress_probability": stored.get("stress_probability"),
+                "duplicate": True,
+            }
+            return {
+                "reading": stored,
+                "cloud_sync": cloud_status,
+                "stress": duplicate_prediction,
+                "haptic_nudge": {"queued": False, "reason": "duplicate_reading"},
+                "duplicate": True,
+            }
 
     with db_connection() as db:
 
@@ -2862,11 +4037,30 @@ def store_sensor_reading(
             ),
         )
 
-    cloud_status = firestore_write(
-        ("users", user_id, "sensor_readings"),
-        reading_id,
-        stored
-    )
+    if reading.reading_id:
+        cloud_status, existing_cloud = firestore_create_sensor_reading(stored)
+        if cloud_status == "exists":
+            if not sensor_payload_matches(
+                existing_cloud or {}, payload, user_id, device_id, reading_id
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="This reading ID already belongs to a different cloud record.",
+                )
+            stored = existing_cloud
+            cloud_status = "synced"
+    else:
+        cloud_status = firestore_write(
+            ("users", user_id, "sensor_readings"),
+            reading_id,
+            stored
+        )
+    if cloud_status != "synced":
+        enqueue_sensor_firestore_sync(user_id, reading_id, stored)
+    require_cloud_persistence("Sensor reading", cloud_status)
+    event_cloud_status = prediction.get("cloud_event_sync")
+    if event_cloud_status is not None:
+        require_cloud_persistence("High-stress event", event_cloud_status)
 
     haptic_nudge = (
         maybe_queue_personal_haptic_nudge(user_id, device_id, stored)
@@ -2907,6 +4101,9 @@ def create_due_summaries() -> int:
     """Create per-user monitoring summaries from local and cloud-backed readings."""
     created = 0
     now = utc_now()
+    # Defer checkpoint sync until the SQLite transaction has committed.
+    # sync_firestore_document() can also write to the local retry outbox.
+    pending_summary_state_syncs = {}
 
     with db_connection() as db:
         # A user is discovered once their device sends a post-restart reading.
@@ -3027,11 +4224,10 @@ def create_due_summaries() -> int:
                     (user_id, next_checkpoint),
                 )
                 if state is None:
-                    firestore_write(
-                        ("users", user_id, "monitoring_summary_state"),
-                        "current",
-                        {"user_id": user_id, "last_period_end": next_checkpoint},
-                    )
+                    pending_summary_state_syncs[user_id] = {
+                        "user_id": user_id,
+                        "last_period_end": next_checkpoint,
+                    }
                 continue
 
             local_sensor_rows = db.execute(
@@ -3091,11 +4287,10 @@ def create_due_summaries() -> int:
                     """,
                     (user_id, next_checkpoint),
                 )
-                firestore_write(
-                    ("users", user_id, "monitoring_summary_state"),
-                    "current",
-                    {"user_id": user_id, "last_period_end": next_checkpoint},
-                )
+                pending_summary_state_syncs[user_id] = {
+                    "user_id": user_id,
+                    "last_period_end": next_checkpoint,
+                }
                 continue
 
             local_events = db.execute(
@@ -3244,11 +4439,19 @@ def create_due_summaries() -> int:
                 """,
                 (user_id, next_checkpoint),
             )
-            firestore_write(
-                ("users", user_id, "monitoring_summary_state"),
-                "current",
-                {"user_id": user_id, "last_period_end": next_checkpoint},
-            )
+            pending_summary_state_syncs[user_id] = {
+                "user_id": user_id,
+                "last_period_end": next_checkpoint,
+            }
+
+    # SQLite is committed and closed before Firestore retry persistence runs.
+    for user_id, payload in pending_summary_state_syncs.items():
+        sync_firestore_document(
+            user_id,
+            ("users", user_id, "monitoring_summary_state"),
+            "current",
+            payload,
+        )
 
     return created
 
@@ -3258,6 +4461,45 @@ async def summary_scheduler():
     while True:
 
         try:
+
+            retried = retry_sensor_firestore_outbox()
+            if retried:
+                logger.info("Recovered %s pending sensor Firestore backup(s).", retried)
+
+            stress_events_retried = retry_stress_event_firestore_outbox()
+            if stress_events_retried:
+                logger.info(
+                    "Recovered %s pending high-stress event Firestore backup(s).",
+                    stress_events_retried,
+                )
+
+            recovery_sessions_retried = retry_recovery_session_firestore_outbox()
+            if recovery_sessions_retried:
+                logger.info(
+                    "Recovered %s pending recovery-session Firestore backup(s).",
+                    recovery_sessions_retried,
+                )
+
+            baselines_retried = retry_baseline_firestore_outbox()
+            if baselines_retried:
+                logger.info(
+                    "Recovered %s pending baseline Firestore backup(s).",
+                    baselines_retried,
+                )
+
+            haptic_commands_retried = retry_haptic_command_firestore_outbox()
+            if haptic_commands_retried:
+                logger.info(
+                    "Recovered %s pending haptic-command Firestore backup(s).",
+                    haptic_commands_retried,
+                )
+
+            documents_retried = retry_firestore_document_outbox()
+            if documents_retried:
+                logger.info(
+                    "Recovered %s pending Firestore document backup(s).",
+                    documents_retried,
+                )
 
             count = create_due_summaries()
 
@@ -3273,7 +4515,7 @@ async def summary_scheduler():
                 "Three-hour summary scheduler failed."
             )
 
-        await asyncio.sleep(1)
+        await asyncio.sleep(SUMMARY_SCHEDULER_INTERVAL_SECONDS)
 
 
 # ============================================================
@@ -3370,63 +4612,107 @@ def home():
     }
 
 
-@app.get("/health")
-def health():
-    """Render readiness probe for dependencies required to serve real users.
+@app.get("/livez")
+def liveness():
+    """Process-level liveness probe; does not depend on external services."""
+    return {"status": "alive"}
 
-    Development remains usable without cloud services. In hosted environments,
-    Firebase Admin/Auth and Firestore are required because production user APIs
-    depend on verified Firebase identities and durable cloud-backed records.
-    Optional integrations (music storage, Telegram, experimental ML) are
-    reported as capabilities but do not make the whole API unready.
-    """
+
+@app.get("/readyz")
+def readiness():
+    """Readiness probe for traffic routing, separate from process liveness."""
     try:
         with db_connection() as db:
             db.execute("SELECT 1")
-        database_status = "healthy"
-    except Exception:
-        logger.exception("Health check could not access the local database.")
-        database_status = "unavailable"
+    except Exception as exc:
+        logger.warning("Readiness check failed: database unavailable: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"status": "not_ready", "database": "unavailable"},
+        ) from exc
 
-    hosted_environment = APP_ENV != "development"
-    critical_dependencies = {
-        "database": database_status == "healthy",
-        "firebase_auth": (
-            FIREBASE_APP is not None and firebase_web_configured()
-            if hosted_environment else True
+    if APP_ENV != "development" and FIREBASE_APP is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"status": "not_ready", "authentication": "not_configured"},
+        )
+
+    if APP_ENV != "development" and not firebase_web_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"status": "not_ready", "web_authentication": "not_configured"},
+        )
+
+    firestore_reachable = firestore_connectivity_check() if FIRESTORE_CLIENT is not None else False
+    if APP_ENV != "development" and not firestore_reachable:
+        persistence_state = (
+            "firestore_not_configured" if FIRESTORE_CLIENT is None
+            else "firestore_unreachable"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"status": "not_ready", "persistence": persistence_state},
+        )
+
+    return {
+        "status": "ready",
+        "database": "healthy",
+        "authentication": (
+            "firebase_admin_configured"
+            if FIREBASE_APP is not None else "development_demo"
         ),
-        "firestore": (
-            FIRESTORE_CLIENT is not None
-            if hosted_environment else True
+        "web_authentication": (
+            "configured" if firebase_web_configured() else "not_configured"
+        ),
+        "firestore_client": (
+            "reachable" if firestore_reachable else "not_configured"
+        ),
+        "persistence_mode": (
+            "firestore_durable_with_sqlite_cache"
+            if firestore_reachable else "local_sqlite_only"
+        ),
+        "note": (
+            "Production write endpoints acknowledge user data only after Firestore "
+            "confirms the write. SQLite is an ephemeral local cache/retry buffer."
         ),
     }
-    failed_dependencies = [
-        name for name, ready in critical_dependencies.items() if not ready
-    ]
-    ready = not failed_dependencies
 
-    payload = {
-        "status": "healthy" if ready else "degraded",
+
+@app.get("/health")
+def health():
+
+    try:
+
+        with db_connection() as db:
+            db.execute("SELECT 1")
+
+        database_status = "healthy"
+
+    except Exception:
+
+        database_status = "unavailable"
+
+    return {
+        "status": (
+            "healthy"
+            if database_status == "healthy"
+            else "degraded"
+        ),
+
         "database": database_status,
         "firebase_configured": FIREBASE_APP is not None,
         "firebase_sign_in_ready": (
             firebase_web_configured() and FIREBASE_APP is not None
         ),
-        "firebase_firestore_configured": FIRESTORE_CLIENT is not None,
+        # These are configuration-presence indicators, not external service probes.
         "firebase_storage_configured": bool(
             FIREBASE_APP is not None and FIREBASE_STORAGE_BUCKET
         ),
         "telegram_alerts_configured": telegram_configured(),
         "ml_model_loaded": STRESS_MODEL is not None,
         "face_valence_model_loaded": FACE_VALENCE_MODEL is not None,
-        "critical_dependencies": critical_dependencies,
-        "failed_dependencies": failed_dependencies,
-        "timestamp": iso(),
+        "timestamp": iso()
     }
-    return JSONResponse(
-        status_code=200 if ready else status.HTTP_503_SERVICE_UNAVAILABLE,
-        content=payload,
-    )
 
 
 @app.get("/api/public-config")
@@ -3499,6 +4785,47 @@ def system_status():
 # 17. DEVICE PAIRING AND MANAGEMENT
 # ============================================================
 
+def claim_firestore_device_ownership(record: dict) -> str:
+    """Atomically claim the global device ID for one UID across app instances."""
+    if FIRESTORE_CLIENT is None:
+        return "not_configured"
+
+    device_id = str(record.get("device_id") or "")
+    user_id = str(record.get("user_id") or "")
+    if not device_id or not user_id:
+        return "invalid"
+
+    device_ref = FIRESTORE_CLIENT.collection("devices").document(device_id)
+    cloud_payload = {
+        "device_id": device_id,
+        "user_id": user_id,
+        "device_name": str(record.get("device_name") or "NeuroSense ESP32"),
+        "token_hash": str(record.get("token_hash") or ""),
+        "created_at": str(record.get("created_at") or iso()),
+        "last_seen": record.get("last_seen"),
+        "active": bool(record.get("active", 1)),
+    }
+    transaction = FIRESTORE_CLIENT.transaction()
+
+    @firestore.transactional
+    def claim(transaction):
+        snapshot = device_ref.get(transaction=transaction)
+        existing = (
+            snapshot.to_dict() or {}
+            if snapshot.exists else {}
+        )
+        if (
+            existing
+            and bool(existing.get("active", False))
+            and str(existing.get("user_id") or "") != user_id
+        ):
+            return "already_owned"
+        transaction.set(device_ref, cloud_payload)
+        return "claimed"
+
+    return claim(transaction)
+
+
 @app.post(
     "/api/devices/pair",
     status_code=status.HTTP_201_CREATED
@@ -3508,32 +4835,6 @@ def pair_device(
     user_id: str = Depends(current_user_id)
 ):
     device_token = secrets.token_urlsafe(36)
-    with db_connection() as db:
-        existing = db.execute(
-            "SELECT user_id FROM devices WHERE device_id = ?",
-            (payload.device_id,),
-        ).fetchone()
-
-    if existing is not None and existing["user_id"] != user_id:
-        raise HTTPException(
-            status_code=409,
-            detail="This device is already paired to another account."
-        )
-
-    # Firestore's root ownership record prevents another account from
-    # claiming the same device after an ephemeral SQLite reset.
-    cloud_existing = firestore_read_document(("devices",), payload.device_id)
-    if (
-        existing is None
-        and cloud_existing
-        and cloud_existing.get("active", False)
-        and str(cloud_existing.get("user_id") or "") != user_id
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail="This device is already paired to another account."
-        )
-
     record = {
         "device_id": payload.device_id,
         "user_id": user_id,
@@ -3543,8 +4844,63 @@ def pair_device(
         "last_seen": None,
         "active": 1,
     }
+
+    # Reject a conflicting local owner before touching the shared cloud
+    # index. The later BEGIN IMMEDIATE re-check closes same-instance races.
     with db_connection() as db:
-        db.execute(
+        local_owner = db.execute(
+            "SELECT user_id FROM devices WHERE device_id = ?",
+            (payload.device_id,),
+        ).fetchone()
+    if local_owner is not None and str(local_owner["user_id"]) != user_id:
+        raise HTTPException(
+            status_code=409,
+            detail="This device is already paired to another account."
+        )
+
+    # Firestore is the cross-instance ownership authority. SQLite locking
+    # below protects a single local database; this transaction prevents two
+    # Render instances from claiming the same device ID for different UIDs.
+    if FIRESTORE_CLIENT is not None:
+        try:
+            cloud_claim = claim_firestore_device_ownership(record)
+        except Exception:
+            logger.exception("Could not verify or reserve the device ownership record.")
+            raise HTTPException(
+                status_code=503,
+                detail="Device ownership could not be verified. Please retry pairing.",
+            )
+        if cloud_claim == "already_owned":
+            raise HTTPException(
+                status_code=409,
+                detail="This device is already paired to another account."
+            )
+        if cloud_claim != "claimed":
+            raise HTTPException(
+                status_code=503,
+                detail="Device ownership could not be reserved. Please retry pairing.",
+            )
+    elif APP_ENV != "development":
+        raise HTTPException(
+            status_code=503,
+            detail="Device ownership storage is not configured. Pairing is unavailable.",
+        )
+
+    with db_connection() as db:
+        # Serialize local claims too, so simultaneous requests on one app
+        # instance cannot both mint device tokens for conflicting owners.
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute(
+            "SELECT user_id FROM devices WHERE device_id = ?",
+            (payload.device_id,),
+        ).fetchone()
+        if existing is not None and str(existing["user_id"]) != user_id:
+            raise HTTPException(
+                status_code=409,
+                detail="This device is already paired to another account."
+            )
+
+        cursor = db.execute(
             """
             INSERT INTO devices (
                 device_id, user_id, device_name, token_hash,
@@ -3566,8 +4922,15 @@ def pair_device(
                 record["created_at"],
             ),
         )
+        if cursor.rowcount != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="This device is already paired to another account."
+            )
 
     cloud_sync = sync_device_record(record)
+    for scope, sync_status in cloud_sync.items():
+        require_cloud_persistence(f"Device {scope} metadata", sync_status)
     return {
         "success": True,
         "device_id": payload.device_id,
@@ -3622,6 +4985,8 @@ def unpair_device(
         ).fetchone()
 
     cloud_sync = sync_device_record(dict(row))
+    for scope, sync_status in cloud_sync.items():
+        require_cloud_persistence(f"Device {scope} metadata", sync_status)
     return {
         "success": True,
         "device_id": device_id,
@@ -4356,38 +5721,167 @@ def get_settings(
     }
 
 
+def cancel_pending_haptic_commands_for_user(user_id: str) -> int:
+    """Disable haptics, persist OFF first, then cancel every known pending cloud cue.
+
+    Writing the OFF preference before enumerating/cancelling commands is important:
+    when Firestore is temporarily unreadable, the device still sees the cloud opt-out
+    after a process restart. Re-enabling calls this function again, so stale commands
+    must be fully reconciled before the cloud preference can become ON.
+    """
+    payloads_to_sync = {}
+    with db_connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """
+            INSERT INTO user_settings (user_id, haptic_enabled, updated_at)
+            VALUES (?, 0, ?)
+            ON CONFLICT(user_id)
+            DO UPDATE SET haptic_enabled = 0, updated_at = excluded.updated_at
+            """,
+            (user_id, iso()),
+        )
+        local_rows = db.execute(
+            """
+            SELECT command_id, user_id, device_id, duration_ms,
+                   command_status, created_at, delivered_at, acknowledged_at
+            FROM haptic_commands
+            WHERE user_id = ?
+            """,
+            (user_id,),
+        ).fetchall()
+        local_by_id = {str(row["command_id"]): dict(row) for row in local_rows}
+
+        active_rows = [
+            dict(row) for row in local_rows
+            if str(row["command_status"]) in {"pending", "delivered"}
+        ]
+        if active_rows:
+            db.execute(
+                """
+                UPDATE haptic_commands
+                SET command_status = 'cancelled'
+                WHERE user_id = ?
+                  AND command_status IN ('pending', 'delivered')
+                """,
+                (user_id,),
+            )
+
+        for row in active_rows:
+            row["command_status"] = "cancelled"
+            payloads_to_sync[str(row["command_id"])] = row
+
+    # Persist the OFF preference before reading/cancelling commands. If the
+    # later read or any command write fails, the device remains opted out.
+    preferences = get_settings(user_id)
+    preference_payload = {
+        "user_id": user_id,
+        "haptic_enabled": False,
+        "music_mode": preferences.get("music_mode", "manual"),
+        "warning_sound_enabled": preferences.get("warning_sound_enabled", False),
+        "notifications_enabled": preferences.get("notifications_enabled", False),
+        "monitoring_interval_seconds": preferences.get(
+            "monitoring_interval_seconds", DEFAULT_MONITORING_INTERVAL_SECONDS
+        ),
+        "monitoring_interval_value": preferences.get("monitoring_interval_value", 10),
+        "monitoring_interval_unit": preferences.get("monitoring_interval_unit", "minutes"),
+        "updated_at": iso(),
+    }
+    preference_status = sync_firestore_document(
+        user_id,
+        ("users", user_id, "settings"),
+        "preferences",
+        preference_payload,
+    )
+    require_cloud_persistence("Haptic opt-out preference", preference_status)
+
+    cloud_commands, read_succeeded = firestore_read_collection_checked(
+        ("users", user_id, "haptic_commands"),
+        limit=500,
+        order_by="created_at",
+        descending=True,
+    )
+    if not read_succeeded and APP_ENV != "development":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Haptic feedback is OFF, but pending commands could not be checked. "
+                "Keep haptics OFF and retry before enabling them again."
+            ),
+        )
+
+    for item in cloud_commands:
+        command_id = str(item.get("command_id") or item.get("document_id") or "")
+        if (
+            not command_id
+            or str(item.get("user_id") or user_id) != user_id
+            or str(item.get("command_status") or "") not in {"pending", "delivered"}
+        ):
+            continue
+
+        local = local_by_id.get(command_id)
+        if local is not None:
+            local_status = (
+                "cancelled"
+                if local["command_status"] in {"pending", "delivered"}
+                else str(local["command_status"])
+            )
+            if local_status == "cancelled":
+                cancelled_payload = dict(local)
+                cancelled_payload["command_status"] = "cancelled"
+                payloads_to_sync.setdefault(command_id, cancelled_payload)
+            # Preserve terminal local states (ACKed/expired) over stale cloud snapshots.
+            continue
+
+        cloud_payload = dict(item)
+        cloud_payload.update({
+            "command_id": command_id,
+            "user_id": user_id,
+            "command_status": "cancelled",
+        })
+        payloads_to_sync[command_id] = cloud_payload
+
+    for command_id, command in payloads_to_sync.items():
+        cloud_status = sync_haptic_command_to_firestore(
+            user_id, command_id, command
+        )
+        require_cloud_persistence(
+            "Pending haptic command cancellation",
+            cloud_status,
+        )
+
+    return len(payloads_to_sync)
+
+
 @app.put("/api/settings/haptic")
 def set_haptic_setting(
     payload: HapticSettingIn,
     user_id: str = Depends(current_user_id)
 ):
-
-    with db_connection() as db:
-
-        db.execute(
-            """
-            INSERT INTO user_settings (
-                user_id,
-                haptic_enabled,
-                updated_at
+    if not payload.haptic_enabled:
+        # Preference OFF and local command cancellation are committed atomically.
+        cancelled_commands = cancel_pending_haptic_commands_for_user(user_id)
+    else:
+        with db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """
+                INSERT INTO user_settings (
+                    user_id, haptic_enabled, updated_at
+                )
+                VALUES (?, 1, ?)
+                ON CONFLICT(user_id)
+                DO UPDATE SET
+                    haptic_enabled = 1,
+                    updated_at = excluded.updated_at
+                """,
+                (user_id, iso()),
             )
-            VALUES (?, ?, ?)
-
-            ON CONFLICT(user_id)
-            DO UPDATE SET
-                haptic_enabled=excluded.haptic_enabled,
-                updated_at=excluded.updated_at
-            """,
-            (
-                user_id,
-                int(payload.haptic_enabled),
-                iso()
-            )
-        )
+        cancelled_commands = 0
 
     current_preferences = get_settings(user_id)
-    cloud_sync = firestore_write(
-        ("users", user_id, "settings"),
+    cloud_sync = sync_firestore_document(
+        user_id, ("users", user_id, "settings"),
         "preferences",
         {
             "haptic_enabled": payload.haptic_enabled,
@@ -4400,11 +5894,13 @@ def set_haptic_setting(
             "updated_at": iso()
         }
     )
+    require_cloud_persistence("Haptic preference", cloud_sync)
 
     return {
         "success": True,
         "haptic_enabled": payload.haptic_enabled,
         "cloud_sync": cloud_sync,
+        "cancelled_commands": cancelled_commands,
     }
 
 
@@ -4424,6 +5920,17 @@ def create_haptic_command(
         )
 
     with db_connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        stored_settings = db.execute(
+            "SELECT haptic_enabled FROM user_settings WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if stored_settings is not None and not bool(stored_settings["haptic_enabled"]):
+            raise HTTPException(
+                status_code=409,
+                detail="Haptic feedback is OFF in user settings."
+            )
+
         device = db.execute(
             """
             SELECT device_id FROM devices
@@ -4463,11 +5970,10 @@ def create_haptic_command(
             ),
         )
 
-    cloud_sync = firestore_write(
-        ("users", user_id, "haptic_commands"),
-        command_id,
-        command,
+    cloud_sync = sync_haptic_command_to_firestore(
+        user_id, command_id, command
     )
+    require_cloud_persistence("Haptic command", cloud_sync)
     return {
         "success": True,
         "command_id": command_id,
@@ -4500,14 +6006,35 @@ def poll_device_commands(
     cloud_commands = firestore_read_collection(
         ("users", user_id, "haptic_commands"),
         limit=100,
+        order_by="created_at",
+        descending=True,
     )
+    expired_rows = []
+    returned_rows = []
+    newly_delivered_ids = set()
     with db_connection() as db:
+        # Serialize polls against preference changes. If opt-out committed
+        # after the initial settings read, do not deliver using the stale value.
+        db.execute("BEGIN IMMEDIATE")
+        stored_settings = db.execute(
+            "SELECT haptic_enabled FROM user_settings WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if stored_settings is not None and not bool(stored_settings["haptic_enabled"]):
+            return {"commands": []}
+
+        # Pending commands transition once; delivered commands are re-sent
+        # until ACK or their 60-second TTL.
         for item in cloud_commands:
             if (
                 str(item.get("device_id") or "") != device_id
                 or str(item.get("command_status") or "") not in {"pending", "delivered"}
                 or not item.get("command_id")
             ):
+                continue
+            duration_ms = int(item.get("duration_ms") or 0)
+            if not 100 <= duration_ms <= 3000:
+                logger.warning("Ignoring invalid cloud haptic duration for %s.", item.get("command_id"))
                 continue
             db.execute(
                 """
@@ -4519,7 +6046,7 @@ def poll_device_commands(
                 """,
                 (
                     str(item["command_id"]), user_id, device_id,
-                    int(item.get("duration_ms") or 500),
+                    duration_ms,
                     str(item.get("command_status") or "pending"),
                     str(item.get("created_at") or iso()),
                     item.get("delivered_at"),
@@ -4528,25 +6055,35 @@ def poll_device_commands(
             )
 
         expiry_cutoff = iso(utc_now() - timedelta(seconds=60))
+        expired_rows = db.execute(
+            """
+            SELECT command_id, device_id, duration_ms, created_at,
+                   delivered_at, acknowledged_at
+            FROM haptic_commands
+            WHERE device_id = ? AND user_id = ?
+              AND command_status IN ('pending', 'delivered')
+              AND created_at < ?
+            """,
+            (device_id, user_id, expiry_cutoff),
+        ).fetchall()
         db.execute(
             """
             UPDATE haptic_commands
             SET command_status = 'expired'
-            WHERE device_id = ?
-            AND user_id = ?
-            AND command_status = 'pending'
-            AND created_at < ?
+            WHERE device_id = ? AND user_id = ?
+              AND command_status IN ('pending', 'delivered')
+              AND created_at < ?
             """,
             (device_id, user_id, expiry_cutoff),
         )
         rows = db.execute(
             """
-            SELECT command_id, duration_ms, created_at
+            SELECT command_id, duration_ms, created_at, delivered_at,
+                   command_status
             FROM haptic_commands
-            WHERE device_id = ?
-            AND user_id = ?
-            AND command_status = 'pending'
-            AND created_at >= ?
+            WHERE device_id = ? AND user_id = ?
+              AND command_status IN ('pending', 'delivered')
+              AND created_at >= ?
             ORDER BY created_at ASC
             LIMIT 10
             """,
@@ -4555,33 +6092,58 @@ def poll_device_commands(
 
         delivered_at = iso()
         for row in rows:
-            db.execute(
-                """
-                UPDATE haptic_commands
-                SET command_status = 'delivered', delivered_at = ?
-                WHERE command_id = ?
-                """,
-                (delivered_at, row["command_id"]),
-            )
+            current = dict(row)
+            if current["command_status"] == "pending":
+                cursor = db.execute(
+                    """
+                    UPDATE haptic_commands
+                    SET command_status = 'delivered', delivered_at = ?
+                    WHERE command_id = ? AND user_id = ?
+                      AND device_id = ? AND command_status = 'pending'
+                    """,
+                    (delivered_at, row["command_id"], user_id, device_id),
+                )
+                if cursor.rowcount != 1:
+                    continue
+                current["command_status"] = "delivered"
+                current["delivered_at"] = delivered_at
+                newly_delivered_ids.add(str(row["command_id"]))
+            returned_rows.append(current)
+
+    for row in expired_rows:
+        expired_payload = {
+            "command_id": row["command_id"],
+            "user_id": user_id,
+            "device_id": device_id,
+            "duration_ms": row["duration_ms"],
+            "command_status": "expired",
+            "created_at": row["created_at"],
+            "delivered_at": row["delivered_at"],
+            "acknowledged_at": row["acknowledged_at"],
+        }
+        sync_haptic_command_to_firestore(
+            user_id, row["command_id"], expired_payload
+        )
 
     response_commands = []
-    for row in rows:
-        firestore_write(
-            ("users", user_id, "haptic_commands"),
-            row["command_id"],
-            {
-                "command_id": row["command_id"],
+    for row in returned_rows:
+        command_id = str(row["command_id"])
+        if command_id in newly_delivered_ids:
+            delivered_payload = {
+                "command_id": command_id,
                 "user_id": user_id,
                 "device_id": device_id,
                 "duration_ms": row["duration_ms"],
                 "command_status": "delivered",
                 "created_at": row["created_at"],
-                "delivered_at": delivered_at,
+                "delivered_at": row["delivered_at"],
                 "acknowledged_at": None,
-            },
-        )
+            }
+            sync_haptic_command_to_firestore(
+                user_id, command_id, delivered_payload
+            )
         response_commands.append({
-            "command_id": row["command_id"],
+            "command_id": command_id,
             "duration_ms": row["duration_ms"],
             "created_at": row["created_at"],
         })
@@ -4646,34 +6208,91 @@ def acknowledge_device_command(
     device = authenticated_device(device_id, x_device_token)
     user_id = str(device["user_id"])
 
+    # Rehydrate an already-delivered command after an ephemeral SQLite reset.
     with db_connection() as db:
-        cursor = db.execute(
-            """
-            UPDATE haptic_commands
-            SET command_status = 'acknowledged', acknowledged_at = ?
-            WHERE command_id = ? AND device_id = ?
-            AND user_id = ? AND command_status = 'delivered'
-            """,
-            (iso(), command_id, device_id, user_id),
-        )
-        if cursor.rowcount == 0:
-            raise HTTPException(
-                status_code=404,
-                detail="Command not found or already acknowledged."
-            )
         command_row = db.execute(
-            "SELECT * FROM haptic_commands WHERE command_id = ?",
-            (command_id,),
+            """
+            SELECT * FROM haptic_commands
+            WHERE command_id = ? AND device_id = ? AND user_id = ?
+            """,
+            (command_id, device_id, user_id),
         ).fetchone()
 
-    cloud_sync = firestore_write(
-        ("users", user_id, "haptic_commands"),
-        command_id,
-        dict(command_row),
+    if command_row is None:
+        cloud_command = firestore_read_document(
+            ("users", user_id, "haptic_commands"), command_id
+        )
+        if (
+            not cloud_command
+            or str(cloud_command.get("command_id") or command_id) != command_id
+            or str(cloud_command.get("user_id") or "") != user_id
+            or str(cloud_command.get("device_id") or "") != device_id
+            or str(cloud_command.get("command_status") or "") not in {"pending", "delivered", "acknowledged"}
+        ):
+            raise HTTPException(status_code=404, detail="Delivered command not found.")
+        duration_ms = int(cloud_command.get("duration_ms") or 0)
+        if not 100 <= duration_ms <= 3000:
+            raise HTTPException(status_code=422, detail="Stored command duration is invalid.")
+        with db_connection() as db:
+            db.execute(
+                """
+                INSERT OR IGNORE INTO haptic_commands (
+                    command_id, user_id, device_id, duration_ms,
+                    command_status, created_at, delivered_at, acknowledged_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    command_id, user_id, device_id, duration_ms,
+                    str(cloud_command["command_status"]),
+                    str(cloud_command.get("created_at") or iso()),
+                    cloud_command.get("delivered_at"),
+                    cloud_command.get("acknowledged_at"),
+                ),
+            )
+
+    with db_connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        command_row = db.execute(
+            """
+            SELECT * FROM haptic_commands
+            WHERE command_id = ? AND device_id = ? AND user_id = ?
+            """,
+            (command_id, device_id, user_id),
+        ).fetchone()
+        if command_row is None:
+            raise HTTPException(status_code=404, detail="Command not found.")
+        already_acknowledged = command_row["command_status"] == "acknowledged"
+        if not already_acknowledged:
+            if command_row["command_status"] not in {"pending", "delivered"}:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Only pending or delivered commands can be acknowledged by the paired device.",
+                )
+            db.execute(
+                """
+                UPDATE haptic_commands
+                SET command_status = 'acknowledged', acknowledged_at = ?
+                WHERE command_id = ? AND device_id = ? AND user_id = ?
+                  AND command_status IN ('pending', 'delivered')
+                """,
+                (iso(), command_id, device_id, user_id),
+            )
+            command_row = db.execute(
+                """
+                SELECT * FROM haptic_commands
+                WHERE command_id = ? AND device_id = ? AND user_id = ?
+                """,
+                (command_id, device_id, user_id),
+            ).fetchone()
+
+    cloud_sync = sync_haptic_command_to_firestore(
+        user_id, command_id, dict(command_row)
     )
+    require_cloud_persistence("Haptic command acknowledgement", cloud_sync)
     return {
         "success": True,
         "status": "acknowledged",
+        "already_acknowledged": already_acknowledged,
         "cloud_sync": cloud_sync,
     }
 
@@ -4900,11 +6519,14 @@ def save_recovery_session(
         "completed": payload.completed
     }
 
-    firestore_write(
+    cloud_sync = firestore_write(
         ("users", user_id, "recovery_sessions"),
         session_id,
         session_doc
     )
+    if cloud_sync != "synced":
+        enqueue_recovery_session_firestore_sync(user_id, session_id, session_doc)
+    require_cloud_persistence("Recovery session", cloud_sync)
 
     comparison = build_recovery_comparison(
         before,
@@ -5272,8 +6894,8 @@ def set_monitoring_interval(
         )
 
     preferences = get_settings(user_id)
-    cloud_sync = firestore_write(
-        ("users", user_id, "settings"),
+    cloud_sync = sync_firestore_document(
+        user_id, ("users", user_id, "settings"),
         "preferences",
         {
             "haptic_enabled": preferences["haptic_enabled"],
@@ -5286,6 +6908,7 @@ def set_monitoring_interval(
             "updated_at": updated_at,
         },
     )
+    require_cloud_persistence("Monitoring interval preference", cloud_sync)
     return {
         "success": True,
         "monitoring_interval_seconds": interval_seconds,
@@ -5321,8 +6944,8 @@ def set_recovery_preferences(
                 int(payload.notifications_enabled), updated_at,
             ),
         )
-    cloud_sync = firestore_write(
-        ("users", user_id, "settings"), "preferences",
+    cloud_sync = sync_firestore_document(
+        user_id, ("users", user_id, "settings"), "preferences",
         {
             "haptic_enabled": get_settings(user_id)["haptic_enabled"],
             "music_mode": payload.music_mode,
@@ -5334,6 +6957,7 @@ def set_recovery_preferences(
             "updated_at": updated_at,
         },
     )
+    require_cloud_persistence("Recovery preferences", cloud_sync)
     return {
         "success": True,
         "music_mode": payload.music_mode,
@@ -5525,8 +7149,8 @@ async def upload_music_track(
         )
 
     if storage_backend != "firebase_storage":
-        cloud_sync = firestore_write(
-            ("users", user_id, "music_tracks"), track_id, track
+        cloud_sync = sync_firestore_document(
+            user_id, ("users", user_id, "music_tracks"), track_id, track
         )
     return {
         "success": True,
@@ -5570,14 +7194,16 @@ def set_default_music_track(
         cloud_id = str(item.get("track_id") or item.get("document_id") or "")
         item["is_default"] = cloud_id == track_id
         if cloud_id:
-            firestore_write(
-                ("users", user_id, "music_tracks"), cloud_id, item
+            sync_status = sync_firestore_document(
+                user_id, ("users", user_id, "music_tracks"), cloud_id, item
             )
+            require_cloud_persistence("Music default selection", sync_status)
     selected_doc = dict(selected)
     selected_doc["is_default"] = True
-    firestore_write(
-        ("users", user_id, "music_tracks"), track_id, selected_doc
+    sync_status = sync_firestore_document(
+        user_id, ("users", user_id, "music_tracks"), track_id, selected_doc
     )
+    require_cloud_persistence("Music default selection", sync_status)
     return {"success": True, "default_track_id": track_id}
 
 
@@ -5743,7 +7369,11 @@ def save_personal_feedback(
             (user_id, payload.reading_id),
         ).fetchone()
     item = dict(saved)
-    firestore_write(("users", user_id, "reading_feedback"), item["reading_id"], item)
+    cloud_sync = sync_firestore_document(
+        user_id, ("users", user_id, "reading_feedback"),
+        item["reading_id"], item
+    )
+    require_cloud_persistence("Personal feedback", cloud_sync)
     return {"success": True, "feedback": item,
             "notice": "This is user-provided context, not a clinical ground-truth label."}
 
@@ -5973,9 +7603,10 @@ def save_blink_summary(
                 payload.duration_seconds, rate, recorded_at,
             ),
         )
-    cloud_sync = firestore_write(
-        ("users", user_id, "blink_summaries"), summary_id, summary
+    cloud_sync = sync_firestore_document(
+        user_id, ("users", user_id, "blink_summaries"), summary_id, summary
     )
+    require_cloud_persistence("Blink summary", cloud_sync)
     return {"success": True, "summary": summary, "cloud_sync": cloud_sync}
 
 
@@ -6427,18 +8058,6 @@ def telegram_webhook(
                 send_telegram_message(chat_id, "This NeuroSense invitation has expired. Ask the NeuroSense user to create a new Telegram link.")
                 return {"ok": True}
 
-            chat_link_ref = telegram_global_document(
-                "telegram_chat_links", chat_document_id
-            )
-            existing_snapshot = chat_link_ref.get()
-            existing = existing_snapshot.to_dict() if existing_snapshot.exists else None
-            if existing and (
-                str(existing.get("invite_id")) != invite_id
-                or str(existing.get("user_id")) != owner_id
-            ):
-                send_telegram_message(chat_id, "This Telegram account is already linked to another NeuroSense contact. Ask the owner to remove the previous link first.")
-                return {"ok": True}
-
             contacts_ref = telegram_user_collection(
                 owner_id, "telegram_emergency_contacts"
             )
@@ -6453,6 +8072,28 @@ def telegram_webhook(
                     send_telegram_message(chat_id, "This NeuroSense account has reached its Telegram contact limit.")
                     return {"ok": True}
 
+            invite_claim = claim_telegram_invite_for_chat(
+                owner_id,
+                invite_id,
+                chat_id_text,
+                now,
+                sender,
+            )
+            if invite_claim == "expired":
+                send_telegram_message(chat_id, "This NeuroSense invitation has expired. Ask the NeuroSense user to create a new link.")
+                return {"ok": True}
+            if invite_claim == "invalid":
+                send_telegram_message(chat_id, "This NeuroSense invitation is invalid or has been revoked. Ask the NeuroSense user for a new link.")
+                return {"ok": True}
+            if invite_claim == "already_connected":
+                send_telegram_message(chat_id, "This invitation has already been connected to another Telegram account. Ask the NeuroSense user for a new invitation.")
+                return {"ok": True}
+            if invite_claim == "chat_already_linked":
+                send_telegram_message(chat_id, "This Telegram account is already linked to another NeuroSense contact. Ask the owner to remove the previous link first.")
+                return {"ok": True}
+
+            # The invite, global chat ownership link and active contact record
+            # were committed atomically. Build the SQLite mirror only now.
             contact_data = {
                 "contact_id": chat_document_id,
                 "invite_id": invite_id,
@@ -6464,20 +8105,57 @@ def telegram_webhook(
                 ),
                 "username": str(sender.get("username") or "")[:64] or None,
                 "first_name": str(sender.get("first_name") or "")[:120] or None,
-                "created_at": (
-                    (contact_snapshot.to_dict() or {}).get("created_at")
-                    if contact_snapshot.exists else now_text
-                ),
+                "created_at": now_text,
                 "last_seen_at": now_text,
                 "active": True,
             }
-            contact_ref.set(contact_data)
-            chat_link_ref.set({
-                "user_id": owner_id,
-                "invite_id": invite_id,
-                "contact_id": chat_document_id,
-                "active": True,
-            })
+
+            # Best-effort SQLite mirror for local development and older code paths.
+            try:
+                with db_connection() as db:
+                    existing_row = db.execute(
+                        "SELECT contact_id FROM telegram_emergency_contacts WHERE chat_id = ?",
+                        (chat_id_text,),
+                    ).fetchone()
+                    if existing_row:
+                        db.execute(
+                            """
+                            UPDATE telegram_emergency_contacts
+                            SET invite_id = ?, user_id = ?, telegram_user_id = ?,
+                                username = ?, first_name = ?, last_seen_at = ?, active = 1
+                            WHERE chat_id = ?
+                            """,
+                            (
+                                invite_id, owner_id, contact_data["telegram_user_id"],
+                                contact_data["username"], contact_data["first_name"],
+                                now_text, chat_id_text,
+                            ),
+                        )
+                    else:
+                        db.execute(
+                            """
+                            INSERT INTO telegram_emergency_contacts (
+                                contact_id, invite_id, user_id, chat_id, telegram_user_id,
+                                username, first_name, created_at, last_seen_at, active
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                            """,
+                            (
+                                chat_document_id, invite_id, owner_id, chat_id_text,
+                                contact_data["telegram_user_id"], contact_data["username"],
+                                contact_data["first_name"], contact_data["created_at"], now_text,
+                            ),
+                        )
+            except Exception:
+                logger.exception("Could not update local Telegram contact cache.")
+
+            send_telegram_message(
+                chat_id,
+                f"Connected to NeuroSense alerts for {invite.get('contact_name', 'your contact')}. You will receive experimental wellness check-in alerts here. Send /stop anytime to disconnect.",
+            )
+            return {"ok": True}
+
+        except HTTPException:
+            raise
         except Exception:
             logger.exception("Could not persist Telegram /start connection in Firestore.")
             raise HTTPException(
@@ -6485,52 +8163,12 @@ def telegram_webhook(
                 detail="Telegram contact storage is temporarily unavailable. Telegram will retry this connection.",
             )
 
-        # Best-effort SQLite mirror for local development and older code paths.
-        try:
-            with db_connection() as db:
-                existing_row = db.execute(
-                    "SELECT contact_id FROM telegram_emergency_contacts WHERE chat_id = ?",
-                    (chat_id_text,),
-                ).fetchone()
-                if existing_row:
-                    db.execute(
-                        """
-                        UPDATE telegram_emergency_contacts
-                        SET invite_id = ?, user_id = ?, telegram_user_id = ?,
-                            username = ?, first_name = ?, last_seen_at = ?, active = 1
-                        WHERE chat_id = ?
-                        """,
-                        (
-                            invite_id, owner_id, contact_data["telegram_user_id"],
-                            contact_data["username"], contact_data["first_name"],
-                            now_text, chat_id_text,
-                        ),
-                    )
-                else:
-                    db.execute(
-                        """
-                        INSERT INTO telegram_emergency_contacts (
-                            contact_id, invite_id, user_id, chat_id, telegram_user_id,
-                            username, first_name, created_at, last_seen_at, active
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-                        """,
-                        (
-                            chat_document_id, invite_id, owner_id, chat_id_text,
-                            contact_data["telegram_user_id"], contact_data["username"],
-                            contact_data["first_name"], contact_data["created_at"], now_text,
-                        ),
-                    )
-        except Exception:
-            logger.exception("Could not update local Telegram contact cache.")
-
-        send_telegram_message(
-            chat_id,
-            f"Connected to NeuroSense alerts for {invite.get('contact_name', 'your contact')}. You will receive experimental wellness check-in alerts here. Send /stop anytime to disconnect.",
-        )
-        return {"ok": True}
-
     # Development-only SQLite path when Firebase is not configured.
+    invite_failure_message = None
     with db_connection() as db:
+        # Serialize invite claims so the same token cannot be accepted by
+        # two Telegram chats at the same time in local/development mode.
+        db.execute("BEGIN IMMEDIATE")
         invite = db.execute(
             """
             SELECT invite_id, user_id, contact_name, expires_at
@@ -6540,60 +8178,76 @@ def telegram_webhook(
             (token_digest(argument),),
         ).fetchone()
         if invite is None:
-            send_telegram_message(chat_id, "This NeuroSense invitation is invalid or has been revoked. Ask the NeuroSense user for a new link.")
-            return {"ok": True}
-        if parse_iso(invite["expires_at"]) <= now:
-            send_telegram_message(chat_id, "This NeuroSense invitation has expired. Ask the NeuroSense user to create a new Telegram link.")
-            return {"ok": True}
-        existing = db.execute(
-            "SELECT invite_id, user_id FROM telegram_emergency_contacts WHERE chat_id = ?",
-            (chat_id_text,),
-        ).fetchone()
-        if existing and (
-            existing["invite_id"] != invite["invite_id"]
-            or existing["user_id"] != invite["user_id"]
-        ):
-            send_telegram_message(chat_id, "This Telegram account is already linked to another NeuroSense contact. Ask the owner to remove the previous link first.")
-            return {"ok": True}
-        if existing is None:
-            count = db.execute(
-                "SELECT COUNT(*) AS total FROM telegram_emergency_contacts WHERE user_id = ? AND active = 1",
-                (invite["user_id"],),
-            ).fetchone()["total"]
-            if int(count) >= TELEGRAM_MAX_CONTACTS:
-                send_telegram_message(chat_id, "This NeuroSense account has reached its Telegram contact limit.")
-                return {"ok": True}
-            db.execute(
-                """
-                INSERT INTO telegram_emergency_contacts (
-                    contact_id, invite_id, user_id, chat_id, telegram_user_id,
-                    username, first_name, created_at, last_seen_at, active
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-                """,
-                (
-                    uuid.uuid4().hex, invite["invite_id"], invite["user_id"],
-                    chat_id_text,
-                    str(sender.get("id")) if sender.get("id") is not None else None,
-                    str(sender.get("username") or "")[:64] or None,
-                    str(sender.get("first_name") or "")[:120] or None,
-                    now_text, now_text,
-                ),
-            )
+            invite_failure_message = "This NeuroSense invitation is invalid or has been revoked. Ask the NeuroSense user for a new link."
+        elif parse_iso(invite["expires_at"]) <= now:
+            invite_failure_message = "This NeuroSense invitation has expired. Ask the NeuroSense user to create a new Telegram link."
         else:
-            db.execute(
+            prior_claim = db.execute(
                 """
-                UPDATE telegram_emergency_contacts
-                SET telegram_user_id = ?, username = ?, first_name = ?,
-                    last_seen_at = ?, active = 1
-                WHERE chat_id = ?
+                SELECT chat_id
+                FROM telegram_emergency_contacts
+                WHERE invite_id = ? AND user_id = ?
+                ORDER BY created_at
+                LIMIT 1
                 """,
-                (
-                    str(sender.get("id")) if sender.get("id") is not None else None,
-                    str(sender.get("username") or "")[:64] or None,
-                    str(sender.get("first_name") or "")[:120] or None,
-                    now_text, chat_id_text,
-                ),
-            )
+                (invite["invite_id"], invite["user_id"]),
+            ).fetchone()
+            if prior_claim is not None and str(prior_claim["chat_id"]) != chat_id_text:
+                invite_failure_message = "This invitation has already been connected to another Telegram account. Ask the NeuroSense user for a new invitation."
+
+        if invite_failure_message is None:
+            existing = db.execute(
+                "SELECT invite_id, user_id FROM telegram_emergency_contacts WHERE chat_id = ?",
+                (chat_id_text,),
+            ).fetchone()
+            if existing and (
+                existing["invite_id"] != invite["invite_id"]
+                or existing["user_id"] != invite["user_id"]
+            ):
+                invite_failure_message = "This Telegram account is already linked to another NeuroSense contact. Ask the owner to remove the previous link first."
+            elif existing is None:
+                count = db.execute(
+                    "SELECT COUNT(*) AS total FROM telegram_emergency_contacts WHERE user_id = ? AND active = 1",
+                    (invite["user_id"],),
+                ).fetchone()["total"]
+                if int(count) >= TELEGRAM_MAX_CONTACTS:
+                    invite_failure_message = "This NeuroSense account has reached its Telegram contact limit."
+                else:
+                    db.execute(
+                        """
+                        INSERT INTO telegram_emergency_contacts (
+                            contact_id, invite_id, user_id, chat_id, telegram_user_id,
+                            username, first_name, created_at, last_seen_at, active
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                        """,
+                        (
+                            uuid.uuid4().hex, invite["invite_id"], invite["user_id"],
+                            chat_id_text,
+                            str(sender.get("id")) if sender.get("id") is not None else None,
+                            str(sender.get("username") or "")[:64] or None,
+                            str(sender.get("first_name") or "")[:120] or None,
+                            now_text, now_text,
+                        ),
+                    )
+            else:
+                db.execute(
+                    """
+                    UPDATE telegram_emergency_contacts
+                    SET telegram_user_id = ?, username = ?, first_name = ?,
+                        last_seen_at = ?, active = 1
+                    WHERE chat_id = ?
+                    """,
+                    (
+                        str(sender.get("id")) if sender.get("id") is not None else None,
+                        str(sender.get("username") or "")[:64] or None,
+                        str(sender.get("first_name") or "")[:120] or None,
+                        now_text, chat_id_text,
+                    ),
+                )
+
+    if invite_failure_message:
+        send_telegram_message(chat_id, invite_failure_message)
+        return {"ok": True}
 
     send_telegram_message(
         chat_id,
