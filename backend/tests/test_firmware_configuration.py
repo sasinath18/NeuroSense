@@ -886,3 +886,55 @@ def test_haptic_command_id_is_persisted_before_motor_pulse(tmp_path):
 
     assert ("pulse", 250) in events
     assert json.loads(open(queue_path).read())["command_ids"] == []
+
+
+def test_duplicate_haptic_delivery_retries_ack_without_a_second_motor_pulse(tmp_path):
+    import json
+    import os
+
+    tree = _firmware_tree()
+    queue_path = str(tmp_path / "haptic-acks.json")
+    namespace = {
+        "HAPTIC_ACK_QUEUE_PATH": queue_path,
+        "COMMAND_PATH": "/api/devices/test/commands",
+        "DEVICE_TOKEN": "test-device-token",
+        "HAPTIC_ENABLED": True,
+        "ujson": json,
+        "os": os,
+    }
+    for helper_name in (
+        "load_pending_haptic_acks",
+        "save_pending_haptic_acks",
+        "add_pending_haptic_ack",
+        "flush_pending_haptic_acks",
+    ):
+        _load_function(tree, helper_name, namespace)
+    namespace["add_pending_haptic_ack"]("already-pulsed")
+    pulse_calls = []
+    response_body = json.dumps({
+        "commands": [{"command_id": "already-pulsed", "duration_ms": 300}]
+    })
+    response = "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + response_body
+    statuses = [503, 200]
+    calls = []
+
+    def fake_http_request(method, path, payload=None):
+        calls.append((method, path))
+        if method == "GET":
+            return 200, response
+        return statuses.pop(0), "ok"
+
+    namespace.update({
+        "http_request": fake_http_request,
+        "pulse_motor": pulse_calls.append,
+    })
+    poll = _load_function(tree, "poll_and_process_haptic_commands", namespace)
+    poll()
+
+    assert pulse_calls == []
+    assert calls == [
+        ("POST", "/api/devices/test/commands/already-pulsed/ack"),
+        ("GET", "/api/devices/test/commands"),
+        ("POST", "/api/devices/test/commands/already-pulsed/ack"),
+    ]
+    assert namespace["load_pending_haptic_acks"]() == []
