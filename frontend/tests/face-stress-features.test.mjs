@@ -169,7 +169,7 @@ test("feature windows are unavailable when scan duration is below 20 seconds", (
 });
 
 
-test("unavailable optional GSR is labelled not fitted, not freshly updated", () => {
+test("unavailable required GSR is labelled not reporting, not freshly updated", () => {
     const context = createOptionalSensorContext();
 
     context.setOptionalSensorDisplay(
@@ -177,13 +177,13 @@ test("unavailable optional GSR is labelled not fitted, not freshly updated", () 
         "gsrFoot",
         null,
         0,
-        "GSR module not fitted in the current hardware BOM."
+        "Required GSR channel is not reporting yet; verify GPIO34 configuration and sensor calibration."
     );
 
     assert.equal(context.values.get("gsrValue"), "--");
     assert.equal(
         context.values.get("gsrFoot"),
-        "GSR module not fitted in the current hardware BOM."
+        "Required GSR channel is not reporting yet; verify GPIO34 configuration and sensor calibration."
     );
 });
 
@@ -205,7 +205,7 @@ test("unconfigured temperature remains unavailable instead of showing a stale ti
     );
 });
 
-test("optional sensor status still shows genuine historic values with their timestamp", () => {
+test("sensor status still shows genuine historic GSR values with their timestamp", () => {
     const context = createOptionalSensorContext();
 
     context.setOptionalSensorDisplay(
@@ -213,7 +213,7 @@ test("optional sensor status still shows genuine historic values with their time
         "gsrFoot",
         1820,
         0,
-        "GSR module not fitted in the current hardware BOM.",
+        "Required GSR channel is not reporting yet; verify GPIO34 configuration and sensor calibration.",
         "2026-11-21T18:00:00Z"
     );
 
@@ -224,10 +224,10 @@ test("optional sensor status still shows genuine historic values with their time
     );
 });
 
-test("dashboard routes missing GSR and temperature fields through optional sensor status", () => {
+test("dashboard routes missing GSR and temperature fields through sensor status", () => {
     assert.match(script, /latest\.gsr_raw/);
     assert.match(script, /latest\.skin_temperature_c/);
-    assert.match(script, /GSR module not fitted in the current hardware BOM/);
+    assert.match(script, /Required GSR channel is not reporting yet/);
     assert.match(script, /Temperature sensor interface is not configured yet/);
 });
 
