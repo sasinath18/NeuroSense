@@ -3379,6 +3379,86 @@ def test_telegram_test_endpoint_requires_an_opted_in_chat(client, monkeypatch):
     assert "No Telegram contact" in response.json()["detail"]
 
 
+def test_telegram_alert_cooldown_reservation_is_transactional_and_idempotent(monkeypatch):
+    """Concurrent alert attempts must observe one durable six-hour reservation."""
+    from datetime import datetime, timezone
+
+    user_id = "neurosense-telegram-transaction-user"
+
+    class FakeSnapshot:
+        def __init__(self, payload):
+            self.exists = payload is not None
+            self._payload = dict(payload or {})
+
+        def to_dict(self):
+            return dict(self._payload)
+
+    class FakeTransaction:
+        def __init__(self):
+            self.reads = 0
+            self.writes = 0
+
+        def set(self, reference, payload):
+            self.writes += 1
+            reference.payload = dict(payload)
+
+    class FakeDocument:
+        def __init__(self):
+            self.payload = None
+            self.read_transactions = []
+
+        def get(self, transaction=None):
+            self.read_transactions.append(transaction)
+            return FakeSnapshot(self.payload)
+
+    class FakeCollection:
+        def __init__(self, document):
+            self._document = document
+
+        def document(self, document_id):
+            assert document_id == "current"
+            return self._document
+
+    class FakeFirestore:
+        def __init__(self):
+            self.reference = FakeDocument()
+            self.transactions = []
+
+        def transaction(self):
+            transaction = FakeTransaction()
+            self.transactions.append(transaction)
+            return transaction
+
+    fake_firestore = FakeFirestore()
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", fake_firestore)
+    monkeypatch.setattr(
+        api,
+        "telegram_user_collection",
+        lambda owner, name: (
+            FakeCollection(fake_firestore.reference)
+            if owner == user_id and name == "telegram_emergency_alert_state"
+            else (_ for _ in ()).throw(AssertionError("Unexpected Firestore path"))
+        ),
+    )
+    monkeypatch.setattr(api.firestore, "transactional", lambda function: function)
+
+    now = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+    first_status, first_state = api.reserve_telegram_alert_cooldown(user_id, now)
+
+    assert first_status == "reserved"
+    assert first_state["user_id"] == user_id
+    assert first_state["last_attempt_status"] == "pending"
+    assert fake_firestore.reference.read_transactions[0] is fake_firestore.transactions[0]
+    assert fake_firestore.transactions[0].writes == 1
+
+    second_status, second_state = api.reserve_telegram_alert_cooldown(user_id, now)
+
+    assert second_status == "cooldown"
+    assert second_state["last_attempt_id"] == first_state["last_attempt_id"]
+    assert len(fake_firestore.reference.read_transactions) == 2
+    assert fake_firestore.transactions[1].writes == 0
+
+
 def test_telegram_stop_command_disables_contact(client, monkeypatch):
     configure_test_telegram(monkeypatch)
     monkeypatch.setattr(api, "telegram_api_call", lambda method, payload: {"ok": True, "result": True})
