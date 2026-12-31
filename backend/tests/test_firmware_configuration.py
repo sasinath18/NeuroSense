@@ -1,4 +1,4 @@
-"""Hardware-independent tests for the ESP32's optional sensor contract.
+"""Hardware-independent tests for the ESP32 GSR and sensor contract.
 
 The firmware imports MicroPython modules and performs hardware setup at import
 time, so these tests compile only the small functions under test from its AST.
@@ -41,7 +41,7 @@ def _load_function(tree: ast.Module, name: str, namespace: dict):
     return namespace[name]
 
 
-def test_unselected_gsr_and_unconfirmed_temperature_are_disabled_by_default():
+def test_required_gsr_and_unconfirmed_temperature_remain_safely_disabled_by_default():
     tree = _firmware_tree()
 
     assert _module_constant(tree, "GSR_SENSOR_ENABLED") is False
@@ -82,20 +82,86 @@ def test_disabled_gsr_returns_none_without_reading_a_floating_adc():
     assert read_gsr() is None
 
 
-def test_explicitly_enabled_gsr_reads_the_optional_adc():
+def test_explicitly_enabled_gsr_returns_the_median_of_five_adc_samples():
+    tree = _firmware_tree()
+
+    class FakeADC:
+        def __init__(self):
+            self.values = iter([1200, 1234, 1220, 4095, 1210])
+
+        def read(self):
+            return next(self.values)
+
+    class FakeTime:
+        def __init__(self):
+            self.delays = []
+
+        def sleep_ms(self, duration):
+            self.delays.append(duration)
+
+    fake_time = FakeTime()
+    read_gsr = _load_function(
+        tree,
+        "read_gsr",
+        {
+            "GSR_SENSOR_ENABLED": True,
+            "GSR_SAMPLES_PER_READING": 5,
+            "gsr_adc": FakeADC(),
+            "time": fake_time,
+        },
+    )
+
+    assert read_gsr() == 1220
+    assert fake_time.delays == [2, 2, 2, 2]
+
+
+def test_enabled_gsr_returns_none_for_out_of_range_adc_values():
     tree = _firmware_tree()
 
     class FakeADC:
         def read(self):
-            return 1234
+            return 4096
+
+    class FakeTime:
+        @staticmethod
+        def sleep_ms(_duration):
+            pass
 
     read_gsr = _load_function(
         tree,
         "read_gsr",
-        {"GSR_SENSOR_ENABLED": True, "gsr_adc": FakeADC()},
+        {
+            "GSR_SENSOR_ENABLED": True,
+            "GSR_SAMPLES_PER_READING": 5,
+            "gsr_adc": FakeADC(),
+            "time": FakeTime(),
+            "print": lambda *args: None,
+        },
     )
 
-    assert read_gsr() == 1234
+    assert read_gsr() is None
+
+
+def test_gsr_can_only_be_enabled_through_private_device_configuration():
+    tree = _firmware_tree()
+    assignments = [
+        node for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "GSR_SENSOR_ENABLED"
+            for target in node.targets
+        )
+    ]
+    assert assignments
+    assert ast.literal_eval(assignments[0].value) is False
+
+    imports = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "neurosense_secrets"
+        and any(alias.name == "GSR_SENSOR_ENABLED" for alias in node.names)
+    ]
+    assert imports
 
 
 def test_sensor_upload_keeps_gsr_and_unconfirmed_temperature_null():
