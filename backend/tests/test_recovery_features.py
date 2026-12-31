@@ -14,6 +14,11 @@ from backend import main as api
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(api, "DB_PATH", tmp_path / "neurosense_features.db")
+    # Recovery tests call summary generation directly. Disable the lifespan
+    # loop to avoid concurrent writes to the same temporary SQLite database.
+    async def idle_summary_scheduler():
+        return None
+    monkeypatch.setattr(api, "summary_scheduler", idle_summary_scheduler)
     monkeypatch.setattr(api, "MUSIC_STORAGE_DIR", tmp_path / "music")
     monkeypatch.setattr(api, "APP_ENV", "development")
     monkeypatch.setattr(api, "FIREBASE_APP", None)
@@ -1650,6 +1655,27 @@ def test_telegram_alert_recovers_cloud_history_and_cooldown_after_restart(client
 
     monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
     monkeypatch.setattr(api, "telegram_configured", lambda: True)
+
+    def reserve_cooldown(_user_id, _now):
+        last_attempt = alert_state.get("last_attempt_at")
+        if last_attempt and api.utc_now() - api.parse_iso(last_attempt) < timedelta(hours=6):
+            return "cooldown", dict(alert_state)
+        reserved = {
+            **alert_state,
+            "user_id": user_id,
+            "last_attempt_at": api.iso(),
+            "last_attempt_id": "telegram-test-reservation",
+            "last_attempt_status": "pending",
+        }
+        alert_state.clear()
+        alert_state.update(reserved)
+        return "reserved", reserved
+
+    monkeypatch.setattr(
+        api,
+        "reserve_telegram_alert_cooldown",
+        reserve_cooldown,
+    )
     monkeypatch.setattr(
         api,
         "telegram_user_collection",

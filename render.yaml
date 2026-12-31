@@ -6,7 +6,7 @@ services:
     region: singapore
     branch: main
     dockerfilePath: ./Dockerfile
-    healthCheckPath: /health
+    healthCheckPath: /readyz
     envVars:
       - key: NEUROSENSE_ENV
         value: production

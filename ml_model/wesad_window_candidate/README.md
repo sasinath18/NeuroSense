@@ -47,3 +47,8 @@ result = predict_window(
 ```
 
 The helper does not resample, calibrate units or generate synthetic samples. Only feed it real, synchronized data that already satisfies the input contract.
+
+
+## Runtime compatibility
+
+The committed research-candidate pipeline was serialized with **scikit-learn 1.8.0**. Its tests run in the isolated environment defined by `requirements-wesad-candidate.txt`; this avoids loading the artifact under the production API's scikit-learn 1.9.1 runtime. Do not change the production dependency pin or re-save this artifact just to silence a version warning. A future retrain must use the intended candidate environment and repeat participant-held-out evaluation before the artifact is reconsidered.

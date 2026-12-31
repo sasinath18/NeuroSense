@@ -26,6 +26,8 @@ import ujson
 import math
 import ssl
 import ntptime
+import os
+import ubinascii
 
 from machine import Pin, I2C, ADC
 
@@ -54,6 +56,11 @@ DEVICE_TOKEN_HEADER = "X-Device-Token"
 API_PATH = "/api/devices/{}/readings".format(DEVICE_ID)
 COMMAND_PATH = "/api/devices/{}/commands".format(DEVICE_ID)
 COMMAND_POLL_INTERVAL_MS = 1000
+HAPTIC_ACK_QUEUE_PATH = "neurosense_haptic_ack_queue.json"
+SENSOR_UPLOAD_QUEUE_PATH = "neurosense_sensor_upload_queue"
+SENSOR_UPLOAD_QUEUE_MAX_ITEMS = 720  # One hour at the normal five-second sample interval.
+SENSOR_UPLOAD_QUEUE_RETRY_INTERVAL_MS = 10000
+SENSOR_UPLOAD_QUEUE_GENERATION = 0
 TLS_CONTEXT = None
 
 # Sensor upload interval
@@ -886,7 +893,161 @@ def http_request(
 
 
 # ============================================================
-# 9. SEND SENSOR DATA TO BACKEND
+# 9. PERSISTENT SENSOR UPLOAD QUEUE
+# ============================================================
+
+def utc_timestamp_iso():
+    """Capture one UTC timestamp; it remains unchanged in the retry queue."""
+    parts = time.gmtime()
+    return "{:04d}-{:02d}-{:02d}T{:02d}:{:02d}:{:02d}+00:00".format(
+        parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]
+    )
+
+
+def new_sensor_reading_id():
+    """Create a stable 128-bit idempotency key for one captured sensor sample."""
+    try:
+        return ubinascii.hexlify(os.urandom(16)).decode()
+    except Exception:
+        # Older MicroPython builds may not expose os.urandom. The chip ID plus
+        # monotonic tick is unique per device/sample interval and contains no secret.
+        chip_id = ubinascii.hexlify(machine.unique_id()).decode()
+        return (chip_id + "{:08x}".format(time.ticks_ms() & 0xffffffff))[-64:]
+
+
+def load_pending_sensor_uploads():
+    """Read the newest valid alternating queue snapshot after a reset."""
+    global SENSOR_UPLOAD_QUEUE_GENERATION
+
+    newest_generation = -1
+    newest_items = []
+    for slot in (0, 1):
+        path = SENSOR_UPLOAD_QUEUE_PATH + "." + str(slot)
+        try:
+            with open(path, "r") as handle:
+                record = ujson.loads(handle.read())
+            if (
+                not isinstance(record, dict)
+                or record.get("version") != 1
+                or not isinstance(record.get("generation"), int)
+                or not isinstance(record.get("items"), list)
+            ):
+                continue
+            generation = record["generation"]
+            items = record["items"]
+            if generation < 0 or len(items) > SENSOR_UPLOAD_QUEUE_MAX_ITEMS:
+                continue
+            if any(
+                not isinstance(item, dict)
+                or not isinstance(item.get("reading_id"), str)
+                or not item.get("reading_id")
+                for item in items
+            ):
+                continue
+            if generation > newest_generation:
+                newest_generation = generation
+                newest_items = items
+        except (OSError, ValueError, TypeError):
+            # A torn/corrupt newest slot is ignored; the other slot still holds
+            # the previous complete snapshot.
+            continue
+
+    SENSOR_UPLOAD_QUEUE_GENERATION = max(0, newest_generation)
+    return newest_items
+
+
+def save_pending_sensor_uploads(items):
+    """Commit a queue snapshot to alternating files to survive interrupted writes.
+
+    The previous generation is never overwritten by the same save. If power is
+    lost while writing one slot, the other slot remains a valid prior snapshot.
+    """
+    global SENSOR_UPLOAD_QUEUE_GENERATION
+
+    if len(items) > SENSOR_UPLOAD_QUEUE_MAX_ITEMS:
+        raise ValueError("Sensor upload queue exceeds its configured capacity.")
+
+    generation = SENSOR_UPLOAD_QUEUE_GENERATION + 1
+    slot = generation % 2
+    path = SENSOR_UPLOAD_QUEUE_PATH + "." + str(slot)
+    record = {
+        "version": 1,
+        "generation": generation,
+        "items": items,
+    }
+    with open(path, "w") as handle:
+        handle.write(ujson.dumps(record))
+        handle.flush()
+    try:
+        if hasattr(os, "sync"):
+            os.sync()
+    except Exception:
+        pass
+    SENSOR_UPLOAD_QUEUE_GENERATION = generation
+
+
+def queue_sensor_upload(payload):
+    """Persist a reading once; never evict older unacknowledged readings."""
+    items = load_pending_sensor_uploads()
+    reading_id = str(payload.get("reading_id") or "")
+    if not reading_id:
+        raise ValueError("A sensor reading id is required before queueing.")
+    for item in items:
+        if item.get("reading_id") == reading_id:
+            return True
+    if len(items) >= SENSOR_UPLOAD_QUEUE_MAX_ITEMS:
+        print(
+            "Sensor upload queue is full; preserving older unacknowledged readings. "
+            "This new sample could not be queued."
+        )
+        return False
+    items.append(dict(payload))
+    save_pending_sensor_uploads(items)
+    print("Sensor reading queued locally:", reading_id, "pending:", len(items))
+    return True
+
+
+def flush_pending_sensor_uploads(limit=3):
+    """Upload oldest queued readings first; delete them only after HTTP 200/201."""
+    items = load_pending_sensor_uploads()
+    if not items:
+        return 0
+
+    safe_limit = max(1, min(10, int(limit)))
+    acknowledged = 0
+    while items and acknowledged < safe_limit:
+        current = items[0]
+        status_code, response = http_request(
+            "POST",
+            API_PATH,
+            current,
+        )
+        if status_code not in (200, 201):
+            print(
+                "Queued sensor upload remains pending. HTTP:",
+                status_code,
+                "reading:",
+                current.get("reading_id"),
+            )
+            if status_code in (400, 409, 422):
+                print("Backend rejected this queued payload; keeping it for inspection.")
+            break
+        items.pop(0)
+        acknowledged += 1
+
+    if acknowledged:
+        save_pending_sensor_uploads(items)
+        print(
+            "Sensor upload queue acknowledged:",
+            acknowledged,
+            "remaining:",
+            len(items),
+        )
+    return acknowledged
+
+
+# ============================================================
+# 10. SEND SENSOR DATA TO BACKEND
 # ============================================================
 
 def upload_sensor_reading(
@@ -911,6 +1072,8 @@ def upload_sensor_reading(
             print("Invalid temperature sample; omitting.")
 
     payload = {
+        "reading_id": new_sensor_reading_id(),
+        "timestamp": utc_timestamp_iso(),
 
         "heart_rate_bpm":
             metrics.get("heart_rate_bpm"),
@@ -928,7 +1091,7 @@ def upload_sensor_reading(
         "gyro_y_dps": motion_values.get("gyro_y_dps"),
         "gyro_z_dps": motion_values.get("gyro_z_dps"),
 
-        # Only a validated driver reading is sent; no temperature is fabricated.
+        # Temperature remains null until a confirmed driver supplies a valid sample.
         "skin_temperature_c": temperature_value,
 
         "signal_quality": "moderate" if metrics else "poor",
@@ -938,40 +1101,29 @@ def upload_sensor_reading(
         "ibi_ms": metrics.get("ibi_ms")
     }
 
-    status_code, response = http_request(
-        "POST",
-        API_PATH,
-        payload
-    )
+    # Write the sample to flash before making any network request. A power
+    # cut after capture but before/during HTTP therefore leaves a replayable
+    # record; it is removed only after the backend acknowledges HTTP 200/201.
+    queued = queue_sensor_upload(payload)
+    if not queued:
+        # Try to make room without evicting any older unacknowledged reading.
+        try:
+            flush_pending_sensor_uploads(limit=3)
+        except OSError as error:
+            print("Sensor queue retry deferred until network recovers:", error)
+        queued = queue_sensor_upload(payload)
+    if not queued:
+        return 507
 
-    if status_code in (200, 201):
+    try:
+        flush_pending_sensor_uploads(limit=3)
+    except OSError as error:
+        print("Sensor upload remains queued until network recovers:", error)
 
-        print(
-            "Sensor reading uploaded successfully."
-        )
-
-    elif status_code == 401:
-
-        print(
-            "Authentication failed. Check device token."
-        )
-
-    elif status_code == 422:
-
-        print(
-            "Backend rejected the sensor payload."
-        )
-
-        print(response[-700:])
-
-    else:
-
-        print(
-            "Sensor upload failed. HTTP:",
-            status_code
-        )
-
-    return status_code
+    remaining = load_pending_sensor_uploads()
+    if any(item.get("reading_id") == payload["reading_id"] for item in remaining):
+        return 202
+    return 201
 
 
 # ============================================================
@@ -1017,10 +1169,108 @@ def pulse_motor(duration_ms=300):
     motor.value(0)
 
 
+def load_pending_haptic_acks():
+    """Load unique pending acknowledgement IDs from the ESP32 filesystem journal."""
+    command_ids = []
+    for path in (HAPTIC_ACK_QUEUE_PATH, HAPTIC_ACK_QUEUE_PATH + ".tmp"):
+        try:
+            with open(path, "r") as queue_file:
+                payload = ujson.loads(queue_file.read())
+            values = payload.get("command_ids", []) if isinstance(payload, dict) else []
+            if isinstance(values, list):
+                for value in values:
+                    command_id = str(value)
+                    if command_id and command_id not in command_ids:
+                        command_ids.append(command_id)
+        except OSError:
+            continue
+        except Exception as error:
+            print("Could not read haptic acknowledgement journal:", error)
+    return command_ids
+
+
+def save_pending_haptic_acks(command_ids):
+    """Write the acknowledgement journal via a recoverable temporary file."""
+    unique_ids = []
+    for value in command_ids:
+        command_id = str(value)
+        if command_id and command_id not in unique_ids:
+            unique_ids.append(command_id)
+
+    temporary_path = HAPTIC_ACK_QUEUE_PATH + ".tmp"
+    with open(temporary_path, "w") as queue_file:
+        queue_file.write(ujson.dumps({"command_ids": unique_ids}))
+
+    # If power fails between removing the previous journal and renaming the
+    # temporary file, load_pending_haptic_acks() merges both journal paths.
+    try:
+        os.remove(HAPTIC_ACK_QUEUE_PATH)
+    except OSError:
+        pass
+    os.rename(temporary_path, HAPTIC_ACK_QUEUE_PATH)
+
+
+def add_pending_haptic_ack(command_id):
+    """Persist a command ID before motor activation to prevent replay after reboot."""
+    command_id = str(command_id)
+    if not command_id:
+        raise ValueError("Haptic command ID is required.")
+    pending = load_pending_haptic_acks()
+    if command_id not in pending:
+        pending.append(command_id)
+        save_pending_haptic_acks(pending)
+    return pending
+
+
+def flush_pending_haptic_acks():
+    """Retry queued acknowledgements; repeated server ACKs are idempotent."""
+    pending = load_pending_haptic_acks()
+    remaining = []
+    acknowledged = 0
+    for command_id in pending:
+        ack_path = COMMAND_PATH + "/" + command_id + "/ack"
+        try:
+            status_code, response = http_request("POST", ack_path, {})
+        except Exception as error:
+            print("Haptic acknowledgement retry failed:", error)
+            remaining.append(command_id)
+            continue
+
+        if status_code in (404, 409):
+            # Missing or expired commands are terminal; retrying cannot deliver
+            # a useful acknowledgement and would retain the journal forever.
+            acknowledged += 1
+            print("Haptic acknowledgement is terminal:", command_id, status_code)
+        elif status_code == 200:
+            try:
+                body = response.split("\r\n\r\n", 1)[1]
+                cloud_sync = ujson.loads(body).get("cloud_sync")
+            except Exception as error:
+                cloud_sync = None
+                print("Could not confirm cloud acknowledgement state:", error)
+
+            if cloud_sync == "synced" or cloud_sync == "not_configured":
+                acknowledged += 1
+                print("Haptic acknowledgement persisted:", command_id, cloud_sync)
+            else:
+                remaining.append(command_id)
+                print("Haptic acknowledgement deferred; cloud sync:", cloud_sync)
+        else:
+            remaining.append(command_id)
+            print("Haptic acknowledgement deferred. HTTP:", status_code)
+
+    if pending != remaining:
+        save_pending_haptic_acks(remaining)
+    return acknowledged
+
+
 def poll_and_process_haptic_commands():
-    """Poll authenticated commands and pulse only for bounded durations."""
+    """Poll commands and persist their IDs before any haptic output."""
     if DEVICE_TOKEN == "PASTE_NEW_DEVICE_TOKEN_HERE":
         return
+
+    # A failed acknowledgement from an earlier poll/reboot is retried first.
+    flush_pending_haptic_acks()
 
     status_code, response = http_request("GET", COMMAND_PATH)
     if status_code != 200:
@@ -1040,18 +1290,30 @@ def poll_and_process_haptic_commands():
         if not command_id:
             continue
 
+        # Save first. If flash persistence fails, do not pulse because the
+        # device could otherwise replay the same command after a reboot.
+        try:
+            pending_before = load_pending_haptic_acks()
+            already_processed = str(command_id) in pending_before
+            add_pending_haptic_ack(command_id)
+        except Exception as error:
+            motor.value(0)
+            print("Could not persist haptic command ID; skipping pulse:", error)
+            continue
+
+        if already_processed:
+            # The server may be redelivering because its earlier response/ACK
+            # was lost. The journal prevents a second physical pulse.
+            print("Duplicate haptic delivery; retrying ACK without another pulse:", command_id)
+            continue
+
         if HAPTIC_ENABLED:
             pulse_motor(duration_ms)
         else:
             motor.value(0)
             print("Haptic command ignored by local safety gate.")
 
-        ack_path = COMMAND_PATH + "/" + str(command_id) + "/ack"
-        ack_status, _ = http_request("POST", ack_path, {})
-        if ack_status == 200:
-            print("Haptic command acknowledged:", command_id)
-        else:
-            print("Haptic acknowledgement failed. HTTP:", ack_status)
+    flush_pending_haptic_acks()
 
 
 # ============================================================
@@ -1080,6 +1342,13 @@ def main():
 
     last_upload = time.ticks_ms()
     last_command_poll = time.ticks_ms()
+    last_sensor_queue_retry = time.ticks_ms()
+    pending_sensor_uploads = load_pending_sensor_uploads()
+    if pending_sensor_uploads:
+        print(
+            "Recovered", len(pending_sensor_uploads),
+            "pending sensor upload(s) from local flash."
+        )
 
     global ir_samples
 
@@ -1111,6 +1380,11 @@ def main():
                 last_command_poll = now
                 poll_and_process_haptic_commands()
 
+            queue_retry_elapsed = time.ticks_diff(now, last_sensor_queue_retry)
+            if queue_retry_elapsed >= SENSOR_UPLOAD_QUEUE_RETRY_INTERVAL_MS:
+                last_sensor_queue_retry = now
+                flush_pending_sensor_uploads(limit=3)
+
             elapsed = time.ticks_diff(
                 now,
                 last_upload
@@ -1130,7 +1404,7 @@ def main():
                 print("\n------------------------------")
 
                 if gsr_value is None:
-                    print("GSR reading unavailable (required channel not configured or ADC sample failed).")
+                    print("GSR acquisition unavailable; check sensor connection and ADC wiring.")
                 else:
                     print("GSR ADC:", gsr_value)
 

@@ -10947,6 +10947,7 @@ $("sendHapticTestBtn").addEventListener("click", async () => {
 
         let acknowledged = false;
         let expired = false;
+        let cancelled = false;
         for (let attempt = 0; attempt < 30; attempt += 1) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             const state = await apiRequest(
@@ -10960,15 +10961,18 @@ $("sendHapticTestBtn").addEventListener("click", async () => {
                 showToast("ESP32 acknowledged the haptic command.");
                 break;
             }
-            if (state.status === "expired") {
-                expired = true;
+            if (state.status === "expired" || state.status === "cancelled") {
+                expired = state.status === "expired";
+                cancelled = state.status === "cancelled";
                 pendingHapticCommandId = "";
-                writeLocal("neurosense_pending_haptic_command", "");
-                showToast("Haptic command expired before acknowledgement. You can queue a fresh final step.");
+                writeLocal(hapticPendingStorageKey(), "");
+                showToast(cancelled
+                    ? "Haptic command cancelled because haptic feedback was disabled."
+                    : "Haptic command expired before acknowledgement. You can queue a fresh final step.");
                 break;
             }
         }
-        if (!acknowledged && !expired) {
+        if (!acknowledged && !expired && !cancelled) {
             showToast("Command is still pending. Keep the wearable connected and check again; a duplicate won't be queued.");
         }
     } catch (error) {

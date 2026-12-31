@@ -8,12 +8,12 @@
 
 NeuroSense is a low-cost student/IT-worker stress-monitoring and recovery **prototype**. It combines an ESP32 sensor device, a browser dashboard, an experimental wearable stress model, camera-local measurements and recovery tools. It is not a medical device and must not be used for diagnosis, screening, treatment or emergency response.
 
-The application has two user-facing monitoring modes:
+The application has two intended monitoring paths:
 
-1. **Wearable only:** ESP32 readings are collected and analysed at the configured monitoring interval.
-2. **Combined Wearable + Face:** wearable signals remain the primary stress input; Face Assist is an auxiliary, user-triggered blink tracker available only while the wearable is connected.
+1. **Sensors only:** ESP32 readings are collected and analysed at the configured monitoring interval.
+2. **Combined Wearable + Face:** wearable sensors remain the primary stress signal; the user may start Face Scan as an auxiliary camera feature in the same monitoring session.
 
-There is no standalone Face-only monitoring mode in the current dashboard. Face Assist does not generate an independent face-based stress score.
+Face Scan is not a standalone Face-only monitoring mode. Camera-derived blink/rPPG values remain experimental and must not replace wearable measurements or be presented as validated stress estimates.
 
 The current camera path does not produce a validated face-based stress score.
 
@@ -30,8 +30,8 @@ FastAPI backend  <---- Firebase ID token ----  Browser dashboard
   |                                            +-- Recovery UI and music playback
   |
   +-- Wearable feature extraction / stress-model inference
-  +-- SQLite (local persistence)
-  +-- Firebase Admin SDK -> Firestore (when configured)
+  +-- Cloud Firestore (durable production user records)
+  +-- SQLite (/tmp local cache and retry outbox; ephemeral)
   +-- Firebase Storage (optional durable music uploads)
   +-- Telegram Bot API (opt-in contact alerts)
   |
@@ -62,20 +62,27 @@ FastAPI backend  <---- Firebase ID token ----  Browser dashboard
 5. The dashboard retrieves readings, model output, feature-coverage information, monitoring summaries and events for the signed-in user.
 6. Haptic requests are queued by the backend, polled by the device and acknowledged by firmware.
 
+**Haptic opt-out durability:** When the user turns haptics OFF, the backend writes the UID-scoped Firestore preference as OFF before reading and cancelling pending cloud commands. If the pending-command read or any cancellation write cannot be confirmed, the API returns HTTP 503 and keeps the preference OFF. Re-enabling first repeats pending-command reconciliation; it cannot switch the cloud preference ON while stale pending commands remain unresolved.
+
+**Sensor upload durability and idempotency (firmware branch update, 2026-12-31):** Every ESP32 sample receives a stable hexadecimal reading ID and a UTC capture timestamp. The firmware persists the complete payload to alternating two-slot JSON snapshots on device flash *before* sending it over HTTPS. It retries pending readings oldest-first and deletes a reading only after an HTTP 200/201 acknowledgement. The queue is capped at 720 readings (about one hour at the normal five-second cadence); it never silently evicts an older unacknowledged sample. When full, it attempts to flush first and otherwise reports that the new sample could not be queued. If a response is lost after Firestore has committed, the ESP32 retries the same ID and payload; the backend uses a Firestore create-only document operation and compares owner, device and measurement fields before acknowledging an existing document. Reuse of an ID with different measurements returns HTTP 409. This protects against duplicate sensor documents and duplicate processing when the same request is retried. The local queue remains finite; actual flash persistence, power-loss recovery and endurance must still be bench-verified on the physical ESP32 before hardware acceptance.
+
 When a socket/hardware `OSError` is handled by the main loop, the firmware checks whether the Wi-Fi station is still connected. It preserves a healthy station (for example, when only the backend is temporarily unavailable). If the station link is down, it deactivates the old interface, reconnects using the configured credentials, refreshes device time through NTP and rebuilds the certificate-verifying TLS context before retrying the normal loop. A failed reconnect is logged and retried on the next loop; motor output is forced LOW during the error path.
 
 The wearable model input-coverage response reports how many of its eight configured input features are available. Missing values may be median-imputed; the dashboard must retain the limited-input warning rather than presenting an imputed result as a full sensor measurement.
 
 **Current hardware/firmware contract (updated 2026-12-31):** GSR is a required primary sensor in the NeuroSense design and remains present in the dashboard, reading history, personal baseline and analytics. Firmware now supports enabling GPIO34 ADC acquisition through the private, untracked `neurosense_secrets.py` setting `GSR_SENSOR_ENABLED = True`; the default remains safely disabled until the actual GSR module, electrode wiring, ADC-safe output range and calibration are verified on the board. Each enabled reading is the median of five 12-bit raw ADC samples. These values are telemetry only: they are not calibrated conductance in microsiemens and remain excluded from WESAD model features. Never enable the channel with a floating input or a module output that may exceed the ESP32 ADC-safe range. The dashboard reports a missing required channel as “not reporting,” not “not fitted.” The temperature sensor remains required by the design but its exact part/interface is still unconfirmed; `TEMP_SENSOR_ENABLED = False` and firmware sends `skin_temperature_c: null` until its model and driver are established. The firmware upload function now accepts a temperature value supplied by a future confirmed driver and forwards only numeric values in the backend's accepted 20–45 °C range; out-of-range/non-numeric samples are omitted. The backend already accepts, validates, stores, returns and charts `skin_temperature_c` when a confirmed sensor sends a valid measurement. The MPU6050 shares the ESP32 I2C bus (SDA GPIO21, SCL GPIO22), auto-detects 0x68/0x69 and verifies WHO_AM_I (0x68); six-axis telemetry is persisted and charted but excluded from stress inference. Physical wiring, orientation and measurement checks remain pending. MAX30102 signal quality/HRV, GSR calibration, temperature interface, the 5 V motor/MOSFET/power path and end-to-end operation still require physical validation.
 
-### Face Assist (combined mode only)
+### Camera Face Scan
 
-- Face Assist is available only within the combined Wearable + Face experience and requires an active connected ESP32 wearable. It cannot be used as a standalone face-only stress monitor.
-- The camera starts only after an explicit user action through the camera on/off switch.
-- The 120-second Face Assist scan uses MediaPipe Face Landmarker eye landmarks to count bilateral blinks locally in the browser. It does not run rPPG pulse extraction, face-stress prediction or AFFEC inference in the current dashboard flow.
-- Raw camera frames and derived face frames are not uploaded. A completed blink summary may be saved through the authenticated `/api/face/blink-summary` endpoint under the signed-in user's UID.
-- Blink count/rate are auxiliary observations only. They are not used as a wearable stress feature or as a standalone stress estimate.
-- The backend retains separate gated research endpoints for face stress, felt valence and felt arousal. Their presence does not mean those outputs are active in Face Assist or validated for the current user-facing experience.
+- The camera is requested only after the user starts it.
+- The 120-second blink/rPPG scan processes face landmarks and facial colour samples locally in the browser. Raw frames from this scan are not uploaded.
+- The scan also prepares a separate local-only face-stress feature stream from MediaPipe blendshapes: 5 samples/second, 20-second windows, 5-second step, and per-feature mean/std with at least 60% sample coverage. The feature-window schema is aligned with the offline EmpathicSchool trainer.
+- These blendshape samples/windows remain in browser memory; they are not posted to the backend, saved to account history, or used for inference. Manual scan stop clears the in-progress derived data. This is feature-extractor preparation only, not a stress estimate.
+- Blink summaries are derived metrics. They can be saved to the authenticated user's history; blink rate is kept separate from wearable stress predictions.
+- The rPPG pulse value is an experimental camera estimate, not a medical heart-rate measurement.
+- The API's `/api/face-scan/status` response explicitly reports `stress_inference: false`.
+
+The separate AFFEC path targets **felt valence**, not stress. It uses a short, explicitly initiated clip-upload experiment and is gated by the experiment opt-in, feature-parity verification, new-user validation, a loaded model and OpenFace availability. These gates default to off. Do not enable it as a FaceScan stress feature.
 
 ### Recovery and alerts
 
@@ -87,7 +94,7 @@ The dashboard provides guided breathing, recovery history, music selection/queue
 
 The existing wearable stress model is separate from the camera pipeline. Its output is experimental and should be shown with available-input coverage. Uncalibrated GSR and disabled temperature values must not be represented as real measurements.
 
-### Face-only stress model
+### Offline face-stress research pipeline (not a monitoring mode)
 
 The EmpathicSchool trainer uses only MediaPipe Face Landmarker blendshape features and documented self-reported stress labels. It creates fixed 20-second windows, uses participant-held-out Leave-One-Subject-Out (LOSO) evaluation, and writes the model, feature windows and evaluation report locally.
 
@@ -107,46 +114,58 @@ The EmoWork trainer is a separate face-derived feature experiment with a differe
 
 - Google Sign-In uses Firebase Authentication when the Firebase Web App configuration is supplied.
 - Protected API routes verify Firebase ID tokens server-side.
-- The Firebase Admin SDK accesses Firestore. Browser-side Firestore rules are intentionally deny-all; do not add direct client access without an architecture and security review.
-- User-owned readings, blink summaries, recovery records, music metadata and contact settings are scoped by the authenticated Firebase UID.
-- Render's local filesystem (including `/tmp`) is ephemeral. Configure a suitable durable store before relying on local files for long-term music or other persistent user uploads.
+- The Firebase Admin SDK accesses Cloud Firestore. Browser-side Firestore rules are intentionally deny-all; do not add direct client access without an architecture and security review.
+- Firestore is the durable production store for user-owned readings, blink summaries, recovery records, music metadata, settings, device metadata and alert/contact state. User documents are scoped by the authenticated Firebase UID.
+- Production write endpoints acknowledge a user-data mutation only after the corresponding Firestore write succeeds. If Firestore is unavailable or a write cannot be confirmed, the API returns HTTP 503; a queued local retry must not be represented as a durable save.
+- SQLite under Render's `/tmp` is a local cache and retry buffer, not the production source of truth. It is ephemeral and pending unsynced outbox rows can disappear on restart or redeploy.
+- The `/readyz` health check verifies remote Firestore reachability in addition to local SQLite and authentication configuration. It does not prove that every user workflow has passed manual acceptance.
 - Firebase Storage requires checking the Firebase project's current billing eligibility and plan before enabling it.
 - Keep Firebase service-account JSON, Telegram bot tokens, device tokens, Wi-Fi credentials, `.env` files and private firmware secrets out of Git and chat. Store server secrets in Render's secret environment and device secrets only on the device.
 
 ## 7. Deployment and operations
 
-The application is deployed as a Docker-based Render web service from the repository's `main` branch. The configured health-check path is `/health`; the application also documents `/dashboard` and `/docs`.
+The production Render service is configured from the repository's `main` branch. The 2026-11-22 deployment details below are historical verification, not evidence that the current backend-completion branch is live. The branch changes Render's health-check path to `/readyz`; that change takes effect only after the PR is approved, merged and deployed.
 
-**Operational verification (2026-12-31):**
-- Render service `neurosense-app` is linked to `main`, uses the root Dockerfile and checks `/health`.
-- Production commit `355debf70bf0fbfffb5e79e9dd9a36ecb359b58d` reached Render `live` at 2026-12-31 16:41 UTC. The instance logged Firebase Authentication/Firestore initialization, wearable stress-model loading, Telegram webhook configuration, production startup and two successful `GET /health 200 OK` probes.
-- GitHub Actions backend run `53001163344` completed successfully on the production commit: firmware and frontend syntax validation, frontend regression tests, backend pytest and Firebase Firestore/Storage Rules Emulator all passed. Secret Scan run `53001163380` also passed. The conditional OpenFace Docker smoke job was skipped because its build inputs were unchanged.
-- The production startup log reported AFFEC felt-valence and face-arousal artifacts as not configured. These are separate research features and are not required for the combined Wearable + Face Assist experience.
-- The current Render service has one web instance on the Free plan. Its ephemeral local filesystem is not a durable store; user history backup uses Firestore when configured.
+**Historical operational verification (2026-11-22; before PR #29):**
+- Render service `neurosense-app` is linked to `main`, uses the root Dockerfile and has `/health` configured.
+- The MPU6050 application/runtime release `ae96449d7092f7005f321bc0b6d9a2a9f44fae1b` is live. The MPU6050 dashboard/history-chart frontend release `548c37be092f6eaf0c56722ca8905418fec3fed5` reached Render `live` (deploy `dep-dc1gffbbc2fs73eaf8sg`). The subsequent `6f5e867d` commit adds chart tests only; it does not change runtime logic.
+- The live service's previous rollout was verified with application startup complete, Uvicorn bound to `0.0.0.0:10000`, and `GET /health 200 OK`.
+- GitHub Actions backend run `45037580590` completed successfully on `6f5e867d455d53636847ef5101939973d9437843`: ESP32 firmware/frontend syntax checks passed; browser-local Node tests **15 passed, 0 failed**; backend pytest **248 passed in 19.23s**; Firebase Firestore/Storage Rules Emulator passed.
+- Secret Scan run `45037580584` completed successfully on the same source commit. The conditional OpenFace Docker smoke job was skipped because its build inputs were unchanged.
+- Tests cover MPU6050 address and WHO_AM_I checks, signed six-axis conversion, absent-sensor fallback, motion-only uploads, API bounds, SQLite additive migration, model-feature isolation, dashboard states, and aligned monitoring chart series.
 
-Automated CI and a healthy deployment do not replace acceptance on the physical board or signed-in browser. Firebase Admin/Auth and Firestore initialization were observed at startup, but a real Google sign-in and cross-user privacy test still require a real owner account. Telegram webhook configuration was observed, but outbound delivery to an explicitly opted-in contact still needs an owner-controlled test. Camera permission, Face Assist and responsive dashboard flows need a manual browser check. The physical ESP32 still needs its current firmware flashed, private Wi-Fi/device-token secrets installed and certificate-verified HTTPS checked on the board.
+Automated CI checks do not replace acceptance on the physical board or signed-in browser. The MPU6050 firmware, API, persistence, dashboard card and monitoring charts are implemented on the backend-completion branch, but this branch is not merged or deployed; sensor wiring/orientation/real-world readings still need bench validation. Google login/UID persistence, Telegram delivery, browser camera permission and user-facing flows have not been manually confirmed in this run. The ESP32 still needs the latest firmware flashed and private Wi-Fi/device-token/CA settings installed on the board. The temperature sensor remains disabled because its exact model/interface is not confirmed from the available hardware markings.
+
+### Backend completion branch review (2026-12-31)
+
+- Backend reliability changes are being developed on `backend-completion-jan2027` in draft PR #29. The branch is not merged into `main`, so it is not deployed to the live Render service.
+- The branch adds `/livez` and `/readyz`; production readiness fails closed when SQLite, Firebase Admin authentication, Firebase Web sign-in configuration or remote Firestore connectivity is unavailable. The Render YAML health check uses `/readyz`; summary scheduler polling is bounded.
+- GSR remains a required primary input; its ESP32 GPIO34 ADC path stays disabled by default and can be enabled only through the private boolean device setting after board safety checks. Failed samples remain null. Raw ADC counts are not calibrated conductance and are not model features.
+- Firestore retry queues cover sensor readings, high-stress events, recovery sessions, personal baselines, haptic command state, paired-device metadata, user preferences, personal feedback, blink summaries, monitoring-summary checkpoints and user-owned music metadata. Outbox updates are UID/path validated, latest-snapshot upserts and compare-and-delete protected against overwriting newer queued state. Device pairing first rejects a conflicting local UID, then uses a Firestore transaction on the global `devices/{device_id}` ownership document before the local SQLite claim; this serializes ownership across Render instances as well as within one SQLite database.
+- Haptic commands in `pending` or `delivered` state are re-sent to the ESP32 until ACK or their 60-second creation-time TTL. ACK is idempotent and can restore command state from the UID-scoped cloud record after a local DB reset. The ESP32 journals a processed command ID before motor activation; when the same ID is re-delivered it retries ACK without a second pulse. A hard power cut after journal write but before the pulse can suppress that one cue; exactly-once physical actuation cannot be guaranteed by an HTTP/flash protocol.
+- Haptic opt-out is serialized with local command cancellation and marks cloud-only pending commands as cancelled when their cloud records are reachable. Cancelled commands are not replayed after re-enabling. A vibration already executing on the physical motor cannot be reversed by a server-side opt-out.
+- Retry queues still use SQLite and are therefore only best-effort during a Firestore outage. Production user-write endpoints now fail with HTTP 503 unless Firestore confirms the write. The free Render service still uses `NEUROSENSE_DB_PATH=/tmp/neurosense.db`; queued-but-unsynced records can be lost on restart/redeploy. The service must not report these local-only records as durably saved.
+- Telegram emergency-alert cooldown reservation uses a Firestore transaction so concurrent sensor requests for the same UID cannot both reserve and send the same six-hour check-in. The invitation claim transaction reads and writes the invite, global Telegram chat-link document and active UID-scoped contact record together: one invite cannot be accepted by multiple chats, one chat cannot be rebound to another UID/invite without removal, and a concurrent revoke conflicts with the in-flight claim instead of leaving a new contact behind. Same-chat retries are idempotent, and the contact-limit check runs before consuming the invite. The development SQLite fallback serializes invite claims with `BEGIN IMMEDIATE`. Automated tests cover webhook registration payload/secret, the three-event alert threshold, cooldown reservation, both invite/chat ownership directions, contact-limit rejection and atomic contact activation. Render application logs from the live `main` deployment on 2026-12-30 record successful Firebase Admin/Firestore initialization and Telegram webhook registration; this does not prove real Firebase user sign-in or delivery to an opted-in Telegram recipient.
+- Restart-proof persistence requires an approved durable database or persistent disk. No paid resource or hosting-plan change is included or assumed.
+- CI on the branch must pass before merge. A green CI run does not replace authenticated user-flow testing, Render deployment verification or physical hardware validation.
 
 ## 8. Remaining acceptance checks
 
-The current software contracts and automated regression checks are in place. Physical sensor calibration, board flashing and owner-account manual acceptance remain outstanding. Use [the sensor integration acceptance protocol](SENSOR_INTEGRATION_ACCEPTANCE.md) as the bench and final sign-off checklist.
-
-
-
-The assistant-side software, firmware source, regression tests, security scan, Firebase emulator suite and current Render deployment have been completed and verified as described above. The following items require access to the physical prototype, owner-controlled accounts or a manual browser session.
+The earlier checks in the historical operational record do not establish that PR #29 is deployed or that the current branch is fully accepted. The branch requires review, merge/deployment verification and owner-controlled Firebase/browser validation. The following items require access to the physical prototype, owner-controlled accounts or a manual browser session.
 
 ### Physical ESP32 / hardware work (user-side)
-- Copy `firmware/neurosense_secrets.example.py` to the ESP32 as the private `neurosense_secrets.py`, fill Wi-Fi credentials and the one-time paired-device token locally, then flash the latest `firmware/esp32_firmware.py`. Do not commit or share the private file.
+- Flash the latest `firmware/esp32_firmware.py` to the ESP32 and create the untracked `neurosense_secrets.py` from the example with the local Wi-Fi credentials and the one-time token generated by dashboard pairing.
 - Install the matching Render CA bundle on the device and verify clock synchronization plus certificate-checked HTTPS on the actual MicroPython build.
 - Bench-test MAX30102 placement, PPG signal quality and repeatability; integrate and verify the temperature sensor only after its exact model/pinout is confirmed.
 - Wire the MPU6050 to the shared I2C bus (SDA GPIO21, SCL GPIO22, common GND and a module-compatible supply), flash the latest firmware, confirm the detected address and WHO_AM_I check, then verify six-axis readings. Motion values are telemetry only and are not part of stress prediction.
 - Verify the 5 V vibration motor through the correct MOSFET/driver and power path. Never connect the motor directly to an ESP32 GPIO. Confirm motor-off behaviour at reset, loss of Wi-Fi and device shutdown.
-- GSR is a required primary sensor. Firmware supports a private `GSR_SENSOR_ENABLED = True` switch and median-of-five raw ADC sampling, but the switch must remain false until the exact module/electrode wiring, ADC-safe output voltage and calibration are verified. Raw counts are not microsiemens and are excluded from stress inference. Follow `docs/SENSOR_INTEGRATION_ACCEPTANCE.md`.
+- GSR is a required primary sensor and firmware supports GPIO34 acquisition behind a private safety-gated flag. Physical module/electrode wiring, ADC voltage range, polarity and calibration remain unverified. Do not report raw ADC counts as calibrated conductance.
 
 ### Owner-account and manual acceptance (user-side)
 - Verify Google Sign-In with the intended Firebase Web App and Admin service account; confirm private readings/history persist only under the signed-in user's UID.
 - Verify Telegram delivery only with a real bot token and an explicitly opted-in test contact. Do not treat the feature as an emergency-response service.
-- Run the browser checklist in `docs/FACESCAN_MANUAL_QA.md` for wearable-connected Face Assist, camera permission, 120-second blink tracking, stop controls and local processing.
-- Manually exercise the two user-facing modes (Wearable only and combined Wearable + Face), saved monitor history, breathing timer, music queue/playback, and mobile/responsive navigation in a signed-in browser.
+- Run the browser checklist in `docs/FACESCAN_MANUAL_QA.md` for camera permission, 120-second scan, stop controls, unavailable stress state and local processing.
+- Manually exercise Sensors-only and Combined Wearable + Face modes, saved monitor history, breathing timer, music queue/playback, and mobile/responsive navigation in a signed-in browser.
 
 ### Deferred face-only stress estimate
 The dedicated FaceScan stress estimate remains unavailable. Do not enable a user-facing percentage from blink rate, rPPG or the separate AFFEC felt-valence experiment. Model training and validation are deferred; existing feature-preparation code stays local-only and is not an inference pipeline.
