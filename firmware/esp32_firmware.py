@@ -1076,10 +1076,18 @@ def poll_and_process_haptic_commands():
         # Save first. If flash persistence fails, do not pulse because the
         # device could otherwise replay the same command after a reboot.
         try:
+            pending_before = load_pending_haptic_acks()
+            already_processed = str(command_id) in pending_before
             add_pending_haptic_ack(command_id)
         except Exception as error:
             motor.value(0)
             print("Could not persist haptic command ID; skipping pulse:", error)
+            continue
+
+        if already_processed:
+            # The server may be redelivering because its earlier response/ACK
+            # was lost. The journal prevents a second physical pulse.
+            print("Duplicate haptic delivery; retrying ACK without another pulse:", command_id)
             continue
 
         if HAPTIC_ENABLED:
