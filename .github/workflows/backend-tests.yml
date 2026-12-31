@@ -108,7 +108,7 @@ jobs:
 
       - name: Run backend tests
         run: |
-          python -m pytest backend/tests/test_main.py backend/tests/test_face_stress_training.py backend/tests/test_face_stress_prediction.py backend/tests/test_face_stress_packaging.py backend/tests/test_wearable_training_split.py backend/tests/test_wesad_preprocessing.py backend/tests/test_wesad_loso_evaluation.py backend/tests/test_recovery_features.py backend/tests/test_face_valence.py backend/tests/test_face_arousal.py backend/tests/test_frontend_face_scan.py backend/tests/test_firmware_configuration.py backend/tests/test_multimodal_fusion_training.py backend/tests/test_transformer_candidate.py backend/tests/test_ml_artifact_integrity.py -v
+          python -m pytest backend/tests/test_main.py backend/tests/test_face_stress_training.py backend/tests/test_face_stress_prediction.py backend/tests/test_face_stress_packaging.py backend/tests/test_wearable_training_split.py backend/tests/test_wesad_preprocessing.py backend/tests/test_wesad_loso_evaluation.py backend/tests/test_recovery_features.py backend/tests/test_face_valence.py backend/tests/test_face_arousal.py backend/tests/test_frontend_face_scan.py backend/tests/test_firmware_configuration.py backend/tests/test_multimodal_fusion_training.py backend/tests/test_transformer_candidate.py backend/tests/test_ml_artifact_integrity.py backend/tests/test_wesad_groupkfold_evaluator.py -v
 
       - name: Test WESAD candidate with its serialized scikit-learn version
         run: |
