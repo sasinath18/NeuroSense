@@ -77,3 +77,9 @@ test("Day Analytics never substitutes a face score or invents missing sensor dat
  assert.ok(analytics.includes("No saved wearable readings or face scans were found for this date."));
  assert.match(analytics,/NeuroSense analytics are experimental wellness information, not medical diagnoses/);
 });
+
+test("GSR remains a required sensor and missing readings do not claim it is absent from the BOM",()=>{
+ assert.match(html,/GSR reading unavailable; check the required sensor connection\./);
+ assert.doesNotMatch(html,/GSR module not fitted in the current hardware BOM/);
+ assert.match(html,/Raw ADC/);
+});
