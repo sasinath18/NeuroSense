@@ -3459,6 +3459,127 @@ def test_telegram_alert_cooldown_reservation_is_transactional_and_idempotent(mon
     assert fake_firestore.transactions[1].writes == 0
 
 
+def test_telegram_invitation_is_bound_to_one_chat_and_same_chat_retry_is_safe(client, monkeypatch):
+    """One invite cannot silently fan out alerts to multiple Telegram accounts."""
+    configure_test_telegram(monkeypatch)
+    sent = []
+    monkeypatch.setattr(
+        api,
+        "telegram_api_call",
+        lambda method, payload: (sent.append((method, payload)) or {"ok": True, "result": True}),
+    )
+    user_id = "neurosense-telegram-single-use-invite"
+    invite = create_test_telegram_invite(client, user_id, "Parent")
+    token = invite["invite_url"].split("start=", 1)[1]
+
+    first = start_test_telegram_contact(client, token, 440001, "parent")
+    assert first.status_code == 200
+
+    same_chat_retry = start_test_telegram_contact(client, token, 440001, "parent")
+    assert same_chat_retry.status_code == 200
+
+    second_chat = start_test_telegram_contact(client, token, 440002, "otherperson")
+    assert second_chat.status_code == 200
+    assert "already been connected to another Telegram account" in sent[-1][1]["text"]
+
+    listed = client.get(
+        "/api/telegram-contacts",
+        headers={"X-Demo-User": user_id},
+    )
+    assert listed.status_code == 200
+    assert len(listed.json()["contacts"]) == 1
+    assert listed.json()["contacts"][0]["status"] == "connected"
+
+
+def test_firestore_telegram_invite_claim_uses_transaction_and_allows_only_same_chat(monkeypatch):
+    """Firestore reservation binds one invite to a single private chat atomically."""
+    from datetime import datetime, timedelta, timezone
+
+    user_id = "neurosense-telegram-firestore-invite-claim"
+    invite_id = "telegram-invite-claim-test"
+    now = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+
+    class FakeSnapshot:
+        def __init__(self, payload):
+            self.exists = payload is not None
+            self.payload = dict(payload or {})
+
+        def to_dict(self):
+            return dict(self.payload)
+
+    class FakeTransaction:
+        def __init__(self):
+            self.writes = 0
+            self.reads = 0
+
+        def set(self, reference, payload, merge=False):
+            self.writes += 1
+            if merge:
+                reference.payload.update(dict(payload))
+            else:
+                reference.payload = dict(payload)
+
+    class FakeDocument:
+        def __init__(self):
+            self.payload = {
+                "invite_id": invite_id,
+                "user_id": user_id,
+                "expires_at": api.iso(now + timedelta(days=1)),
+                "revoked_at": None,
+            }
+            self.reads = []
+            self.transactions = []
+
+        def get(self, transaction=None):
+            self.reads.append(transaction)
+            if transaction is not None:
+                transaction.reads += 1
+            return FakeSnapshot(self.payload)
+
+    class FakeCollection:
+        def __init__(self, reference):
+            self.reference = reference
+
+        def document(self, document_id):
+            assert document_id == invite_id
+            return self.reference
+
+    class FakeFirestore:
+        def __init__(self):
+            self.reference = FakeDocument()
+
+        def transaction(self):
+            transaction = FakeTransaction()
+            self.reference.transactions.append(transaction)
+            return transaction
+
+    fake = FakeFirestore()
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", fake)
+    monkeypatch.setattr(
+        api,
+        "telegram_user_collection",
+        lambda owner, name: (
+            FakeCollection(fake.reference)
+            if owner == user_id and name == "telegram_emergency_invites"
+            else (_ for _ in ()).throw(AssertionError("Unexpected Firestore path"))
+        ),
+    )
+    monkeypatch.setattr(api.firestore, "transactional", lambda function: function)
+
+    first = api.claim_telegram_invite_for_chat(user_id, invite_id, "440001", now)
+    second = api.claim_telegram_invite_for_chat(user_id, invite_id, "440002", now)
+    retry = api.claim_telegram_invite_for_chat(user_id, invite_id, "440001", now)
+
+    assert first == "claimed"
+    assert second == "already_connected"
+    assert retry == "claimed"
+    assert fake.reference.payload["connected_chat_id"] == "440001"
+    assert fake.reference.payload["accepted_at"] == api.iso(now)
+    assert len(fake.reference.transactions) == 3
+    assert [tx.writes for tx in fake.reference.transactions] == [1, 0, 0]
+    assert all(tx.reads == 1 for tx in fake.reference.transactions)
+
+
 def test_telegram_stop_command_disables_contact(client, monkeypatch):
     configure_test_telegram(monkeypatch)
     monkeypatch.setattr(api, "telegram_api_call", lambda method, payload: {"ok": True, "result": True})
