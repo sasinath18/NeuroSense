@@ -1080,7 +1080,8 @@ def upload_sensor_reading(
         print(response[-700:])
 
     if queue_sensor_upload(payload):
-        return status_code
+        print("Sensor reading stored in the local retry queue:", payload["reading_id"])
+        return 202
     return 507
 
 
