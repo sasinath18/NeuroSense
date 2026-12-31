@@ -454,6 +454,9 @@ def test_firestore_sensor_document_create_is_idempotent_after_lost_response(
         def __init__(self, key):
             self.key = key
 
+        def collection(self, key):
+            return Collection(self.key + "/" + key)
+
         def create(self, payload):
             if self.key in documents:
                 raise RuntimeError("document already exists")
