@@ -171,7 +171,7 @@ def extract_window_features(signals: dict[str, dict[str, Any]], absolute_start: 
     freq, power = welch(bvp, fs=signals["bvp"]["rate"], nperseg=min(len(bvp), 1024))
     for name, low, high in (("0p5_2", 0.5, 2.0), ("2_4", 2.0, 4.0), ("4_8", 4.0, 8.0)):
         mask = (freq >= low) & (freq < high)
-        band_power = float(np.trapz(power[mask], freq[mask])) if mask.sum() >= 2 else 0.0
+        band_power = float(np.trapezoid(power[mask], freq[mask])) if mask.sum() >= 2 else 0.0
         features[f"bvp_psd_power_{name}_hz"] = band_power if np.isfinite(band_power) else 0.0
 
     eda = channel_windows["eda"][:, 0]
