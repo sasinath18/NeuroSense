@@ -1017,6 +1017,7 @@ def _sensor_queue_namespace(tmp_path, **overrides):
 
 def _load_sensor_queue_functions(tree, namespace):
     for helper_name in (
+        "utc_timestamp_iso",
         "new_sensor_reading_id",
         "load_pending_sensor_uploads",
         "save_pending_sensor_uploads",
