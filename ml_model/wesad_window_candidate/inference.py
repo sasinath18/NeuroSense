@@ -60,33 +60,47 @@ def load_artifacts(
 
 
 def _validated_signal(name: str, values: Any) -> np.ndarray:
-    """Flatten a signal and require at least 80% finite samples for its window."""
+    """Validate one exact-length signal window while preserving dropout positions."""
     array = np.asarray(values, dtype=np.float64).reshape(-1)
     expected = WINDOW_SECONDS * EXPECTED_FS[name]
-    required = int(np.ceil(expected * MIN_SAMPLE_COVERAGE))
-    finite = array[np.isfinite(array)]
-    if finite.size < required:
+    if array.size != expected:
         raise ValueError(
-            f"{name} has {finite.size} finite samples; at least {required} are required "
+            f"{name} has {array.size} samples; exactly {expected} are required "
+            f"for a {WINDOW_SECONDS}-second window at {EXPECTED_FS[name]} Hz."
+        )
+    required = int(np.ceil(expected * MIN_SAMPLE_COVERAGE))
+    finite_count = int(np.isfinite(array).sum())
+    if finite_count < required:
+        raise ValueError(
+            f"{name} has {finite_count} finite samples; at least {required} are required "
             f"for a {WINDOW_SECONDS}-second window."
         )
-    return finite
+    # Keep the original timeline. Removing missing samples would join samples
+    # from opposite sides of a dropout and create artificial adjacent deltas.
+    return array
 
 
 def _add_stats(output: dict[str, float], prefix: str, values: np.ndarray) -> None:
-    values = np.asarray(values, dtype=np.float64).reshape(-1)
-    values = values[np.isfinite(values)]
-    if values.size < 5:
+    timeline = np.asarray(values, dtype=np.float64).reshape(-1)
+    finite_mask = np.isfinite(timeline)
+    finite_values = timeline[finite_mask]
+    if finite_values.size < 5:
         raise ValueError(f"Not enough finite samples for {prefix}.")
-    output[prefix + "_mean"] = float(np.mean(values))
-    output[prefix + "_std"] = float(np.std(values))
-    output[prefix + "_min"] = float(np.min(values))
-    output[prefix + "_max"] = float(np.max(values))
-    output[prefix + "_median"] = float(np.median(values))
-    output[prefix + "_q25"] = float(np.percentile(values, 25))
-    output[prefix + "_q75"] = float(np.percentile(values, 75))
-    output[prefix + "_rms"] = float(np.sqrt(np.mean(values ** 2)))
-    output[prefix + "_diff_std"] = float(np.std(np.diff(values)))
+    output[prefix + "_mean"] = float(np.mean(finite_values))
+    output[prefix + "_std"] = float(np.std(finite_values))
+    output[prefix + "_min"] = float(np.min(finite_values))
+    output[prefix + "_max"] = float(np.max(finite_values))
+    output[prefix + "_median"] = float(np.median(finite_values))
+    output[prefix + "_q25"] = float(np.percentile(finite_values, 25))
+    output[prefix + "_q75"] = float(np.percentile(finite_values, 75))
+    output[prefix + "_rms"] = float(np.sqrt(np.mean(finite_values ** 2)))
+    # Only calculate deltas across truly adjacent, finite samples. Never bridge
+    # a dropout by compressing the signal timeline first.
+    adjacent_pairs = finite_mask[:-1] & finite_mask[1:]
+    adjacent_differences = np.diff(timeline)[adjacent_pairs]
+    if adjacent_differences.size == 0:
+        raise ValueError(f"Not enough adjacent finite samples for {prefix} deltas.")
+    output[prefix + "_diff_std"] = float(np.std(adjacent_differences))
 
 
 def extract_window_features(
@@ -110,11 +124,18 @@ def extract_window_features(
     acc = np.asarray(acc_xyz, dtype=np.float64)
     if acc.ndim != 2 or acc.shape[1] != 3:
         raise ValueError("ACC input must have shape (samples, 3).")
-    required_acc = int(np.ceil(WINDOW_SECONDS * EXPECTED_FS["ACC"] * MIN_SAMPLE_COVERAGE))
-    acc = acc[np.isfinite(acc).all(axis=1)]
-    if len(acc) < required_acc:
+    expected_acc = WINDOW_SECONDS * EXPECTED_FS["ACC"]
+    if acc.shape[0] != expected_acc:
         raise ValueError(
-            f"ACC has {len(acc)} fully finite rows; at least {required_acc} are required."
+            f"ACC has {acc.shape[0]} rows; exactly {expected_acc} are required "
+            f"for a {WINDOW_SECONDS}-second window at {EXPECTED_FS['ACC']} Hz."
+        )
+    valid_acc_rows = np.isfinite(acc).all(axis=1)
+    required_acc = int(np.ceil(expected_acc * MIN_SAMPLE_COVERAGE))
+    finite_acc_rows = int(valid_acc_rows.sum())
+    if finite_acc_rows < required_acc:
+        raise ValueError(
+            f"ACC has {finite_acc_rows} fully finite rows; at least {required_acc} are required."
         )
 
     features: dict[str, float] = {}
@@ -122,7 +143,9 @@ def extract_window_features(
         _add_stats(features, name, signals[name])
     for axis_index, axis_name in enumerate(("x", "y", "z")):
         _add_stats(features, f"ACC_{axis_name}", acc[:, axis_index])
-    _add_stats(features, "ACC_magnitude", np.linalg.norm(acc, axis=1))
+    acc_magnitude = np.full(expected_acc, np.nan, dtype=np.float64)
+    acc_magnitude[valid_acc_rows] = np.linalg.norm(acc[valid_acc_rows], axis=1)
+    _add_stats(features, "ACC_magnitude", acc_magnitude)
 
     columns = load_schema(schema_path)
     if list(features) != columns:
