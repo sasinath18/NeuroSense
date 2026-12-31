@@ -64,7 +64,22 @@ This is a different model recipe. Do not present its slightly higher balanced-ac
 
 ACC-only exceeds the all-modality balanced accuracy by about 0.50 percentage points in this strict LOSO run. The earlier C=1.0 / StandardScaler protocol also found ACC-only close to the all-modality model (84.34% vs 85.27%). This raises a serious possibility that movement, task, or protocol differences are predictive of the dataset label. The model is not yet demonstrated to isolate physiological stress. Required follow-up: inspect task/condition timing, run activity-matched or condition-controlled evaluations, and validate on independent participants with self-report labels.
 
-## 5. Stored OOF export integrity warning
+## 5. Critical protocol/time confounding found
+
+A dedicated time-only diagnostic was run with the same participant-grouped 5-fold and strict 15-fold LOSO splits. It used only window_start_sec metadata (not the 63 sensor features):
+
+| Time-only diagnostic | Accuracy | Balanced accuracy | Stress F1 | ROC-AUC |
+|---|---:|---:|---:|---:|
+| 5-fold StratifiedGroupKFold | 99.89% | 99.91% | 99.84% | 1.000 |
+| 15-fold LOSO | 99.66% | 99.74% | 99.52% | 1.000 |
+
+Baseline windows occupy 30–1,770 seconds and stress windows occupy 1,890–4,200 seconds. The time ranges do not overlap. The condition metadata column is also an exact alias of target_stress (baseline=0, stress=1).
+
+This demonstrates severe protocol-order confounding: a classifier can almost perfectly infer the label from where a window occurs in the fixed experiment timeline, without using physiology. The sensor models do not include time or condition as input, but sensor features can still carry phase/activity drift associated with this fixed order. Their 85–86% scores therefore cannot be interpreted as stress-specific physiological discrimination. WESAD remains useful as an implementation/benchmark exercise, but it is not evidence that NeuroSense can identify stress in normal real-world conditions.
+
+Required remedy is new evidence/design, not more hyperparameter tuning on these same windows: repeated/counterbalanced baseline and stress blocks, activity-matched comparisons, multiple sessions and independent participants. The time-only audit is reproducible with ml_model/analyze_wesad_protocol_confound.py.
+
+## 6. Stored OOF export integrity warning
 
 The user Library package contains a historical OOF CSV and subject-performance CSV. The pooled confusion matrix in that export matches the saved five-fold report, but the row-level labels/predictions and subject-level metrics do not reproduce the fold provenance against the feature table. The historical OOF rows have no window timestamp key for safe alignment. The report-consistent OOF predictions have been rebuilt from the feature table, declared model recipe and group splitter. Do not use the old exported subject metrics for per-person conclusions.
 
