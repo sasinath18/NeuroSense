@@ -18,6 +18,12 @@ This matrix separates code/test readiness from evidence requiring licensed data,
 
 **Do not rank these results as one shared benchmark.** Production RF uses another feature contract and one grouped holdout. The WESAD candidate uses 63 features and separate grouped cross-validation designs. Transformer experiments use sequence construction and different outer folds.
 
+### Critical WESAD timeline/condition confounding
+
+A dedicated time-only analysis found that the condition column is an exact alias of the target label. Baseline windows span 30–1,770 seconds; stress windows span 1,890–4,200 seconds; these ranges do not overlap. Using window_start_sec alone gives 99.89% accuracy / 99.91% balanced accuracy in grouped 5-fold CV and 99.66% accuracy / 99.74% balanced accuracy in strict LOSO.
+
+This is a critical dataset-design confound. The sensor-only model excludes timestamp and condition fields, but sensor values may still encode protocol phase/activity. The 85–86% sensor metrics cannot be treated as evidence of stress-specific physiological detection. More tuning on this same table is not justified. A counterbalanced, repeated-condition, activity-matched dataset is required.
+
 ### Report and export integrity
 
 - The 5-fold GroupKFold fold membership, per-fold metrics and aggregate metrics reproduce exactly using the packaged candidate recipe: median imputation, RobustScaler and LogisticRegression(C=0.5, balanced class weights, max_iter=2000), with StratifiedGroupKFold(shuffle=True, random_state=42).
@@ -49,7 +55,7 @@ These deliverables do not establish suitability for real users.
 |---|---|---|
 | Production RF reproduction | Original data/stress_dataset.csv is not in repository or accessible Library | Authorized source CSV, exact participant split manifest, pinned dependencies and fresh artifact/report |
 | NeuroSense wearable-domain validation | WESAD data are not from the current physical device | Safe/calibrated GSR conversion to µS; MAX30102 reference comparison; verified temperature sensor; synchronized 3-axis ACC; training-equivalent 60-second windows |
-| Activity/condition confounding | ACC-only slightly exceeds all-modality balanced accuracy | Activity-matched/condition-controlled evaluation, independent cohorts and participant-level error analysis |
+| Activity/condition confounding | Time-only metadata reaches 99.66% LOSO balanced accuracy; condition exactly aliases target and baseline/stress time ranges do not overlap | Counterbalanced/repeated-condition sessions, activity-matched evaluation, independent cohorts and participant-level error analysis |
 | External wearable validation | WESAD's 15 participants do not represent NeuroSense hardware users | Multiple consented participants, pre-defined self-report labels, independent held-out people, subgroup/error review |
 | Face Scan stress model | No authorized matched video + self-reported stress labels found | Authorized EmpathicSchool video-sharing permissions and matching V.mp4 + Stress_level.csv; MediaPipe features; complete LOSO; browser feature parity |
 | EmoWork face model alternative | Access-controlled data, continuous 1–20 self-report target and call-centre domain | Accepted DUA, authorized feature/label files, LOSO and then independent validation in NeuroSense context |
