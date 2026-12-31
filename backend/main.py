@@ -491,6 +491,17 @@ def initialize_database() -> None:
             device_id, command_status, created_at
         );
 
+        CREATE TABLE IF NOT EXISTS haptic_command_firestore_outbox (
+            command_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_attempt_at TEXT,
+            last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_haptic_command_outbox_retry
+        ON haptic_command_firestore_outbox(last_attempt_at, created_at);
 
         CREATE TABLE IF NOT EXISTS recovery_sessions (
             session_id TEXT PRIMARY KEY,
@@ -2850,6 +2861,140 @@ def stored_or_predicted_stress(user_id: str, reading: dict) -> dict:
 
 
 
+def enqueue_haptic_command_firestore_sync(
+    user_id: str, command_id: str, payload: dict
+) -> None:
+    """Keep the latest haptic command state pending for Firestore synchronization."""
+    normalized = dict(payload)
+    normalized["command_id"] = command_id
+    normalized["user_id"] = user_id
+    with db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO haptic_command_firestore_outbox (
+                command_id, user_id, payload_json, attempts, created_at
+            ) VALUES (?, ?, ?, 0, ?)
+            ON CONFLICT(command_id) DO UPDATE SET
+                user_id = excluded.user_id,
+                payload_json = excluded.payload_json,
+                attempts = 0,
+                created_at = excluded.created_at,
+                last_attempt_at = NULL,
+                last_error = NULL
+            """,
+            (command_id, user_id, json.dumps(normalized), iso()),
+        )
+
+
+def sync_haptic_command_to_firestore(
+    user_id: str, command_id: str, payload: dict
+) -> str:
+    """Write a command snapshot and queue the latest state when cloud sync fails."""
+    status = firestore_write(
+        ("users", user_id, "haptic_commands"),
+        command_id,
+        payload,
+    )
+    if status == "synced":
+        with db_connection() as db:
+            db.execute(
+                "DELETE FROM haptic_command_firestore_outbox WHERE command_id = ? AND user_id = ?",
+                (command_id, user_id),
+            )
+    else:
+        enqueue_haptic_command_firestore_sync(user_id, command_id, payload)
+    return status
+
+
+def retry_haptic_command_firestore_outbox(limit: int = 25) -> int:
+    """Retry bounded haptic command backups using the newest locally known state."""
+    if FIRESTORE_CLIENT is None:
+        return 0
+    safe_limit = max(1, min(100, int(limit)))
+    with db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT command_id, user_id, payload_json
+            FROM haptic_command_firestore_outbox
+            ORDER BY last_attempt_at ASC, created_at ASC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+
+    synced = 0
+    for item in pending:
+        command_id = str(item["command_id"])
+        user_id = str(item["user_id"])
+        original_json = str(item["payload_json"])
+        try:
+            payload = json.loads(original_json)
+            if (
+                not isinstance(payload, dict)
+                or payload.get("command_id") != command_id
+                or payload.get("user_id") != user_id
+            ):
+                raise ValueError("Haptic command outbox identity is invalid.")
+
+            # A command can move from pending -> delivered -> acknowledged while
+            # an older snapshot is waiting. Refresh the state before every retry.
+            with db_connection() as db:
+                current = db.execute(
+                    """
+                    SELECT command_id, user_id, device_id, duration_ms,
+                           command_status, created_at, delivered_at, acknowledged_at
+                    FROM haptic_commands
+                    WHERE command_id = ? AND user_id = ?
+                    """,
+                    (command_id, user_id),
+                ).fetchone()
+            if current is not None:
+                payload.update(dict(current))
+
+            if (
+                not payload.get("device_id")
+                or not 100 <= int(payload.get("duration_ms")) <= 3000
+            ):
+                raise ValueError("Haptic command outbox payload is outside the safe command contract.")
+
+            status = firestore_write(
+                ("users", user_id, "haptic_commands"),
+                command_id,
+                payload,
+            )
+        except Exception as exc:
+            logger.exception("Haptic command Firestore retry failed for %s.", command_id)
+            status = "failed"
+            error_text = str(exc)[:500]
+        else:
+            error_text = status
+
+        with db_connection() as db:
+            if status == "synced":
+                # Compare the exact snapshot so a newer state enqueued concurrently
+                # cannot be deleted by this older retry.
+                db.execute(
+                    """
+                    DELETE FROM haptic_command_firestore_outbox
+                    WHERE command_id = ? AND user_id = ? AND payload_json = ?
+                    """,
+                    (command_id, user_id, original_json),
+                )
+                synced += 1
+            else:
+                db.execute(
+                    """
+                    UPDATE haptic_command_firestore_outbox
+                    SET attempts = attempts + 1,
+                        last_attempt_at = ?,
+                        last_error = ?
+                    WHERE command_id = ? AND user_id = ? AND payload_json = ?
+                    """,
+                    (iso(), error_text, command_id, user_id, original_json),
+                )
+    return synced
+
+
 def maybe_queue_personal_haptic_nudge(
     user_id: str,
     device_id: str,
@@ -3022,7 +3167,7 @@ def maybe_queue_personal_haptic_nudge(
             """,
             (command_id, user_id, device_id, created_at),
         )
-    firestore_write(("users", user_id, "haptic_commands"), command_id, command)
+    sync_haptic_command_to_firestore(user_id, command_id, command)
     return {"queued": True, "command_id": command_id, "duration_ms": 300,
             "reason": "sustained_personal_hr_hrv_deviation"}
 
@@ -3647,6 +3792,13 @@ async def summary_scheduler():
                 logger.info(
                     "Recovered %s pending baseline Firestore backup(s).",
                     baselines_retried,
+                )
+
+            haptic_commands_retried = retry_haptic_command_firestore_outbox()
+            if haptic_commands_retried:
+                logger.info(
+                    "Recovered %s pending haptic-command Firestore backup(s).",
+                    haptic_commands_retried,
                 )
 
             count = create_due_summaries()
@@ -4874,10 +5026,8 @@ def create_haptic_command(
             ),
         )
 
-    cloud_sync = firestore_write(
-        ("users", user_id, "haptic_commands"),
-        command_id,
-        command,
+    cloud_sync = sync_haptic_command_to_firestore(
+        user_id, command_id, command
     )
     return {
         "success": True,
@@ -4912,7 +5062,12 @@ def poll_device_commands(
         ("users", user_id, "haptic_commands"),
         limit=100,
     )
+    expired_rows = []
+    delivered_rows = []
     with db_connection() as db:
+        # Serialize competing device polls so the same pending command is not
+        # returned to two requests at once.
+        db.execute("BEGIN IMMEDIATE")
         for item in cloud_commands:
             if (
                 str(item.get("device_id") or "") != device_id
@@ -4939,14 +5094,22 @@ def poll_device_commands(
             )
 
         expiry_cutoff = iso(utc_now() - timedelta(seconds=60))
+        expired_rows = db.execute(
+            """
+            SELECT command_id, device_id, duration_ms, created_at,
+                   delivered_at, acknowledged_at
+            FROM haptic_commands
+            WHERE device_id = ? AND user_id = ?
+              AND command_status = 'pending' AND created_at < ?
+            """,
+            (device_id, user_id, expiry_cutoff),
+        ).fetchall()
         db.execute(
             """
             UPDATE haptic_commands
             SET command_status = 'expired'
-            WHERE device_id = ?
-            AND user_id = ?
-            AND command_status = 'pending'
-            AND created_at < ?
+            WHERE device_id = ? AND user_id = ?
+              AND command_status = 'pending' AND created_at < ?
             """,
             (device_id, user_id, expiry_cutoff),
         )
@@ -4954,10 +5117,8 @@ def poll_device_commands(
             """
             SELECT command_id, duration_ms, created_at
             FROM haptic_commands
-            WHERE device_id = ?
-            AND user_id = ?
-            AND command_status = 'pending'
-            AND created_at >= ?
+            WHERE device_id = ? AND user_id = ?
+              AND command_status = 'pending' AND created_at >= ?
             ORDER BY created_at ASC
             LIMIT 10
             """,
@@ -4966,30 +5127,47 @@ def poll_device_commands(
 
         delivered_at = iso()
         for row in rows:
-            db.execute(
+            cursor = db.execute(
                 """
                 UPDATE haptic_commands
                 SET command_status = 'delivered', delivered_at = ?
-                WHERE command_id = ?
+                WHERE command_id = ? AND user_id = ?
+                  AND device_id = ? AND command_status = 'pending'
                 """,
-                (delivered_at, row["command_id"]),
+                (delivered_at, row["command_id"], user_id, device_id),
             )
+            if cursor.rowcount == 1:
+                delivered_rows.append(dict(row))
+
+    for row in expired_rows:
+        expired_payload = {
+            "command_id": row["command_id"],
+            "user_id": user_id,
+            "device_id": device_id,
+            "duration_ms": row["duration_ms"],
+            "command_status": "expired",
+            "created_at": row["created_at"],
+            "delivered_at": row["delivered_at"],
+            "acknowledged_at": row["acknowledged_at"],
+        }
+        sync_haptic_command_to_firestore(
+            user_id, row["command_id"], expired_payload
+        )
 
     response_commands = []
-    for row in rows:
-        firestore_write(
-            ("users", user_id, "haptic_commands"),
-            row["command_id"],
-            {
-                "command_id": row["command_id"],
-                "user_id": user_id,
-                "device_id": device_id,
-                "duration_ms": row["duration_ms"],
-                "command_status": "delivered",
-                "created_at": row["created_at"],
-                "delivered_at": delivered_at,
-                "acknowledged_at": None,
-            },
+    for row in delivered_rows:
+        delivered_payload = {
+            "command_id": row["command_id"],
+            "user_id": user_id,
+            "device_id": device_id,
+            "duration_ms": row["duration_ms"],
+            "command_status": "delivered",
+            "created_at": row["created_at"],
+            "delivered_at": delivered_at,
+            "acknowledged_at": None,
+        }
+        sync_haptic_command_to_firestore(
+            user_id, row["command_id"], delivered_payload
         )
         response_commands.append({
             "command_id": row["command_id"],
@@ -5077,10 +5255,8 @@ def acknowledge_device_command(
             (command_id,),
         ).fetchone()
 
-    cloud_sync = firestore_write(
-        ("users", user_id, "haptic_commands"),
-        command_id,
-        dict(command_row),
+    cloud_sync = sync_haptic_command_to_firestore(
+        user_id, command_id, dict(command_row)
     )
     return {
         "success": True,
