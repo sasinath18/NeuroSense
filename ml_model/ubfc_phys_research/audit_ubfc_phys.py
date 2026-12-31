@@ -36,6 +36,25 @@ def questionnaire_is_3x2(path: Path) -> bool:
     return len(rows) == 3 and all(len(row) == 2 for row in rows)
 
 
+def subject_folder(root: Path, number: int) -> Path | None:
+    """Accept flat sN folders and separately extracted sN_zip/sN archives."""
+    for candidate in (root / f"s{number}", root / f"s{number}_zip" / f"s{number}"):
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def find_asset(folder: Path, expected_name: str, pattern: str) -> tuple[Path | None, bool, bool]:
+    """Prefer exact names; accept only one fallback match inside this subject folder."""
+    exact = folder / expected_name
+    if exact.is_file() and exact.stat().st_size:
+        return exact, False, False
+    candidates = [path for path in folder.glob(pattern) if path.is_file() and path.stat().st_size]
+    if len(candidates) == 1:
+        return candidates[0], True, False
+    return None, False, len(candidates) > 1
+
+
 def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
     root = Path(root).expanduser().resolve()
     if not root.is_dir():
@@ -67,8 +86,12 @@ def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
         else:
             missing["info"] += 1; scenarios["unknown"] += 1; ok = False
 
-        questionnaire = folder / f"selfReportedAnx_s{number}.csv"
-        if questionnaire.is_file() and questionnaire.stat().st_size:
+        questionnaire, alias, is_ambiguous = find_asset(
+            folder, f"selfReportedAnx_s{number}.csv", "selfReportedAnx_s*.csv"
+        )
+        aliases["questionnaire"] += int(alias)
+        ambiguous["questionnaire"] += int(is_ambiguous)
+        if questionnaire is not None:
             present["questionnaire"] += 1
             if questionnaire_is_3x2(questionnaire):
                 valid_questionnaires += 1
@@ -78,14 +101,22 @@ def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
             missing["questionnaire"] += 1; ok = False
 
         for task in TASKS:
-            video = folder / f"vid_s{number}_{task}.avi"
-            if video.is_file() and video.stat().st_size:
+            video, alias, is_ambiguous = find_asset(
+                folder, f"vid_s{number}_{task}.avi", f"vid_s*_{task}.avi"
+            )
+            aliases["video"] += int(alias)
+            ambiguous["video"] += int(is_ambiguous)
+            if video is not None:
                 present["video"] += 1
             else:
                 missing["video"] += 1; ok = False
             for kind in ("bvp", "eda"):
-                signal = folder / f"{kind}_s{number}_{task}.csv"
-                count = sample_count(signal) if signal.is_file() and signal.stat().st_size else 0
+                signal, alias, is_ambiguous = find_asset(
+                    folder, f"{kind}_s{number}_{task}.csv", f"{kind}_s*_{task}.csv"
+                )
+                aliases[kind] += int(alias)
+                ambiguous[kind] += int(is_ambiguous)
+                count = sample_count(signal) if signal is not None else 0
                 if count:
                     present[kind] += 1; samples[kind].append(count)
                 else:
@@ -123,6 +154,7 @@ def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
         "present_nonempty_files_by_type": present, "missing_empty_or_malformed_files_by_type": missing,
         "expected_file_total": sum(expected.values()), "present_nonempty_file_total": sum(present.values()),
         "valid_3x2_questionnaire_count": valid_questionnaires, "aggregate_protocol_scenario_counts": scenarios,
+        "unique_filename_fallback_matches_by_type": aliases, "ambiguous_filename_fallbacks_by_type": ambiguous,
         "task_protocol": TASKS, "signal_sample_summaries": summaries,
         "label_semantics": {
             "phase_proxy_only": "T1=rest; T2=speech; T3=arithmetic; task phase is not continuous ground truth",
