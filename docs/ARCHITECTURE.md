@@ -1,6 +1,6 @@
 # NeuroSense — Architecture and Implementation Handover
 
-**Last reviewed:** 2026-11-22  
+**Last reviewed:** 2026-12-31  
 **Repository:** `sasinath18/NeuroSense`  
 **Production service:** `neurosense-app` on Render
 
@@ -8,11 +8,12 @@
 
 NeuroSense is a low-cost student/IT-worker stress-monitoring and recovery **prototype**. It combines an ESP32 sensor device, a browser dashboard, an experimental wearable stress model, camera-local measurements and recovery tools. It is not a medical device and must not be used for diagnosis, screening, treatment or emergency response.
 
-The application has three intended monitoring paths:
+The application has two intended monitoring paths:
 
 1. **Sensors only:** ESP32 readings are collected and analysed at the configured monitoring interval.
-2. **Face only:** a user-triggered camera scan provides local blink and experimental rPPG pulse measurements.
-3. **Combined:** sensor monitoring and the user-triggered face scan can be used in the same session.
+2. **Combined Wearable + Face:** wearable sensors remain the primary stress signal; the user may start Face Scan as an auxiliary camera feature in the same monitoring session.
+
+Face Scan is not a standalone Face-only monitoring mode. Camera-derived blink/rPPG values remain experimental and must not replace wearable measurements or be presented as validated stress estimates.
 
 The current camera path does not produce a validated face-based stress score.
 
@@ -65,7 +66,7 @@ When a socket/hardware `OSError` is handled by the main loop, the firmware check
 
 The wearable model input-coverage response reports how many of its eight configured input features are available. Missing values may be median-imputed; the dashboard must retain the limited-input warning rather than presenting an imputed result as a full sensor measurement.
 
-**Current hardware/firmware contract (updated 2026-12-26):** GSR is a required primary sensor in the user's confirmed NeuroSense design. The current firmware snapshot still has `GSR_SENSOR_ENABLED = False`, does not construct/read the GPIO34 ADC, and sends `gsr_raw: null`; this is an implementation gap, not a decision to exclude GSR from the BOM. Do not report ADC counts as calibrated conductance or enable GSR-derived model inputs until the physical module, electrode wiring, ADC circuit, safe voltage range and calibration procedure are confirmed and independently checked. Restore and validate GSR acquisition as a priority hardware-integration task. The temperature sensor is present in the parts list, but its exact part/interface is not confirmed; `TEMP_SENSOR_ENABLED = False` and uploads `skin_temperature_c: null`. The dashboard labels absent GSR as “Not fitted” and temperature as “Not configured” instead of presenting an empty field as a fresh reading. The backend accepts PPG/IBI uploads with these optional fields null. The MPU6050 now shares the ESP32 I2C bus (SDA GPIO21, SCL GPIO22), auto-detects addresses 0x68/0x69 and verifies WHO_AM_I (0x68) before configuring the sensor. It uploads six axis values (accel_x_g/y_g/z_g, gyro_x_dps/y_dps/z_dps) to SQLite/Firestore and the dashboard. The Monitor page adds separate acceleration and gyroscope history charts, requiring complete aligned X/Y/Z samples per timestamp and excluding incomplete/non-finite rows. It is non-blocking when absent or when an unexpected I2C device is found, and can upload motion telemetry even when a pulse estimate is unavailable. These motion fields are deliberately excluded from the wearable stress model until separately validated. Physical wiring, orientation and measurement checks remain pending. MAX30102 signal quality/HRV, MPU6050 wiring/orientation/real readings, the temperature interface, the 5 V motor/MOSFET/power path and end-to-end operation still require physical validation.
+**Current hardware/firmware contract (updated 2026-12-31):** GSR is a required primary sensor in the confirmed NeuroSense design. The backend-completion branch enables `GSR_SENSOR_ENABLED = True` and configures the ESP32 GPIO34 ADC input; sensor payloads preserve a raw ADC count when acquisition succeeds and allow `gsr_raw: null` when acquisition is unavailable. Enabling the code path does not establish correct wiring, safe voltage range, electrode placement, polarity, calibration or physical sensor operation. Do not label ADC counts as calibrated conductance or enable GSR-derived model inputs until the actual module, circuit and calibration are bench-verified. Temperature remains disabled because its exact part/interface is not confirmed; uploads use `skin_temperature_c: null`. The MPU6050 shares the ESP32 I2C bus (SDA GPIO21, SCL GPIO22), auto-detects addresses 0x68/0x69 and verifies WHO_AM_I (0x68) before configuring the sensor. It uploads six axis values (accel_x_g/y_g/z_g, gyro_x_dps/y_dps/z_dps) to SQLite/Firestore and the dashboard; motion telemetry remains excluded from the wearable stress model until separately validated. Physical GSR/PPG/MPU6050 wiring, placement, orientation, temperature interface, ADC levels, motor/MOSFET/power path and end-to-end operation remain pending bench validation.
 
 ### Camera Face Scan
 
@@ -89,7 +90,7 @@ The dashboard provides guided breathing, recovery history, music selection/queue
 
 The existing wearable stress model is separate from the camera pipeline. Its output is experimental and should be shown with available-input coverage. Uncalibrated GSR and disabled temperature values must not be represented as real measurements.
 
-### Face-only stress model
+### Offline face-stress research pipeline (not a monitoring mode)
 
 The EmpathicSchool trainer uses only MediaPipe Face Landmarker blendshape features and documented self-reported stress labels. It creates fixed 20-second windows, uses participant-held-out Leave-One-Subject-Out (LOSO) evaluation, and writes the model, feature windows and evaluation report locally.
 
@@ -117,9 +118,9 @@ The EmoWork trainer is a separate face-derived feature experiment with a differe
 
 ## 7. Deployment and operations
 
-The application is deployed as a Docker-based Render web service from the repository's `main` branch. The configured health-check path is `/health`; the application also documents `/dashboard` and `/docs`.
+The production Render service is configured from the repository's `main` branch. The 2026-11-22 deployment details below are historical verification, not evidence that the current backend-completion branch is live. The branch changes Render's health-check path to `/readyz`; that change takes effect only after the PR is approved, merged and deployed.
 
-**Operational verification (2026-11-22):**
+**Historical operational verification (2026-11-22; before PR #29):**
 - Render service `neurosense-app` is linked to `main`, uses the root Dockerfile and has `/health` configured.
 - The MPU6050 application/runtime release `ae96449d7092f7005f321bc0b6d9a2a9f44fae1b` is live. The MPU6050 dashboard/history-chart frontend release `548c37be092f6eaf0c56722ca8905418fec3fed5` reached Render `live` (deploy `dep-dc1gffbbc2fs73eaf8sg`). The subsequent `6f5e867d` commit adds chart tests only; it does not change runtime logic.
 - The live service's previous rollout was verified with application startup complete, Uvicorn bound to `0.0.0.0:10000`, and `GET /health 200 OK`.
@@ -129,9 +130,17 @@ The application is deployed as a Docker-based Render web service from the reposi
 
 Automated CI/deployment checks do not replace acceptance on the physical board or signed-in browser. The MPU6050 firmware, API, persistence, dashboard card and monitoring charts are implemented and deployed, but sensor wiring/orientation/real-world readings still need bench validation. Google login/UID persistence, Telegram delivery, browser camera permission and user-facing flows have not been manually confirmed in this run. The ESP32 still needs the latest firmware flashed and private Wi-Fi/device-token/CA settings installed on the board. The temperature sensor remains disabled because its exact model/interface is not confirmed from the available hardware markings.
 
+### Backend completion branch review (2026-12-31)
+
+- Backend reliability changes are being developed on `backend-completion-jan2027` in draft PR #29. The branch is not merged into `main`, so it is not deployed to the live Render service.
+- The branch adds `/livez` and `/readyz`, configures the branch's Render YAML health check to use `/readyz`, bounds summary scheduler polling, restores the required GSR ADC code path, and adds Firestore retry outboxes for sensor readings, high-stress events, recovery sessions, baselines and haptic command state.
+- The retry queues use SQLite. The current Render YAML still configures the free web service with `NEUROSENSE_DB_PATH=/tmp/neurosense.db`. Render's local filesystem is ephemeral; process restart/redeploy can remove SQLite records and pending outbox entries. These retries cover transient Firestore failures while the local SQLite state remains available; they do not provide restart-proof durability.
+- Restart-proof persistence requires an approved durable database or persistent disk. No paid resource or hosting-plan change is included or assumed.
+- CI on the branch must pass before merge. A green CI run does not replace authenticated user-flow testing, Render deployment verification or physical hardware validation.
+
 ## 8. Remaining acceptance checks
 
-The assistant-side software, firmware source, regression tests, security scan, Firebase emulator suite and current Render deployment have been completed and verified as described above. The following items require access to the physical prototype, owner-controlled accounts or a manual browser session.
+The earlier checks in the historical operational record do not establish that PR #29 is deployed or that the current branch is fully accepted. The branch requires review, merge/deployment verification and owner-controlled Firebase/browser validation. The following items require access to the physical prototype, owner-controlled accounts or a manual browser session.
 
 ### Physical ESP32 / hardware work (user-side)
 - Flash the latest `firmware/esp32_firmware.py` to the ESP32 and create the untracked `neurosense_secrets.py` from the example with the local Wi-Fi credentials and the one-time token generated by dashboard pairing.
@@ -139,13 +148,13 @@ The assistant-side software, firmware source, regression tests, security scan, F
 - Bench-test MAX30102 placement, PPG signal quality and repeatability; integrate and verify the temperature sensor only after its exact model/pinout is confirmed.
 - Wire the MPU6050 to the shared I2C bus (SDA GPIO21, SCL GPIO22, common GND and a module-compatible supply), flash the latest firmware, confirm the detected address and WHO_AM_I check, then verify six-axis readings. Motion values are telemetry only and are not part of stress prediction.
 - Verify the 5 V vibration motor through the correct MOSFET/driver and power path. Never connect the motor directly to an ESP32 GPIO. Confirm motor-off behaviour at reset, loss of Wi-Fi and device shutdown.
-- GSR is a required primary sensor, but current firmware acquisition remains disabled pending confirmation of the physical module/electrode wiring, ADC circuit and calibration. Do not report raw ADC counts as calibrated conductance.
+- GSR is a required primary sensor and the backend-completion branch enables its GPIO34 ADC acquisition code. Physical module/electrode wiring, ADC voltage range, polarity and calibration remain unverified. Do not report raw ADC counts as calibrated conductance.
 
 ### Owner-account and manual acceptance (user-side)
 - Verify Google Sign-In with the intended Firebase Web App and Admin service account; confirm private readings/history persist only under the signed-in user's UID.
 - Verify Telegram delivery only with a real bot token and an explicitly opted-in test contact. Do not treat the feature as an emergency-response service.
 - Run the browser checklist in `docs/FACESCAN_MANUAL_QA.md` for camera permission, 120-second scan, stop controls, unavailable stress state and local processing.
-- Manually exercise the three modes, saved monitor history, breathing timer, music queue/playback, and mobile/responsive navigation in a signed-in browser.
+- Manually exercise Sensors-only and Combined Wearable + Face modes, saved monitor history, breathing timer, music queue/playback, and mobile/responsive navigation in a signed-in browser.
 
 ### Deferred face-only stress estimate
 The dedicated FaceScan stress estimate remains unavailable. Do not enable a user-facing percentage from blink rate, rPPG or the separate AFFEC felt-valence experiment. Model training and validation are deferred; existing feature-preparation code stays local-only and is not an inference pipeline.
