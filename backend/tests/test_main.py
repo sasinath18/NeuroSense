@@ -3219,11 +3219,15 @@ def test_haptic_opt_out_persists_cloud_off_before_pending_command_read(
 
     monkeypatch.setattr(api, "firestore_read_collection_checked", failed_read)
 
-    response = client.put(
-        "/api/settings/haptic",
-        json={"haptic_enabled": False},
-        headers={"X-Demo-User": user_id},
-    )
+    api.app.dependency_overrides[api.current_user_id] = lambda: user_id
+    try:
+        response = client.put(
+            "/api/settings/haptic",
+            json={"haptic_enabled": False},
+            headers={"X-Demo-User": user_id},
+        )
+    finally:
+        api.app.dependency_overrides.pop(api.current_user_id, None)
 
     assert response.status_code == 503
     assert operations[0][0] == "write"
@@ -3268,11 +3272,15 @@ def test_haptic_opt_out_returns_503_if_cloud_command_cancellation_fails(
 
     monkeypatch.setattr(api, "firestore_write", flaky_write)
 
-    response = client.put(
-        "/api/settings/haptic",
-        json={"haptic_enabled": False},
-        headers={"X-Demo-User": user_id},
-    )
+    api.app.dependency_overrides[api.current_user_id] = lambda: user_id
+    try:
+        response = client.put(
+            "/api/settings/haptic",
+            json={"haptic_enabled": False},
+            headers={"X-Demo-User": user_id},
+        )
+    finally:
+        api.app.dependency_overrides.pop(api.current_user_id, None)
 
     assert response.status_code == 503
     assert operations[0][0] == ("users", user_id, "settings")
