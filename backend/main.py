@@ -7705,7 +7705,11 @@ def telegram_webhook(
         return {"ok": True}
 
     # Development-only SQLite path when Firebase is not configured.
+    invite_failure_message = None
     with db_connection() as db:
+        # Serialize invite claims so the same token cannot be accepted by
+        # two Telegram chats at the same time in local/development mode.
+        db.execute("BEGIN IMMEDIATE")
         invite = db.execute(
             """
             SELECT invite_id, user_id, contact_name, expires_at
@@ -7715,60 +7719,76 @@ def telegram_webhook(
             (token_digest(argument),),
         ).fetchone()
         if invite is None:
-            send_telegram_message(chat_id, "This NeuroSense invitation is invalid or has been revoked. Ask the NeuroSense user for a new link.")
-            return {"ok": True}
-        if parse_iso(invite["expires_at"]) <= now:
-            send_telegram_message(chat_id, "This NeuroSense invitation has expired. Ask the NeuroSense user to create a new Telegram link.")
-            return {"ok": True}
-        existing = db.execute(
-            "SELECT invite_id, user_id FROM telegram_emergency_contacts WHERE chat_id = ?",
-            (chat_id_text,),
-        ).fetchone()
-        if existing and (
-            existing["invite_id"] != invite["invite_id"]
-            or existing["user_id"] != invite["user_id"]
-        ):
-            send_telegram_message(chat_id, "This Telegram account is already linked to another NeuroSense contact. Ask the owner to remove the previous link first.")
-            return {"ok": True}
-        if existing is None:
-            count = db.execute(
-                "SELECT COUNT(*) AS total FROM telegram_emergency_contacts WHERE user_id = ? AND active = 1",
-                (invite["user_id"],),
-            ).fetchone()["total"]
-            if int(count) >= TELEGRAM_MAX_CONTACTS:
-                send_telegram_message(chat_id, "This NeuroSense account has reached its Telegram contact limit.")
-                return {"ok": True}
-            db.execute(
-                """
-                INSERT INTO telegram_emergency_contacts (
-                    contact_id, invite_id, user_id, chat_id, telegram_user_id,
-                    username, first_name, created_at, last_seen_at, active
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-                """,
-                (
-                    uuid.uuid4().hex, invite["invite_id"], invite["user_id"],
-                    chat_id_text,
-                    str(sender.get("id")) if sender.get("id") is not None else None,
-                    str(sender.get("username") or "")[:64] or None,
-                    str(sender.get("first_name") or "")[:120] or None,
-                    now_text, now_text,
-                ),
-            )
+            invite_failure_message = "This NeuroSense invitation is invalid or has been revoked. Ask the NeuroSense user for a new link."
+        elif parse_iso(invite["expires_at"]) <= now:
+            invite_failure_message = "This NeuroSense invitation has expired. Ask the NeuroSense user to create a new Telegram link."
         else:
-            db.execute(
+            prior_claim = db.execute(
                 """
-                UPDATE telegram_emergency_contacts
-                SET telegram_user_id = ?, username = ?, first_name = ?,
-                    last_seen_at = ?, active = 1
-                WHERE chat_id = ?
+                SELECT chat_id
+                FROM telegram_emergency_contacts
+                WHERE invite_id = ? AND user_id = ?
+                ORDER BY created_at
+                LIMIT 1
                 """,
-                (
-                    str(sender.get("id")) if sender.get("id") is not None else None,
-                    str(sender.get("username") or "")[:64] or None,
-                    str(sender.get("first_name") or "")[:120] or None,
-                    now_text, chat_id_text,
-                ),
-            )
+                (invite["invite_id"], invite["user_id"]),
+            ).fetchone()
+            if prior_claim is not None and str(prior_claim["chat_id"]) != chat_id_text:
+                invite_failure_message = "This invitation has already been connected to another Telegram account. Ask the NeuroSense user for a new invitation."
+
+        if invite_failure_message is None:
+            existing = db.execute(
+                "SELECT invite_id, user_id FROM telegram_emergency_contacts WHERE chat_id = ?",
+                (chat_id_text,),
+            ).fetchone()
+            if existing and (
+                existing["invite_id"] != invite["invite_id"]
+                or existing["user_id"] != invite["user_id"]
+            ):
+                invite_failure_message = "This Telegram account is already linked to another NeuroSense contact. Ask the owner to remove the previous link first."
+            elif existing is None:
+                count = db.execute(
+                    "SELECT COUNT(*) AS total FROM telegram_emergency_contacts WHERE user_id = ? AND active = 1",
+                    (invite["user_id"],),
+                ).fetchone()["total"]
+                if int(count) >= TELEGRAM_MAX_CONTACTS:
+                    invite_failure_message = "This NeuroSense account has reached its Telegram contact limit."
+                else:
+                    db.execute(
+                        """
+                        INSERT INTO telegram_emergency_contacts (
+                            contact_id, invite_id, user_id, chat_id, telegram_user_id,
+                            username, first_name, created_at, last_seen_at, active
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                        """,
+                        (
+                            uuid.uuid4().hex, invite["invite_id"], invite["user_id"],
+                            chat_id_text,
+                            str(sender.get("id")) if sender.get("id") is not None else None,
+                            str(sender.get("username") or "")[:64] or None,
+                            str(sender.get("first_name") or "")[:120] or None,
+                            now_text, now_text,
+                        ),
+                    )
+            else:
+                db.execute(
+                    """
+                    UPDATE telegram_emergency_contacts
+                    SET telegram_user_id = ?, username = ?, first_name = ?,
+                        last_seen_at = ?, active = 1
+                    WHERE chat_id = ?
+                    """,
+                    (
+                        str(sender.get("id")) if sender.get("id") is not None else None,
+                        str(sender.get("username") or "")[:64] or None,
+                        str(sender.get("first_name") or "")[:120] or None,
+                        now_text, chat_id_text,
+                    ),
+                )
+
+    if invite_failure_message:
+        send_telegram_message(chat_id, invite_failure_message)
+        return {"ok": True}
 
     send_telegram_message(
         chat_id,
