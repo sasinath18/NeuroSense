@@ -7758,49 +7758,58 @@ def telegram_webhook(
                 "active": True,
             }
 
-        # Best-effort SQLite mirror for local development and older code paths.
-        try:
-            with db_connection() as db:
-                existing_row = db.execute(
-                    "SELECT contact_id FROM telegram_emergency_contacts WHERE chat_id = ?",
-                    (chat_id_text,),
-                ).fetchone()
-                if existing_row:
-                    db.execute(
-                        """
-                        UPDATE telegram_emergency_contacts
-                        SET invite_id = ?, user_id = ?, telegram_user_id = ?,
-                            username = ?, first_name = ?, last_seen_at = ?, active = 1
-                        WHERE chat_id = ?
-                        """,
-                        (
-                            invite_id, owner_id, contact_data["telegram_user_id"],
-                            contact_data["username"], contact_data["first_name"],
-                            now_text, chat_id_text,
-                        ),
-                    )
-                else:
-                    db.execute(
-                        """
-                        INSERT INTO telegram_emergency_contacts (
-                            contact_id, invite_id, user_id, chat_id, telegram_user_id,
-                            username, first_name, created_at, last_seen_at, active
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-                        """,
-                        (
-                            chat_document_id, invite_id, owner_id, chat_id_text,
-                            contact_data["telegram_user_id"], contact_data["username"],
-                            contact_data["first_name"], contact_data["created_at"], now_text,
-                        ),
-                    )
-        except Exception:
-            logger.exception("Could not update local Telegram contact cache.")
+            # Best-effort SQLite mirror for local development and older code paths.
+            try:
+                with db_connection() as db:
+                    existing_row = db.execute(
+                        "SELECT contact_id FROM telegram_emergency_contacts WHERE chat_id = ?",
+                        (chat_id_text,),
+                    ).fetchone()
+                    if existing_row:
+                        db.execute(
+                            """
+                            UPDATE telegram_emergency_contacts
+                            SET invite_id = ?, user_id = ?, telegram_user_id = ?,
+                                username = ?, first_name = ?, last_seen_at = ?, active = 1
+                            WHERE chat_id = ?
+                            """,
+                            (
+                                invite_id, owner_id, contact_data["telegram_user_id"],
+                                contact_data["username"], contact_data["first_name"],
+                                now_text, chat_id_text,
+                            ),
+                        )
+                    else:
+                        db.execute(
+                            """
+                            INSERT INTO telegram_emergency_contacts (
+                                contact_id, invite_id, user_id, chat_id, telegram_user_id,
+                                username, first_name, created_at, last_seen_at, active
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                            """,
+                            (
+                                chat_document_id, invite_id, owner_id, chat_id_text,
+                                contact_data["telegram_user_id"], contact_data["username"],
+                                contact_data["first_name"], contact_data["created_at"], now_text,
+                            ),
+                        )
+            except Exception:
+                logger.exception("Could not update local Telegram contact cache.")
 
-        send_telegram_message(
-            chat_id,
-            f"Connected to NeuroSense alerts for {invite.get('contact_name', 'your contact')}. You will receive experimental wellness check-in alerts here. Send /stop anytime to disconnect.",
-        )
-        return {"ok": True}
+            send_telegram_message(
+                chat_id,
+                f"Connected to NeuroSense alerts for {invite.get('contact_name', 'your contact')}. You will receive experimental wellness check-in alerts here. Send /stop anytime to disconnect.",
+            )
+            return {"ok": True}
+
+        except HTTPException:
+            raise
+        except Exception:
+            logger.exception("Could not persist Telegram /start connection in Firestore.")
+            raise HTTPException(
+                status_code=503,
+                detail="Telegram contact storage is temporarily unavailable. Telegram will retry this connection.",
+            )
 
     # Development-only SQLite path when Firebase is not configured.
     invite_failure_message = None
