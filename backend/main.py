@@ -3860,6 +3860,55 @@ def store_sensor_reading(
                 enqueue_sensor_firestore_sync(user_id, reading_id, stored)
 
             require_cloud_persistence("Sensor reading", cloud_status)
+            if cloud_status == "synced":
+                with db_connection() as db:
+                    db.execute(
+                        "DELETE FROM sensor_firestore_outbox WHERE reading_id = ? AND user_id = ?",
+                        (reading_id, user_id),
+                    )
+
+            # If the first request committed a high-stress event locally but
+            # lost its HTTP response, retry that event before acknowledging the
+            # duplicate sensor upload. The event ID is deterministic.
+            event_id = "stress-" + reading_id
+            with db_connection() as db:
+                existing_event = db.execute(
+                    """
+                    SELECT event_id, reading_id, stress_probability, occurred_at
+                    FROM high_stress_events
+                    WHERE event_id = ? AND user_id = ?
+                    """,
+                    (event_id, user_id),
+                ).fetchone()
+                event_outbox = db.execute(
+                    """
+                    SELECT payload_json FROM stress_event_firestore_outbox
+                    WHERE event_id = ? AND user_id = ?
+                    """,
+                    (event_id, user_id),
+                ).fetchone()
+            if existing_event is not None:
+                if event_outbox is not None:
+                    event_payload = json.loads(event_outbox["payload_json"])
+                else:
+                    event_payload = {
+                        "event_id": event_id,
+                        "user_id": user_id,
+                        "reading_id": reading_id,
+                        "stress_probability": existing_event["stress_probability"],
+                        "occurred_at": existing_event["occurred_at"],
+                    }
+                event_cloud_status = firestore_write(
+                    ("users", user_id, "high_stress_events"),
+                    event_id,
+                    event_payload,
+                )
+                if event_cloud_status != "synced":
+                    enqueue_stress_event_firestore_sync(
+                        user_id, event_id, event_payload
+                    )
+                require_cloud_persistence("High-stress event", event_cloud_status)
+
             duplicate_prediction = {
                 "status": stored.get("stress_status") or "duplicate_reading",
                 "stress_score": stored.get("stress_score"),
