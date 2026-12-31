@@ -78,6 +78,37 @@ class AuditTests(unittest.TestCase):
             write_csv(path, [[1, 2], [3, 4], [5, 6]])
             self.assertTrue(questionnaire_is_3x2(path))
 
+    def test_nested_archive_layout_and_subject_local_filename_aliases(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "s1_zip" / "s1"
+            folder.mkdir(parents=True)
+            (folder / "info_s1.txt").write_text("scenario: test\\n", encoding="utf-8")
+            write_csv(folder / "selfReportedAnx_s99.csv", [[1, 2], [3, 4], [5, 6]])
+            for task in ("T1", "T2", "T3"):
+                (folder / f"vid_s1_{task}.avi").write_bytes(b"synthetic")
+                write_csv(folder / f"bvp_s1_{task}.csv", [[i] for i in range(4)])
+                write_csv(folder / f"eda_s1_{task}.csv", [[i] for i in range(2)])
+            (folder / "vid_s88_T3.avi").write_bytes(b"synthetic-alias")
+            (folder / "vid_s1_T3.avi").unlink()
+            report = audit_dataset(root, 1)
+            self.assertEqual(report["complete_subjects"], 1)
+            self.assertEqual(report["unique_filename_fallback_matches_by_type"]["video"], 1)
+            self.assertEqual(report["unique_filename_fallback_matches_by_type"]["questionnaire"], 1)
+            self.assertEqual(report["ambiguous_filename_fallbacks_by_type"]["video"], 0)
+
+    def test_ambiguous_filename_fallback_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            make_subject(root, 1, "test")
+            folder = root / "s1"
+            (folder / "vid_s1_T3.avi").unlink()
+            (folder / "vid_s40_T3.avi").write_bytes(b"candidate-a")
+            (folder / "vid_s41_T3.avi").write_bytes(b"candidate-b")
+            report = audit_dataset(root, 1)
+            self.assertEqual(report["complete_subjects"], 0)
+            self.assertEqual(report["ambiguous_filename_fallbacks_by_type"]["video"], 1)
+
     def test_bad_root_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaises(FileNotFoundError):
