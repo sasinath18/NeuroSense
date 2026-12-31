@@ -2841,12 +2841,13 @@ def test_cloud_device_records_restore_after_local_database_reset(client, monkeyp
     assert response.json()["devices"][0]["device_name"] == "Restored ESP32"
 
 
-def test_haptic_queue_is_not_delivered_after_user_disables_preference(client):
-    """Turning haptics OFF after queueing prevents a not-yet-delivered pulse."""
+def test_haptic_queue_is_cancelled_when_user_disables_preference(client):
+    """An OFF/ON toggle must not replay a command queued before opt-out."""
     user_id = "neurosense-haptic-opt-out-user"
     device_id = "neurosense-haptic-opt-out-device"
     paired = pair_test_device(client, user_id, device_id)
     headers = {"X-Demo-User": user_id}
+    token_headers = {"X-Device-Token": paired["device_token"]}
 
     enabled = client.put(
         "/api/settings/haptic",
@@ -2861,6 +2862,7 @@ def test_haptic_queue_is_not_delivered_after_user_disables_preference(client):
         headers=headers,
     )
     assert queued.status_code == 201
+    command_id = queued.json()["command_id"]
 
     disabled = client.put(
         "/api/settings/haptic",
@@ -2868,10 +2870,96 @@ def test_haptic_queue_is_not_delivered_after_user_disables_preference(client):
         headers=headers,
     )
     assert disabled.status_code == 200
+    assert disabled.json()["cancelled_commands"] == 1
 
+    state = client.get(
+        "/api/haptic/commands/" + command_id,
+        headers=headers,
+    )
+    assert state.status_code == 200
+    assert state.json()["status"] == "cancelled"
+
+    # Turning haptics ON again must not resurrect the old cue.
+    reenabled = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers=headers,
+    )
+    assert reenabled.status_code == 200
     polled = client.get(
         "/api/devices/{}/commands".format(device_id),
-        headers={"X-Device-Token": paired["device_token"]},
+        headers=token_headers,
+    )
+    assert polled.status_code == 200
+    assert polled.json()["commands"] == []
+
+
+def test_haptic_opt_out_cancels_cloud_only_commands_after_sqlite_reset(client, monkeypatch):
+    """A cloud-pending cue is cancelled even when its local SQLite row is gone."""
+    user_id = "neurosense-haptic-cloud-opt-out-user"
+    device_id = "neurosense-haptic-cloud-opt-out-device"
+    paired = pair_test_device(client, user_id, device_id)
+    user_headers = {"X-Demo-User": user_id}
+    token_headers = {"X-Device-Token": paired["device_token"]}
+
+    enabled = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers=user_headers,
+    )
+    assert enabled.status_code == 200
+    queued = client.post(
+        "/api/haptic/commands",
+        json={"device_id": device_id, "duration_ms": 600},
+        headers=user_headers,
+    )
+    assert queued.status_code == 201
+    command_id = queued.json()["command_id"]
+
+    cloud_command = {
+        "command_id": command_id,
+        "user_id": user_id,
+        "device_id": device_id,
+        "duration_ms": 600,
+        "command_status": "pending",
+        "created_at": api.iso(),
+        "delivered_at": None,
+        "acknowledged_at": None,
+    }
+    with api.db_connection() as db:
+        db.execute("DELETE FROM haptic_commands WHERE command_id = ?", (command_id,))
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(
+        api,
+        "firestore_read_collection",
+        lambda path, **kwargs: [dict(cloud_command)]
+        if path == ("users", user_id, "haptic_commands") else [],
+    )
+
+    def successful_write(path, document_id, payload):
+        if path == ("users", user_id, "haptic_commands") and document_id == command_id:
+            cloud_command.update(dict(payload))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    disabled = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": False},
+        headers=user_headers,
+    )
+    assert disabled.status_code == 200
+    assert disabled.json()["cancelled_commands"] == 1
+    assert cloud_command["command_status"] == "cancelled"
+
+    client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers=user_headers,
+    )
+    polled = client.get(
+        "/api/devices/{}/commands".format(device_id),
+        headers=token_headers,
     )
     assert polled.status_code == 200
     assert polled.json()["commands"] == []
