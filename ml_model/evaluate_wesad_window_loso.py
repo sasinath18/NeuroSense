@@ -22,7 +22,7 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import LeaveOneGroupOut
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import RobustScaler, StandardScaler
 from sklearn.svm import LinearSVC
 
 
@@ -51,7 +51,14 @@ def model_candidates() -> dict[str, Pipeline]:
             ("imputer", SimpleImputer(strategy="median")),
             ("model", DummyClassifier(strategy="most_frequent")),
         ]),
+        # Exact packaged WESAD candidate pipeline: primary candidate-matched LOSO result.
         "LogisticRegression": Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scale", RobustScaler()),
+            ("model", LogisticRegression(class_weight="balanced", max_iter=2000, C=0.5, random_state=42)),
+        ]),
+        # Retain the prior C=1.0 / StandardScaler recipe as a separately named reference.
+        "LogisticRegression_C1_StandardScaler_reference": Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
             ("scale", StandardScaler()),
             ("model", LogisticRegression(class_weight="balanced", max_iter=3000, C=1.0, random_state=42)),
@@ -187,7 +194,7 @@ def run_ablation(frame, features, y, groups):
         "EDA_BVP_TEMP": sensor_features["EDA"] + sensor_features["BVP"] + sensor_features["TEMP"],
         "all_modalities": features,
     }
-    estimator = model_candidates()["LogisticRegression"]
+    estimator = model_candidates()["LogisticRegression"]  # candidate-matched RobustScaler / C=0.5 recipe
     results = []
     for name, columns in sets.items():
         summary, _ = evaluate(frame, columns, y, groups, name, estimator)
