@@ -4121,8 +4121,14 @@ def test_readiness_probe_reports_ready_in_development(client):
     assert response.json() == {
         "status": "ready",
         "database": "healthy",
-        "authentication": "development-demo",
-        "durable_persistence": "local-only",
+        "authentication": "development_demo",
+        "web_authentication": "not_configured",
+        "firestore_client": "not_configured",
+        "persistence_mode": "local_sqlite_only",
+        "note": (
+            "Configuration presence only; this probe does not verify remote "
+            "Firestore connectivity or restart-proof local outbox storage."
+        ),
     }
 
 
