@@ -1031,26 +1031,22 @@ def firestore_delete_document(
         return "failed"
 
 
-def firestore_read_collection(
+def firestore_read_collection_checked(
     collection_path: tuple[str, ...],
     limit: int = 100,
     order_by: str | None = None,
-    descending: bool = True
-) -> list[dict]:
-
+    descending: bool = True,
+) -> tuple[list[dict], bool]:
+    """Read a Firestore collection and distinguish an empty result from an outage."""
     if FIRESTORE_CLIENT is None:
-        return []
+        return [], False
 
-    # A collection path alternates collection/document segments and
-    # therefore contains an odd number of segments, e.g.
-    # ("users", user_id, "sensor_readings").
     if not collection_path or len(collection_path) % 2 == 0:
         logger.error("Invalid Firestore collection path: %s", collection_path)
-        return []
+        return [], False
 
     try:
         reference = FIRESTORE_CLIENT.collection(collection_path[0])
-
         for index, segment in enumerate(collection_path[1:], start=1):
             if index % 2 == 1:
                 reference = reference.document(segment)
@@ -1063,27 +1059,36 @@ def firestore_read_collection(
                 if descending
                 else firestore.Query.ASCENDING
             )
-            reference = reference.order_by(
-                order_by,
-                direction=direction
-            )
+            reference = reference.order_by(order_by, direction=direction)
 
         documents = reference.limit(limit).stream()
         results = []
-
         for document in documents:
             data = document.to_dict() or {}
             data.setdefault("document_id", document.id)
             results.append(data)
-
-        return results
-
+        return results, True
     except Exception:
         logger.exception(
             "Firestore collection read failed for %s",
-            collection_path
+            collection_path,
         )
-        return []
+        return [], False
+
+
+def firestore_read_collection(
+    collection_path: tuple[str, ...],
+    limit: int = 100,
+    order_by: str | None = None,
+    descending: bool = True
+) -> list[dict]:
+    results, _read_succeeded = firestore_read_collection_checked(
+        collection_path,
+        limit=limit,
+        order_by=order_by,
+        descending=descending,
+    )
+    return results
 
 
 def firestore_read_collection_between(
@@ -5717,16 +5722,13 @@ def get_settings(
 
 
 def cancel_pending_haptic_commands_for_user(user_id: str) -> int:
-    """Cancel local and cloud-only haptic commands when a user opts out."""
-    cloud_commands = []
-    if FIRESTORE_CLIENT is not None:
-        cloud_commands = firestore_read_collection(
-            ("users", user_id, "haptic_commands"),
-            limit=500,
-            order_by="created_at",
-            descending=True,
-        )
+    """Disable haptics, persist OFF first, then cancel every known pending cloud cue.
 
+    Writing the OFF preference before enumerating/cancelling commands is important:
+    when Firestore is temporarily unreadable, the device still sees the cloud opt-out
+    after a process restart. Re-enabling calls this function again, so stale commands
+    must be fully reconciled before the cloud preference can become ON.
+    """
     payloads_to_sync = {}
     with db_connection() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -5769,6 +5771,45 @@ def cancel_pending_haptic_commands_for_user(user_id: str) -> int:
             row["command_status"] = "cancelled"
             payloads_to_sync[str(row["command_id"])] = row
 
+    # Persist the OFF preference before reading/cancelling commands. If the
+    # later read or any command write fails, the device remains opted out.
+    preferences = get_settings(user_id)
+    preference_payload = {
+        "user_id": user_id,
+        "haptic_enabled": False,
+        "music_mode": preferences.get("music_mode", "manual"),
+        "warning_sound_enabled": preferences.get("warning_sound_enabled", False),
+        "notifications_enabled": preferences.get("notifications_enabled", False),
+        "monitoring_interval_seconds": preferences.get(
+            "monitoring_interval_seconds", DEFAULT_MONITORING_INTERVAL_SECONDS
+        ),
+        "monitoring_interval_value": preferences.get("monitoring_interval_value", 10),
+        "monitoring_interval_unit": preferences.get("monitoring_interval_unit", "minutes"),
+        "updated_at": iso(),
+    }
+    preference_status = sync_firestore_document(
+        user_id,
+        ("users", user_id, "settings"),
+        "preferences",
+        preference_payload,
+    )
+    require_cloud_persistence("Haptic opt-out preference", preference_status)
+
+    cloud_commands, read_succeeded = firestore_read_collection_checked(
+        ("users", user_id, "haptic_commands"),
+        limit=500,
+        order_by="created_at",
+        descending=True,
+    )
+    if not read_succeeded and APP_ENV != "development":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Haptic feedback is OFF, but pending commands could not be checked. "
+                "Keep haptics OFF and retry before enabling them again."
+            ),
+        )
+
     for item in cloud_commands:
         command_id = str(item.get("command_id") or item.get("document_id") or "")
         if (
@@ -5801,7 +5842,13 @@ def cancel_pending_haptic_commands_for_user(user_id: str) -> int:
         payloads_to_sync[command_id] = cloud_payload
 
     for command_id, command in payloads_to_sync.items():
-        sync_haptic_command_to_firestore(user_id, command_id, command)
+        cloud_status = sync_haptic_command_to_firestore(
+            user_id, command_id, command
+        )
+        require_cloud_persistence(
+            "Pending haptic command cancellation",
+            cloud_status,
+        )
 
     return len(payloads_to_sync)
 
