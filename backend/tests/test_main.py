@@ -3458,6 +3458,7 @@ def test_readiness_probe_fails_closed_without_durable_production_storage(
 ):
     monkeypatch.setattr(api, "APP_ENV", "production")
     monkeypatch.setattr(api, "FIREBASE_APP", object())
+    monkeypatch.setattr(api, "firebase_web_configured", lambda: True)
     monkeypatch.setattr(api, "FIRESTORE_CLIENT", None)
 
     response = client.get("/readyz")
@@ -3472,6 +3473,7 @@ def test_readiness_probe_accepts_fully_configured_production_services(
     monkeypatch.setattr(api, "APP_ENV", "production")
     monkeypatch.setattr(api, "FIREBASE_APP", object())
     monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "firebase_web_configured", lambda: True)
 
     response = client.get("/readyz")
 
@@ -3638,3 +3640,21 @@ def test_concurrent_automatic_haptic_checks_queue_only_one_command(client, monke
             (user_id,),
         ).fetchone()["total"]
     assert commands == 1
+
+
+def test_readiness_probe_fails_closed_without_firebase_web_auth_config(
+    client, monkeypatch
+):
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIREBASE_APP", object())
+    monkeypatch.setattr(api, "firebase_web_configured", lambda: False)
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+
+    response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == {
+        "status": "not_ready",
+        "web_authentication": "not_configured",
+    }
+
