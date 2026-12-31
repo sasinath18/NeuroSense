@@ -1029,7 +1029,7 @@ def flush_pending_haptic_acks():
     for command_id in pending:
         ack_path = COMMAND_PATH + "/" + command_id + "/ack"
         try:
-            status_code, _ = http_request("POST", ack_path, {})
+            status_code, response = http_request("POST", ack_path, {})
         except Exception as error:
             print("Haptic acknowledgement retry failed:", error)
             remaining.append(command_id)
@@ -1042,7 +1042,7 @@ def flush_pending_haptic_acks():
             print("Haptic acknowledgement is terminal:", command_id, status_code)
         elif status_code == 200:
             try:
-                body = response.split("\\r\\n\\r\\n", 1)[1]
+                body = response.split("\r\n\r\n", 1)[1]
                 cloud_sync = ujson.loads(body).get("cloud_sync")
             except Exception as error:
                 cloud_sync = None
