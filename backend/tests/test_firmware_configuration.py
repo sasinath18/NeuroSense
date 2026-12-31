@@ -41,10 +41,10 @@ def _load_function(tree: ast.Module, name: str, namespace: dict):
     return namespace[name]
 
 
-def test_unselected_gsr_and_unconfirmed_temperature_are_disabled_by_default():
+def test_primary_gsr_is_enabled_and_unconfirmed_temperature_remains_disabled():
     tree = _firmware_tree()
 
-    assert _module_constant(tree, "GSR_SENSOR_ENABLED") is False
+    assert _module_constant(tree, "GSR_SENSOR_ENABLED") is True
     assert _module_constant(tree, "TEMP_SENSOR_ENABLED") is False
 
 
@@ -66,7 +66,7 @@ def test_gsr_adc_is_only_constructed_inside_the_explicit_enable_gate():
     assert guarded_initializers, "GSR ADC must be initialized only behind its opt-in flag."
 
 
-def test_disabled_gsr_returns_none_without_reading_a_floating_adc():
+def test_gsr_read_returns_none_only_when_adc_is_unavailable():
     tree = _firmware_tree()
 
     class UnexpectedADC:
@@ -82,7 +82,7 @@ def test_disabled_gsr_returns_none_without_reading_a_floating_adc():
     assert read_gsr() is None
 
 
-def test_explicitly_enabled_gsr_reads_the_optional_adc():
+def test_primary_gsr_reads_the_configured_adc():
     tree = _firmware_tree()
 
     class FakeADC:
@@ -98,7 +98,7 @@ def test_explicitly_enabled_gsr_reads_the_optional_adc():
     assert read_gsr() == 1234
 
 
-def test_sensor_upload_keeps_gsr_and_unconfirmed_temperature_null():
+def test_sensor_upload_includes_primary_gsr_and_unconfirmed_temperature_null():
     tree = _firmware_tree()
     captured = {}
 
@@ -117,10 +117,10 @@ def test_sensor_upload_keeps_gsr_and_unconfirmed_temperature_null():
         "ibi_ms": [810.0, 830.0, 820.0],
     }
 
-    assert upload(metrics, None) == 201
+    assert upload(metrics, 1234) == 201
     assert captured["method"] == "POST"
     assert captured["path"] == "/api/devices/test/readings"
-    assert captured["payload"]["gsr_raw"] is None
+    assert captured["payload"]["gsr_raw"] == 1234
     assert captured["payload"]["skin_temperature_c"] is None
     assert captured["payload"]["ibi_ms"] == metrics["ibi_ms"]
 
