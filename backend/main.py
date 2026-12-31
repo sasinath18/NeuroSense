@@ -926,21 +926,20 @@ def firestore_write(
         return "failed"
 
 
-def firestore_read_document(
+def firestore_read_document_checked(
     collection_path: tuple[str, ...],
-    document_id: str
-) -> dict | None:
-
+    document_id: str,
+) -> tuple[dict | None, bool]:
+    """Read one Firestore document and distinguish absence from read failure."""
     if FIRESTORE_CLIENT is None:
-        return None
+        return None, False
 
     if not collection_path or len(collection_path) % 2 == 0:
         logger.error("Invalid Firestore collection path: %s", collection_path)
-        return None
+        return None, False
 
     try:
         reference = FIRESTORE_CLIENT.collection(collection_path[0])
-
         for index, segment in enumerate(collection_path[1:], start=1):
             if index % 2 == 1:
                 reference = reference.document(segment)
@@ -948,19 +947,28 @@ def firestore_read_document(
                 reference = reference.collection(segment)
 
         snapshot = reference.document(document_id).get()
-
         if not snapshot.exists:
-            return None
-
-        return snapshot.to_dict() or {}
-
+            return None, True
+        return snapshot.to_dict() or {}, True
     except Exception:
         logger.exception(
             "Firestore document read failed for %s/%s",
             collection_path,
-            document_id
+            document_id,
         )
-        return None
+        return None, False
+
+
+def firestore_read_document(
+    collection_path: tuple[str, ...],
+    document_id: str,
+) -> dict | None:
+    """Read a document; use the checked helper when absence must be distinguished from outage."""
+    document, _read_succeeded = firestore_read_document_checked(
+        collection_path,
+        document_id,
+    )
+    return document
 
 
 def firestore_delete_document(
@@ -4359,18 +4367,35 @@ def pair_device(
         )
 
     # Firestore's root ownership record prevents another account from
-    # claiming the same device after an ephemeral SQLite reset.
-    cloud_existing = firestore_read_document(("devices",), payload.device_id)
-    if (
-        existing is None
-        and cloud_existing
-        and cloud_existing.get("active", False)
-        and str(cloud_existing.get("user_id") or "") != user_id
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail="This device is already paired to another account."
-        )
+    # claiming the same device after an ephemeral SQLite reset. A failed
+    # ownership lookup is not the same as a missing document: fail closed.
+    if existing is None:
+        cloud_existing = None
+        if FIRESTORE_CLIENT is not None:
+            cloud_existing, ownership_read_ok = firestore_read_document_checked(
+                ("devices",),
+                payload.device_id,
+            )
+            if not ownership_read_ok:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Device ownership could not be verified. Please retry pairing.",
+                )
+        elif APP_ENV != "development":
+            raise HTTPException(
+                status_code=503,
+                detail="Device ownership storage is not configured. Pairing is unavailable.",
+            )
+
+        if (
+            cloud_existing
+            and cloud_existing.get("active", False)
+            and str(cloud_existing.get("user_id") or "") != user_id
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="This device is already paired to another account."
+            )
 
     record = {
         "device_id": payload.device_id,
