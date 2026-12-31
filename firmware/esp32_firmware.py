@@ -1050,51 +1050,29 @@ def upload_sensor_reading(
         "ibi_ms": metrics.get("ibi_ms")
     }
 
-    pending = load_pending_sensor_uploads()
-    if pending:
-        queued = queue_sensor_upload(payload)
-        if not queued:
-            # Try to make room without dropping an older unacknowledged record.
-            flush_pending_sensor_uploads(limit=3)
-            queued = queue_sensor_upload(payload)
-        if not queued:
-            return 507
+    # Write the sample to flash before making any network request. A power
+    # cut after capture but before/during HTTP therefore leaves a replayable
+    # record; it is removed only after the backend acknowledges HTTP 200/201.
+    queued = queue_sensor_upload(payload)
+    if not queued:
+        # Try to make room without evicting any older unacknowledged reading.
         try:
             flush_pending_sensor_uploads(limit=3)
         except OSError as error:
             print("Sensor queue retry deferred until network recovers:", error)
-        remaining = load_pending_sensor_uploads()
-        if any(item.get("reading_id") == payload["reading_id"] for item in remaining):
-            return 202
-        return 201
-
-    try:
-        status_code, response = http_request(
-            "POST",
-            API_PATH,
-            payload
-        )
-    except Exception as error:
-        print("Sensor upload request failed; saving for retry:", error)
-        if queue_sensor_upload(payload):
-            return 202
+        queued = queue_sensor_upload(payload)
+    if not queued:
         return 507
 
-    if status_code in (200, 201):
-        print("Sensor reading uploaded successfully:", payload["reading_id"])
-        return status_code
+    try:
+        flush_pending_sensor_uploads(limit=3)
+    except OSError as error:
+        print("Sensor upload remains queued until network recovers:", error)
 
-    print("Sensor upload failed. HTTP:", status_code)
-    if status_code == 401:
-        print("Authentication failed. The queued reading will retry after credentials are fixed.")
-    elif status_code in (400, 409, 422):
-        print("Backend rejected this payload; it is retained in the queue for inspection.")
-        print(response[-700:])
-
-    if queue_sensor_upload(payload):
-        print("Sensor reading stored in the local retry queue:", payload["reading_id"])
+    remaining = load_pending_sensor_uploads()
+    if any(item.get("reading_id") == payload["reading_id"] for item in remaining):
         return 202
-    return 507
+    return 201
 
 
 # ============================================================
