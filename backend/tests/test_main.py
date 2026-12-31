@@ -1747,6 +1747,114 @@ def test_haptic_command_is_created_polled_and_acknowledged(client):
     assert polled_after_ack.json()["commands"] == []
 
 
+def test_haptic_ack_rehydrates_pending_command_after_local_database_loss(client, monkeypatch):
+    """A device ACK must retire a cloud-pending command after a server restart."""
+    user_id = "neurosense-haptic-pending-ack-restore-user"
+    device_id = "neurosense-haptic-pending-ack-restore-device"
+    paired = pair_test_device(client, user_id, device_id)
+    client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers={"X-Demo-User": user_id},
+    )
+    created = client.post(
+        "/api/haptic/commands",
+        json={"device_id": device_id, "duration_ms": 500},
+        headers={"X-Demo-User": user_id},
+    )
+    assert created.status_code == 201
+    command_id = created.json()["command_id"]
+
+    # Simulate the cloud snapshot staying at "pending" because the delivered
+    # state write failed just before the ephemeral SQLite database was lost.
+    cloud_command = {
+        "command_id": command_id,
+        "user_id": user_id,
+        "device_id": device_id,
+        "duration_ms": 500,
+        "command_status": "pending",
+        "created_at": api.iso(),
+        "delivered_at": None,
+        "acknowledged_at": None,
+    }
+    with api.db_connection() as db:
+        db.execute("DELETE FROM haptic_commands WHERE command_id = ?", (command_id,))
+
+    monkeypatch.setattr(
+        api,
+        "firestore_read_document",
+        lambda path, document_id: cloud_command
+        if path == ("users", user_id, "haptic_commands") and document_id == command_id
+        else None,
+    )
+
+    def successful_write(path, document_id, payload):
+        if path == ("users", user_id, "haptic_commands") and document_id == command_id:
+            cloud_command.update(dict(payload))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+
+    acknowledged = client.post(
+        f"/api/devices/{device_id}/commands/{command_id}/ack",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert acknowledged.status_code == 200
+    assert acknowledged.json()["status"] == "acknowledged"
+    assert acknowledged.json()["cloud_sync"] == "synced"
+    assert cloud_command["command_status"] == "acknowledged"
+
+    with api.db_connection() as db:
+        stored = db.execute(
+            "SELECT command_status FROM haptic_commands WHERE command_id = ?",
+            (command_id,),
+        ).fetchone()
+    assert stored["command_status"] == "acknowledged"
+
+    # After another local reset, cloud recovery must not redeliver the ACKed cue.
+    with api.db_connection() as db:
+        db.execute("DELETE FROM haptic_commands WHERE command_id = ?", (command_id,))
+    monkeypatch.setattr(
+        api,
+        "firestore_read_collection",
+        lambda path, **kwargs: [dict(cloud_command)]
+        if path == ("users", user_id, "haptic_commands") else [],
+    )
+    polled = client.get(
+        f"/api/devices/{device_id}/commands",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert polled.status_code == 200
+    assert polled.json()["commands"] == []
+
+
+def test_haptic_cloud_recovery_reads_newest_command_history_first(client, monkeypatch):
+    user_id = "neurosense-haptic-newest-first-user"
+    device_id = "neurosense-haptic-newest-first-device"
+    paired = pair_test_device(client, user_id, device_id)
+    client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers={"X-Demo-User": user_id},
+    )
+    captured = {}
+
+    def read_cloud(path, **kwargs):
+        if path == ("users", user_id, "haptic_commands"):
+            captured.update(kwargs)
+        return []
+
+    monkeypatch.setattr(api, "firestore_read_collection", read_cloud)
+    polled = client.get(
+        f"/api/devices/{device_id}/commands",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert polled.status_code == 200
+    assert captured["limit"] == 100
+    assert captured["order_by"] == "created_at"
+    assert captured["descending"] is True
+
+
 def test_haptic_ack_rehydrates_delivered_command_after_local_database_loss(client, monkeypatch):
     user_id = "neurosense-haptic-ack-restore-user"
     device_id = "neurosense-haptic-ack-restore-device"
