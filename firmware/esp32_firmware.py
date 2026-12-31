@@ -76,9 +76,8 @@ MOTOR_PIN = 25
 GSR_SENSOR_ENABLED = False
 try:
     from neurosense_secrets import GSR_SENSOR_ENABLED as _configured_gsr_sensor_enabled
-    if _configured_gsr_sensor_enabled is True:
-        GSR_SENSOR_ENABLED = True
-    elif _configured_gsr_sensor_enabled is not False:
+    GSR_SENSOR_ENABLED = gsr_enabled_from_private_config(_configured_gsr_sensor_enabled)
+    if _configured_gsr_sensor_enabled is not False and not GSR_SENSOR_ENABLED:
         print("Invalid GSR_SENSOR_ENABLED setting; expected True/False. GSR remains disabled.")
 except ImportError:
     pass
@@ -86,6 +85,11 @@ except ImportError:
 # Median of five 12-bit ADC samples reduces short spikes in the raw channel.
 # This remains raw ADC data; it is not calibrated EDA in microsiemens.
 GSR_SAMPLES_PER_READING = 5
+
+def gsr_enabled_from_private_config(value):
+    """Enable GSR only for an actual Python boolean True in the private config."""
+    return value is True
+
 
 # Temperature sensor is required by the project design, but its exact model
 # and interface are not confirmed. Keep acquisition disabled until identified.
