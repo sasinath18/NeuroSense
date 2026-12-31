@@ -1713,6 +1713,72 @@ def test_haptic_command_is_created_polled_and_acknowledged(client):
     assert acknowledged.status_code == 200
     assert acknowledged.json()["success"] is True
     assert acknowledged.json()["status"] == "acknowledged"
+    assert acknowledged.json()["already_acknowledged"] is False
+
+    retried_acknowledgement = client.post(
+        f"/api/devices/{device_id}/commands/{command['command_id']}/ack",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert retried_acknowledgement.status_code == 200
+    assert retried_acknowledgement.json()["already_acknowledged"] is True
+
+
+def test_haptic_ack_rehydrates_delivered_command_after_local_database_loss(client, monkeypatch):
+    user_id = "neurosense-haptic-ack-restore-user"
+    device_id = "neurosense-haptic-ack-restore-device"
+    paired = pair_test_device(client, user_id, device_id)
+    client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers={"X-Demo-User": user_id},
+    )
+    created = client.post(
+        "/api/haptic/commands",
+        json={"device_id": device_id, "duration_ms": 500},
+        headers={"X-Demo-User": user_id},
+    )
+    assert created.status_code == 201
+    command_id = created.json()["command_id"]
+
+    polled = client.get(
+        f"/api/devices/{device_id}/commands",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert polled.status_code == 200
+    assert any(item["command_id"] == command_id for item in polled.json()["commands"])
+
+    cloud_document = {
+        "command_id": command_id,
+        "user_id": user_id,
+        "device_id": device_id,
+        "duration_ms": 500,
+        "command_status": "delivered",
+        "created_at": api.iso(),
+        "delivered_at": api.iso(),
+        "acknowledged_at": None,
+    }
+    with api.db_connection() as db:
+        db.execute("DELETE FROM haptic_commands WHERE command_id = ?", (command_id,))
+
+    monkeypatch.setattr(
+        api, "firestore_read_document",
+        lambda path, document_id: cloud_document
+        if path == ("users", user_id, "haptic_commands") and document_id == command_id
+        else None,
+    )
+    acknowledged = client.post(
+        f"/api/devices/{device_id}/commands/{command_id}/ack",
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+    assert acknowledged.status_code == 200
+    assert acknowledged.json()["status"] == "acknowledged"
+
+    with api.db_connection() as db:
+        stored = db.execute(
+            "SELECT command_status FROM haptic_commands WHERE command_id = ?",
+            (command_id,),
+        ).fetchone()
+    assert stored["command_status"] == "acknowledged"
 
 
 def test_haptic_command_is_rejected_when_preference_is_off(client):
