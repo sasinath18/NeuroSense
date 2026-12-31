@@ -68,10 +68,10 @@ I2C_SCL_PIN = 22
 GSR_PIN = 34
 MOTOR_PIN = 25
 
-# The current hardware BOM does not include a GSR module. Keep its ADC input
-# disabled so an unconnected GPIO34 cannot be reported as a real measurement.
-# Enable only after the module and its ADC calibration are confirmed.
-GSR_SENSOR_ENABLED = False
+# GSR is a required primary sensor in the NeuroSense wearable BOM.
+# GPIO34 is the configured ADC input; verify wiring and calibrate readings
+# against the actual module before hardware validation is signed off.
+GSR_SENSOR_ENABLED = True
 
 # Temperature sensor is present in the parts list, but its exact model and
 # interface have not yet been confirmed. Do not probe or report it yet.
@@ -128,8 +128,8 @@ motor = Pin(
 )
 
 
-# Optional GSR analog input. Avoid configuring a floating ADC pin when the
-# sensor is not part of this hardware build.
+# Primary GSR analog input. A missing/failed sensor can still yield no sample,
+# but the wearable firmware is configured to initialize and read the module.
 gsr_adc = None
 
 if GSR_SENSOR_ENABLED:
@@ -711,7 +711,7 @@ def estimate_pulse(samples):
 # ============================================================
 
 def read_gsr():
-    """Return a GSR sample, or None when the optional sensor is not fitted."""
+    """Return the primary GSR ADC sample, or None if acquisition is unavailable."""
     if not GSR_SENSOR_ENABLED or gsr_adc is None:
         return None
     return int(gsr_adc.read())
