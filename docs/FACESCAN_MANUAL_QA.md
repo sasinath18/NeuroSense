@@ -1,50 +1,48 @@
-# Face Scan Manual QA Checklist
+# Face Assist Manual QA Checklist
 
-Use this checklist to verify the camera-only Face Scan in a supported desktop browser before the college prototype demonstration.
+Use this checklist to verify the auxiliary blink-tracking feature in the combined Wearable + Face experience.
 
 ## Preconditions
 
-- Open the deployed NeuroSense dashboard over HTTPS: https://neurosense-app.onrender.com/dashboard
-- Sign in with the test account used for the prototype.
-- Allow camera access when prompted.
-- Use a well-lit room, face the light source and keep the camera near eye level.
-- No ESP32 or wearable sensor needs to be connected for this camera-only test.
+- Open the NeuroSense dashboard over HTTPS: https://neurosense-app.onrender.com/dashboard
+- Sign in with the intended test account.
+- Pair and connect the ESP32 wearable; the wearable must be shown as connected.
+- Use a supported desktop browser in a well-lit room.
+- Allow camera access only after selecting the camera on/off switch.
+- Face Assist is not a standalone monitoring mode and must not be tested without the wearable.
 
-## Camera and preview
+## Wearable and camera gating
 
-- [ ] Open **Face Scan** from the dashboard navigation.
-- [ ] Select **Start Camera** and confirm the browser camera permission prompt.
-- [ ] Confirm the live preview appears and the page reports face landmarks detected.
-- [ ] Move slightly out of frame and return; confirm face tracking resumes when the face is visible.
-- [ ] Deny camera permission in a separate check and confirm the page reports that camera access is unavailable rather than pretending a scan started.
+- [ ] Open the main dashboard and confirm the wearable status is visible.
+- [ ] With the wearable disconnected, attempt to start Face Assist and confirm the UI explains that a connected wearable is required.
+- [ ] Connect the wearable and confirm Face Assist becomes available.
+- [ ] Confirm there is one accessible camera on/off switch and its initial state is OFF.
+- [ ] Turn the camera ON and confirm the browser permission prompt appears when required.
+- [ ] Confirm the live preview and face-landmark tracking status behave correctly.
+- [ ] Turn the camera OFF and confirm the preview stops and the switch reports OFF.
 
-## 120-second local scan
+## 120-second blink tracking
 
-- [ ] With the face visible, select **Start 120-second Face Scan**.
-- [ ] Keep both eyes visible and look naturally toward the camera during the initial eye calibration.
-- [ ] Allow the scan to reach **120 / 120 sec**.
-- [ ] Confirm blink count and blink rate are populated when enough valid eye-tracking time was captured.
-- [ ] Confirm eye-tracking quality reports the proportion of valid tracked time; it should show a lower quality/coverage state if tracking is interrupted.
-- [ ] Confirm the camera pulse estimate is shown only when the rPPG signal passes its quality checks. It is an experimental camera estimate, not a medical heart-rate measurement.
-- [ ] Confirm the result grid does **not** show separate Left eye EAR or Right eye EAR cards.
-- [ ] Confirm bilateral eye tracking remains active internally and the blink count changes when natural blinks are detected.
+- [ ] With the wearable connected and camera ON, start Face Assist.
+- [ ] Confirm the same control changes to the Stop Face Assist action.
+- [ ] Keep both eyes visible during the initial eye-open calibration.
+- [ ] Allow the scan to reach 120 seconds.
+- [ ] Confirm the bilateral blink count and blink rate update when valid eye tracking is available.
+- [ ] Move out of frame and return; confirm tracking resumes without fabricating additional blinks.
+- [ ] Stop early and confirm the timer stops, the camera turns OFF and the completed summary is handled safely.
+- [ ] Complete a full scan and confirm the authenticated blink-summary API saves the derived summary to the signed-in account.
 
-## Stress-result and research-model guardrails
+## Stress-score and privacy guardrails
 
-- [ ] Confirm the result grid shows **Face stress estimate — Not available** while the dedicated face-stress model is not trained and validated.
-- [ ] Confirm the page explains that blink rate and pulse alone are not used as a stress score.
-- [ ] Confirm the optional AFFEC experiment is labelled **felt valence, not stress** and remains disabled while its validation gates are incomplete.
-- [ ] Do not treat the wearable stress score, AFFEC felt-valence output or camera pulse estimate as a face-only stress result.
-
-## Stop and privacy behaviour
-
-- [ ] Select **Stop Analysis** and confirm the 120-second measurement stops.
-- [ ] Select **Stop Camera** and confirm the camera indicator turns OFF and the preview stops.
-- [ ] Repeat a short preview check after granting camera permission again.
-- [ ] The ordinary 120-second blink/rPPG scan is browser-local; it does not upload its raw camera frames. The separate AFFEC clip-upload experiment is a different path and must remain disabled until its validation gates are satisfied.
+- [ ] Confirm wearable stress remains the primary stress estimate.
+- [ ] Confirm Face Assist displays blink information only; it must not display a face-only stress percentage, face pulse estimate, rPPG result, felt-valence result or felt-arousal result.
+- [ ] Confirm blink rate is not fed into wearable stress-model inference.
+- [ ] Confirm raw camera frames are not uploaded as part of the ordinary Face Assist flow.
+- [ ] Confirm that camera permission denial is handled as an unavailable camera state rather than a successful scan.
+- [ ] Do not enable gated research face models or infer stress from blink rate alone.
 
 ## Record the result
 
-Record the browser/version, date, lighting conditions, whether camera permission was granted, scan completion, eye-tracking quality, whether blink detection appeared responsive, and any visible error message. Do not record or upload a participant's raw video as part of this QA report.
+Record browser/version, date, wearable connection state, camera permission outcome, scan completion, blink count/rate behaviour, and visible errors. Do not record or upload participant raw video as part of this QA report.
 
-A passing manual QA check confirms that the prototype UI and local measurement flow behave as expected on that test machine. It does **not** validate face-based stress inference or clinical accuracy.
+A passing manual QA check validates only the tested local blink-tracking interaction. It does not validate face-based stress inference, clinical accuracy or wearable sensor accuracy.

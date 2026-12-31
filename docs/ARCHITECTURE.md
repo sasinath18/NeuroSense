@@ -1,6 +1,6 @@
 # NeuroSense — Architecture and Implementation Handover
 
-**Last reviewed:** 2026-11-22  
+**Last reviewed:** 2026-12-31  
 **Repository:** `sasinath18/NeuroSense`  
 **Production service:** `neurosense-app` on Render
 
@@ -8,11 +8,12 @@
 
 NeuroSense is a low-cost student/IT-worker stress-monitoring and recovery **prototype**. It combines an ESP32 sensor device, a browser dashboard, an experimental wearable stress model, camera-local measurements and recovery tools. It is not a medical device and must not be used for diagnosis, screening, treatment or emergency response.
 
-The application has three intended monitoring paths:
+The application has two user-facing monitoring modes:
 
-1. **Sensors only:** ESP32 readings are collected and analysed at the configured monitoring interval.
-2. **Face only:** a user-triggered camera scan provides local blink and experimental rPPG pulse measurements.
-3. **Combined:** sensor monitoring and the user-triggered face scan can be used in the same session.
+1. **Wearable only:** ESP32 readings are collected and analysed at the configured monitoring interval.
+2. **Combined Wearable + Face:** wearable signals remain the primary stress input; Face Assist is an auxiliary, user-triggered blink tracker available only while the wearable is connected.
+
+There is no standalone Face-only monitoring mode in the current dashboard. Face Assist does not generate an independent face-based stress score.
 
 The current camera path does not produce a validated face-based stress score.
 
@@ -67,17 +68,14 @@ The wearable model input-coverage response reports how many of its eight configu
 
 **Current hardware/firmware contract (updated 2026-12-26):** GSR is a required primary sensor in the user's confirmed NeuroSense design. The current firmware snapshot still has `GSR_SENSOR_ENABLED = False`, does not construct/read the GPIO34 ADC, and sends `gsr_raw: null`; this is an implementation gap, not a decision to exclude GSR from the BOM. Do not report ADC counts as calibrated conductance or enable GSR-derived model inputs until the physical module, electrode wiring, ADC circuit, safe voltage range and calibration procedure are confirmed and independently checked. Restore and validate GSR acquisition as a priority hardware-integration task. The temperature sensor is present in the parts list, but its exact part/interface is not confirmed; `TEMP_SENSOR_ENABLED = False` and uploads `skin_temperature_c: null`. The dashboard labels absent GSR as “Not fitted” and temperature as “Not configured” instead of presenting an empty field as a fresh reading. The backend accepts PPG/IBI uploads with these optional fields null. The MPU6050 now shares the ESP32 I2C bus (SDA GPIO21, SCL GPIO22), auto-detects addresses 0x68/0x69 and verifies WHO_AM_I (0x68) before configuring the sensor. It uploads six axis values (accel_x_g/y_g/z_g, gyro_x_dps/y_dps/z_dps) to SQLite/Firestore and the dashboard. The Monitor page adds separate acceleration and gyroscope history charts, requiring complete aligned X/Y/Z samples per timestamp and excluding incomplete/non-finite rows. It is non-blocking when absent or when an unexpected I2C device is found, and can upload motion telemetry even when a pulse estimate is unavailable. These motion fields are deliberately excluded from the wearable stress model until separately validated. Physical wiring, orientation and measurement checks remain pending. MAX30102 signal quality/HRV, MPU6050 wiring/orientation/real readings, the temperature interface, the 5 V motor/MOSFET/power path and end-to-end operation still require physical validation.
 
-### Camera Face Scan
+### Face Assist (combined mode only)
 
-- The camera is requested only after the user starts it.
-- The 120-second blink/rPPG scan processes face landmarks and facial colour samples locally in the browser. Raw frames from this scan are not uploaded.
-- The scan also prepares a separate local-only face-stress feature stream from MediaPipe blendshapes: 5 samples/second, 20-second windows, 5-second step, and per-feature mean/std with at least 60% sample coverage. The feature-window schema is aligned with the offline EmpathicSchool trainer.
-- These blendshape samples/windows remain in browser memory; they are not posted to the backend, saved to account history, or used for inference. Manual scan stop clears the in-progress derived data. This is feature-extractor preparation only, not a stress estimate.
-- Blink summaries are derived metrics. They can be saved to the authenticated user's history; blink rate is kept separate from wearable stress predictions.
-- The rPPG pulse value is an experimental camera estimate, not a medical heart-rate measurement.
-- The API's `/api/face-scan/status` response explicitly reports `stress_inference: false`.
-
-The separate AFFEC path targets **felt valence**, not stress. It uses a short, explicitly initiated clip-upload experiment and is gated by the experiment opt-in, feature-parity verification, new-user validation, a loaded model and OpenFace availability. These gates default to off. Do not enable it as a FaceScan stress feature.
+- Face Assist is available only within the combined Wearable + Face experience and requires an active connected ESP32 wearable. It cannot be used as a standalone face-only stress monitor.
+- The camera starts only after an explicit user action through the camera on/off switch.
+- The 120-second Face Assist scan uses MediaPipe Face Landmarker eye landmarks to count bilateral blinks locally in the browser. It does not run rPPG pulse extraction, face-stress prediction or AFFEC inference in the current dashboard flow.
+- Raw camera frames and derived face frames are not uploaded. A completed blink summary may be saved through the authenticated `/api/face/blink-summary` endpoint under the signed-in user's UID.
+- Blink count/rate are auxiliary observations only. They are not used as a wearable stress feature or as a standalone stress estimate.
+- The backend retains separate gated research endpoints for face stress, felt valence and felt arousal. Their presence does not mean those outputs are active in Face Assist or validated for the current user-facing experience.
 
 ### Recovery and alerts
 
@@ -145,7 +143,7 @@ The assistant-side software, firmware source, regression tests, security scan, F
 - Verify Google Sign-In with the intended Firebase Web App and Admin service account; confirm private readings/history persist only under the signed-in user's UID.
 - Verify Telegram delivery only with a real bot token and an explicitly opted-in test contact. Do not treat the feature as an emergency-response service.
 - Run the browser checklist in `docs/FACESCAN_MANUAL_QA.md` for camera permission, 120-second scan, stop controls, unavailable stress state and local processing.
-- Manually exercise the three modes, saved monitor history, breathing timer, music queue/playback, and mobile/responsive navigation in a signed-in browser.
+- Manually exercise the two user-facing modes (Wearable only and combined Wearable + Face), saved monitor history, breathing timer, music queue/playback, and mobile/responsive navigation in a signed-in browser.
 
 ### Deferred face-only stress estimate
 The dedicated FaceScan stress estimate remains unavailable. Do not enable a user-facing percentage from blink rate, rPPG or the separate AFFEC felt-valence experiment. Model training and validation are deferred; existing feature-preparation code stays local-only and is not an inference pipeline.
