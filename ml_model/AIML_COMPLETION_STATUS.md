@@ -1,7 +1,8 @@
 # NeuroSense AIML completion status
 
-**Working branch:** `aiml-completion-dec31-2026`  
-**Base branch:** `main` (unchanged by this research work)
+**Working branch:** `ml-engineering-completion-jan2027`  
+**Base branch:** `backend-completion-jan2027`  
+**Production branch:** `main` remains unchanged by this ML work
 
 This record separates completed software/research work from tasks that need real participant data or physical hardware. Synthetic fixtures are used only for code-contract tests; they are never reported as model accuracy.
 
@@ -22,12 +23,12 @@ This record separates completed software/research work from tasks that need real
 
 ### Still blocked on actual hardware
 - Validate MAX30102 BVP/IBI/HRV against a reference and establish raw signal parity with WESAD BVP.
-- Enable the required GSR sensor only after verifying the exact module, electrode wiring, ADC input circuit and safe electrical range; calibrate ADC readings to conductance (µS).
+- The current ESP32 firmware enables GSR acquisition at GPIO34, but it reports raw 12-bit ADC counts only. Verify the exact module, electrode wiring, ADC input circuit and safe electrical range; calibrate readings to conductance (µS) before any WESAD-domain use.
 - Confirm the exact temperature sensor and integrate a calibrated temperature stream.
 - Capture synchronized EDA/BVP/TEMP/3-axis ACC windows at the required WESAD sampling rates, filter and preprocess them with training parity.
 - Run an external participant-held-out test on NeuroSense hardware data and inspect participant-level error/calibration before considering a production switch.
 
-The current firmware does not supply this 60-second raw-signal contract. Therefore the WESAD candidate remains research-only. The existing 8-feature Random Forest remains the live backend model; its original training CSV is not in the repository and the previous test-split score is not a hardware validation.
+The current firmware does not supply this 60-second raw-signal contract. Therefore the WESAD candidate remains research-only. GSR acquisition is enabled in this branch but remains uncalibrated; temperature is not yet a validated stream, MAX30102 output is not a WESAD-equivalent BVP waveform, and MPU6050 telemetry is not a synchronized 32 Hz ACC window. The existing 8-feature Random Forest remains the production backend model. Its original training CSV is absent from the repository, so its saved one-split report cannot be freshly reproduced from a clean checkout and is not a hardware validation.
 
 ### Transformer sequence experiment (research-only)
 - Added `ml_model/transformer_candidate/` with a compact one-layer Transformer Encoder, contiguous sequence builder, participant-held-out LOSO trainer, and fail-closed offline inference helper.
@@ -53,7 +54,7 @@ The current firmware does not supply this 60-second raw-signal contract. Therefo
 - This additional attempt did **not** demonstrate increased performance. The earlier 15-fold nested experiment (84.89% balanced accuracy) uses different outer folds; do not claim a direct score delta between protocols. Logistic Regression remains the stronger reference in the current 5-fold run.
 - Production Random Forest, FastAPI inference, firmware, dashboard, Render deployment and main branch remain unchanged.
   
-## 2. Face-only stress model
+## 2. Face Scan auxiliary stress model (combined Wearable + Face mode only)
 
 ### Existing software
 - The EmpathicSchool MediaPipe blendshape trainer and participant-held-out LOSO evaluation already exist.
@@ -69,7 +70,7 @@ Required before completion:
 3. Extract MediaPipe blendshape windows using the existing trainer and participant/task label alignment.
 4. Train and evaluate complete subject-held-out LOSO folds; publish per-subject results, class metrics and probability diagnostics.
 5. Package the model, evaluation and validation manifests; verify exact feature-contract parity with browser-generated windows.
-6. Only then enable the face-stress backend service and send derived features (not raw video frames) from the combined Face Scan flow.
+6. Only then enable the face-stress backend service and send derived features (not raw video frames) from the combined Wearable + Face flow. Wearable sensors remain the primary stress signal; Face Scan is auxiliary and must not be exposed as a standalone Face-only stress mode.
 
 No trained face-stress artifact or face-stress accuracy is claimed here.
 
@@ -94,3 +95,14 @@ Required before training:
 
 ## Deployment safety
 This branch does not change `main`, Render configuration, backend production inference, or dashboard behaviour. Do not deploy the WESAD or fusion candidates until their hardware/domain and independent validation gates pass. NeuroSense remains a research/wellness prototype, not a medical diagnostic system.
+
+
+## 4. Model comparison and current engineering close-out
+
+The three wearable numbers in this repository describe different experiments and must not be ranked as though they were a single benchmark:
+
+- **Production 8-feature Random Forest:** the committed report records 1,780 rows, one participant-held-out split (1,422 train / 358 test), 86.87% accuracy and 0.8564 macro F1. The original CSV and exact selected participant split are absent, so this report is historical evidence only; it is not a reproducible LOSO result.
+- **63-feature WESAD Logistic Regression:** the 5-fold GroupKFold result (86.32% balanced accuracy) and strict 15-fold LOSO result (85.27% balanced accuracy) use separate outer folds/protocols. Keep both reports distinct. The strict LOSO report also identifies participant spread and a potentially confounding ACC-only result.
+- **Transformer/deep candidates:** the previously run nested 15-fold and separate 5-fold comparisons both leave Logistic Regression ahead. Do not spend more effort tuning the Transformer on the same small WESAD cohort or describe the architecture-search result as one fixed model's score.
+
+The WESAD candidate inference helper now enforces exact 60-second sample counts and preserves missing-sample positions when computing adjacent-difference features. Contract tests cover wrong-length windows, the 80% finite-sample threshold and dropout-safe differences. See `ml_model/ML_VALIDATION_MATRIX.md` for the full protocol matrix, implementation status and remaining external-data acceptance gates.
