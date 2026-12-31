@@ -34,6 +34,17 @@ python -m ml_model.transformer_candidate.train_nested \
 
 The nested trainer compares a small (16-dimensional, 2-head) and medium (32-dimensional, 4-head) Transformer Encoder. In every outer Leave-One-Subject-Out (LOSO) fold, model configuration and stopping epoch are selected only with an inner participant-held-out validation split. The selected model is refit on all outer-training participants and evaluated once on the untouched participant. StandardScaler is fitted within each training partition. Logistic Regression and Random Forest are evaluated on the same sequences and outer subject splits.
 
+Run the broader deep-learning architecture search (Transformer variants, 1D-CNN, GRU and LSTM):
+
+```bash
+python -m ml_model.transformer_candidate.train_architecture_search \
+  --data /path/to/NeuroSense_WESAD_Stress_Features.csv \
+  --output-dir ./architecture_search_results
+```
+
+This search uses the same nested participant-held-out protocol and chooses the deep architecture only from inner validation data in each outer fold. Its selected-deep-learning OOF score is a fold-wise selection strategy, not a single fixed network.
+
+
 ## Results on the supplied WESAD feature table
 
 There are 793 valid four-window sequences from 15 participants (525 baseline, 268 stress). All metrics below are pooled out-of-fold results at a 0.5 threshold; probabilities are uncalibrated.
