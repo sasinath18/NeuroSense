@@ -67,10 +67,12 @@ def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
     samples = {"bvp": [], "eda": []}
     scenarios = {"test": 0, "ctrl": 0, "unknown": 0}
     complete = discovered = valid_questionnaires = 0
+    aliases = dict.fromkeys(ASSETS, 0)
+    ambiguous = dict.fromkeys(ASSETS, 0)
 
     for number in range(1, expected_subjects + 1):
-        folder = root / f"s{number}"
-        if not folder.is_dir():
+        folder = subject_folder(root, number)
+        if folder is None:
             for kind in ASSETS:
                 missing[kind] += 3 if kind in {"video", "bvp", "eda"} else 1
             scenarios["unknown"] += 1
