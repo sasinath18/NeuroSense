@@ -871,3 +871,18 @@ def test_private_secrets_template_has_placeholders_and_safe_gsr_default():
     assert configured_values["GSR_SENSOR_ENABLED"] is False
     assert "FIREBASE_SERVICE_ACCOUNT" not in source
     assert "TELEGRAM_BOT_TOKEN" not in source
+
+
+def test_gsr_enable_requires_a_real_boolean_true():
+    tree = _firmware_tree()
+    is_enabled = _load_function(
+        tree,
+        "gsr_enabled_from_private_config",
+        {},
+    )
+
+    assert is_enabled(True) is True
+    assert is_enabled(False) is False
+    assert is_enabled("True") is False
+    assert is_enabled("False") is False
+    assert is_enabled(1) is False
