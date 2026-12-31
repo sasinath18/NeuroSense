@@ -1170,6 +1170,15 @@ def test_stress_prediction_api_uses_baseline_and_records_high_stress_event(
         "STRESS_MODEL",
         DeterministicStressModel(),
     )
+    event_writes = []
+
+    def fail_event_cloud_write(path, document_id, payload):
+        if path[-1] == "high_stress_events":
+            event_writes.append((path, document_id, dict(payload)))
+            return "failed"
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", fail_event_cloud_write)
 
     reading = post_wearable_reading(
         client,
@@ -1209,7 +1218,35 @@ def test_stress_prediction_api_uses_baseline_and_records_high_stress_event(
     assert events.status_code == 200
     assert events.json()["total"] == 1
     assert events.json()["events"][0]["stress_probability"] == 0.8
+    assert len(event_writes) == 1
+    event_id = event_writes[0][1]
+    assert event_id == f"stress-{reading.json()['reading']['id']}"
 
+    with api.db_connection() as db:
+        queued = db.execute(
+            "SELECT event_id, user_id, payload_json FROM stress_event_firestore_outbox"
+        ).fetchall()
+    assert len(queued) == 1
+    assert queued[0]["event_id"] == event_id
+    assert queued[0]["user_id"] == user_id
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    successful_writes = []
+
+    def sync_event_cloud_write(path, document_id, payload):
+        successful_writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", sync_event_cloud_write)
+    assert api.retry_stress_event_firestore_outbox() == 1
+    assert successful_writes[0][0] == ("users", user_id, "high_stress_events")
+    assert successful_writes[0][1] == event_id
+
+    with api.db_connection() as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) AS total FROM stress_event_firestore_outbox"
+        ).fetchone()["total"]
+    assert remaining == 0
 
 
 def test_stress_prediction_reports_missing_temperature_as_imputed(monkeypatch):
