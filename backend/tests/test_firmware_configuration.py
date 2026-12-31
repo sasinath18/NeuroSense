@@ -858,8 +858,8 @@ def test_haptic_command_id_is_persisted_before_motor_pulse(tmp_path):
     response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + response_body
     events = []
     acknowledgement = (
-        "HTTP/1.1 200 OK\\r\\n"
-        "Content-Type: application/json\\r\\n\\r\\n"
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: application/json\r\n\r\n"
         + json.dumps({"success": True, "status": "acknowledged", "cloud_sync": "synced"})
     )
 
