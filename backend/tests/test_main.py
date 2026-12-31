@@ -869,6 +869,48 @@ def test_device_reading_accepts_optional_gsr_and_temperature_as_null(client):
     assert reading["skin_temperature_c"] is None
 
 
+def test_paired_device_persists_reported_gsr_and_temperature(client):
+    """The paired-device API must persist sensor channels when real values arrive."""
+    user_id = "neurosense-gsr-temperature-device-user"
+    device_id = "neurosense-gsr-temperature-device"
+    paired = pair_test_device(client, user_id, device_id)
+
+    response = client.post(
+        f"/api/devices/{device_id}/readings",
+        json={
+            "heart_rate_bpm": 76,
+            "hrv_ms": 35,
+            "gsr_raw": 1842,
+            "skin_temperature_c": 33.4,
+            "ibi_ms": [800, 835, 800],
+            "signal_quality": "moderate",
+            "source": "wearable",
+        },
+        headers={"X-Device-Token": paired["device_token"]},
+    )
+
+    assert response.status_code == 201, response.text
+    reading = response.json()["reading"]
+    assert reading["gsr_raw"] == 1842
+    assert reading["skin_temperature_c"] == 33.4
+
+    latest = client.get(
+        "/api/sensors/latest",
+        headers={"X-Demo-User": user_id},
+    )
+    assert latest.status_code == 200
+    assert latest.json()["data"]["gsr_raw"] == 1842
+    assert latest.json()["data"]["skin_temperature_c"] == 33.4
+
+    history = client.get(
+        "/api/sensors/history?limit=10",
+        headers={"X-Demo-User": user_id},
+    )
+    assert history.status_code == 200
+    assert history.json()["readings"][0]["gsr_raw"] == 1842
+    assert history.json()["readings"][0]["skin_temperature_c"] == 33.4
+
+
 def test_device_cannot_be_paired_to_two_different_users(client):
     """API Test 3c: a device already owned by one user cannot be reassigned."""
     device_id = "neurosense-shared-test-device"
