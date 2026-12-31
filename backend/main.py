@@ -365,6 +365,18 @@ def initialize_database() -> None:
         CREATE INDEX IF NOT EXISTS idx_readings_device_time
         ON sensor_readings(device_id, timestamp);
 
+        CREATE TABLE IF NOT EXISTS sensor_firestore_outbox (
+            reading_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_attempt_at TEXT,
+            last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_sensor_firestore_outbox_user
+        ON sensor_firestore_outbox(user_id, created_at);
+
 
 
         CREATE TABLE IF NOT EXISTS reading_feedback (
@@ -2746,6 +2758,79 @@ def maybe_queue_personal_haptic_nudge(
             "reason": "sustained_personal_hr_hrv_deviation"}
 
 
+def enqueue_sensor_firestore_sync(user_id: str, reading_id: str, payload: dict) -> None:
+    """Persist a failed sensor cloud write for bounded, idempotent retry."""
+    with db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO sensor_firestore_outbox (
+                reading_id, user_id, payload_json, attempts, created_at
+            ) VALUES (?, ?, ?, 0, ?)
+            ON CONFLICT(reading_id) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                user_id = excluded.user_id
+            """,
+            (reading_id, user_id, json.dumps(payload), iso()),
+        )
+
+
+def retry_sensor_firestore_outbox(limit: int = 25) -> int:
+    """Retry a bounded batch of pending sensor backups; Firestore set is idempotent."""
+    if FIRESTORE_CLIENT is None:
+        return 0
+    safe_limit = max(1, min(100, int(limit)))
+    with db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT reading_id, user_id, payload_json
+            FROM sensor_firestore_outbox
+            ORDER BY created_at ASC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+
+    synced = 0
+    for item in pending:
+        reading_id = str(item["reading_id"])
+        user_id = str(item["user_id"])
+        try:
+            payload = json.loads(item["payload_json"])
+            if not isinstance(payload, dict) or payload.get("id") != reading_id:
+                raise ValueError("Outbox payload identity is invalid.")
+            status = firestore_write(
+                ("users", user_id, "sensor_readings"),
+                reading_id,
+                payload,
+            )
+        except Exception as exc:
+            logger.exception("Sensor Firestore outbox retry failed for %s.", reading_id)
+            status = "failed"
+            error_text = str(exc)[:500]
+        else:
+            error_text = status
+
+        with db_connection() as db:
+            if status == "synced":
+                db.execute(
+                    "DELETE FROM sensor_firestore_outbox WHERE reading_id = ? AND user_id = ?",
+                    (reading_id, user_id),
+                )
+                synced += 1
+            else:
+                db.execute(
+                    """
+                    UPDATE sensor_firestore_outbox
+                    SET attempts = attempts + 1,
+                        last_attempt_at = ?,
+                        last_error = ?
+                    WHERE reading_id = ? AND user_id = ?
+                    """,
+                    (iso(), error_text, reading_id, user_id),
+                )
+    return synced
+
+
 def store_sensor_reading(
     user_id: str,
     device_id: str,
@@ -2876,6 +2961,8 @@ def store_sensor_reading(
         reading_id,
         stored
     )
+    if cloud_status != "synced":
+        enqueue_sensor_firestore_sync(user_id, reading_id, stored)
 
     haptic_nudge = (
         maybe_queue_personal_haptic_nudge(user_id, device_id, stored)
@@ -3267,6 +3354,10 @@ async def summary_scheduler():
     while True:
 
         try:
+
+            retried = retry_sensor_firestore_outbox()
+            if retried:
+                logger.info("Recovered %s pending sensor Firestore backup(s).", retried)
 
             count = create_due_summaries()
 
