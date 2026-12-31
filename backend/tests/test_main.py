@@ -3858,3 +3858,40 @@ def test_firestore_document_outbox_rejects_cross_user_paths_and_payloads():
             "owner-a", ("devices",), "device-a",
             {"user_id": "owner-b", "device_id": "device-a"},
         )
+
+
+def test_older_firestore_failure_cannot_replace_newer_document_outbox_snapshot(client, monkeypatch):
+    user_id = "generic-outbox-request-order-user"
+    path = ("users", user_id, "settings")
+    document_id = "preferences"
+    older_payload = {"haptic_enabled": True, "updated_at": "older"}
+    newer_payload = {"haptic_enabled": False, "updated_at": "newer"}
+    old_request_at = api.iso(api.utc_now() - api.timedelta(seconds=2))
+    new_request_at = api.iso(api.utc_now())
+
+    monkeypatch.setattr(api, "iso", lambda *_args, **_kwargs: old_request_at)
+
+    def fail_after_newer_request(_path, _document_id, _payload):
+        api.enqueue_firestore_document_sync(
+            user_id, path, document_id, newer_payload,
+            requested_at=new_request_at,
+        )
+        return "failed"
+
+    monkeypatch.setattr(api, "firestore_write", fail_after_newer_request)
+    assert api.sync_firestore_document(
+        user_id, path, document_id, older_payload
+    ) == "failed"
+
+    with api.db_connection() as db:
+        row = db.execute(
+            """
+            SELECT payload_json, created_at FROM firestore_document_outbox
+            WHERE user_id = ? AND document_id = ?
+            """,
+            (user_id, document_id),
+        ).fetchone()
+
+    assert row is not None
+    assert api.json.loads(row["payload_json"]) == newer_payload
+    assert row["created_at"] == new_request_at
