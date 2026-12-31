@@ -83,7 +83,7 @@ jobs:
 
       - name: Validate firmware Python syntax
         run: |
-          python -m py_compile firmware/esp32_firmware.py ml_model/train_model.py ml_model/evaluate_wesad_loso.py ml_model/package_face_stress_artifacts.py ml_model/train_face_stress_model.py ml_model/wesad_window_candidate/inference.py ml_model/train_multimodal_fusion.py ml_model/transformer_candidate/data.py ml_model/transformer_candidate/model.py ml_model/transformer_candidate/train.py ml_model/transformer_candidate/train_nested.py ml_model/transformer_candidate/inference.py backend/face_valence.py backend/face_arousal.py backend/face_stress.py
+          python -m py_compile firmware/esp32_firmware.py ml_model/train_model.py ml_model/evaluate_wesad_loso.py ml_model/package_face_stress_artifacts.py ml_model/train_face_stress_model.py ml_model/wesad_window_candidate/inference.py ml_model/train_multimodal_fusion.py ml_model/transformer_candidate/data.py ml_model/transformer_candidate/model.py ml_model/transformer_candidate/train.py ml_model/transformer_candidate/train_nested.py ml_model/transformer_candidate/train_architecture_search.py ml_model/transformer_candidate/inference.py backend/face_valence.py backend/face_arousal.py backend/face_stress.py
 
       - name: Validate frontend JavaScript syntax
         run: |
