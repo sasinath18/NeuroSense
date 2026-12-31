@@ -3780,3 +3780,80 @@ def test_successful_stale_haptic_write_does_not_clear_newer_outbox_state(client,
         ).fetchone()
     assert pending is not None
     assert api.json.loads(pending["payload_json"])["command_status"] == "acknowledged"
+
+
+def test_settings_and_device_metadata_firestore_outbox_retry_latest_documents(client, monkeypatch):
+    user_id = "generic-firestore-outbox-user"
+    device_id = "generic-firestore-outbox-device"
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "failed")
+    paired = pair_test_device(client, user_id, device_id)
+    assert paired["success"] is True
+
+    first = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": True},
+        headers={"X-Demo-User": user_id},
+    )
+    assert first.status_code == 200
+
+    second = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": False},
+        headers={"X-Demo-User": user_id},
+    )
+    assert second.status_code == 200
+
+    with api.db_connection() as db:
+        settings_pending = db.execute(
+            """
+            SELECT payload_json FROM firestore_document_outbox
+            WHERE user_id = ? AND collection_path_json = ?
+              AND document_id = 'preferences'
+            """,
+            (user_id, api.json.dumps(["users", user_id, "settings"], separators=(",", ":"))),
+        ).fetchone()
+        device_pending = db.execute(
+            """
+            SELECT COUNT(*) AS total FROM firestore_document_outbox
+            WHERE user_id = ? AND document_id = ?
+            """,
+            (user_id, device_id),
+        ).fetchone()["total"]
+
+    assert settings_pending is not None
+    assert api.json.loads(settings_pending["payload_json"])["haptic_enabled"] is False
+    assert device_pending == 2  # global ownership index and UID-scoped device record
+
+    writes = []
+    def successful_write(path, document_id, payload):
+        writes.append((path, document_id, dict(payload)))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", successful_write)
+    assert api.retry_firestore_document_outbox() == 3
+    assert any(path == ("devices",) and doc_id == device_id
+               for path, doc_id, _payload in writes)
+    assert any(path == ("users", user_id, "settings")
+               and doc_id == "preferences"
+               and payload["haptic_enabled"] is False
+               for path, doc_id, payload in writes)
+    with api.db_connection() as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) AS total FROM firestore_document_outbox WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["total"]
+    assert remaining == 0
+
+
+def test_firestore_document_outbox_rejects_cross_user_paths_and_payloads():
+    with pytest.raises(ValueError, match="UID-scoped"):
+        api.enqueue_firestore_document_sync(
+            "owner-a", ("users", "owner-b", "settings"),
+            "preferences", {"haptic_enabled": True},
+        )
+    with pytest.raises(ValueError, match="owner"):
+        api.enqueue_firestore_document_sync(
+            "owner-a", ("devices",), "device-a",
+            {"user_id": "owner-b", "device_id": "device-a"},
+        )
