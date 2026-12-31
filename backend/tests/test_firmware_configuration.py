@@ -1106,6 +1106,9 @@ def test_failed_sensor_http_upload_is_saved_with_a_stable_reading_id(tmp_path):
     _load_sensor_queue_functions(tree, namespace)
 
     def fake_http_request(method, path, payload):
+        # Durability ordering: the exact payload must already be on flash
+        # before the first HTTP request is attempted.
+        assert namespace["load_pending_sensor_uploads"]() == [dict(payload)]
         calls.append((method, path, dict(payload)))
         return 503, "service unavailable"
 
@@ -1139,4 +1142,25 @@ def test_firmware_main_retries_persistent_sensor_queue_after_startup():
     }
     assert "load_pending_sensor_uploads" in calls
     assert "flush_pending_sensor_uploads" in calls
+
+
+
+def test_successful_sensor_upload_is_removed_only_after_backend_ack(tmp_path):
+    tree = _firmware_tree()
+    namespace = _sensor_queue_namespace(tmp_path)
+    _load_sensor_queue_functions(tree, namespace)
+
+    def fake_http_request(method, path, payload):
+        assert method == "POST"
+        assert namespace["load_pending_sensor_uploads"]() == [dict(payload)]
+        return 201, "created"
+
+    namespace["http_request"] = fake_http_request
+    status_code = namespace["upload_sensor_reading"](
+        {"heart_rate_bpm": 70.0, "hrv_ms": 36.0, "ibi_ms": [800.0, 820.0, 810.0]},
+        1250,
+    )
+
+    assert status_code == 201
+    assert namespace["load_pending_sensor_uploads"]() == []
 
