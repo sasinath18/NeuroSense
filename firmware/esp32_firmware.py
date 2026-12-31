@@ -892,11 +892,23 @@ def http_request(
 def upload_sensor_reading(
     metrics,
     gsr_value,
-    motion_values=None
+    motion_values=None,
+    skin_temperature_c=None,
 ):
 
     metrics = metrics or {}
     motion_values = motion_values or {}
+
+    temperature_value = None
+    if skin_temperature_c is not None:
+        try:
+            candidate_temperature = float(skin_temperature_c)
+            if 20.0 <= candidate_temperature <= 45.0:
+                temperature_value = round(candidate_temperature, 1)
+            else:
+                print("Temperature sample outside the accepted 20-45 C range; omitting.")
+        except (TypeError, ValueError):
+            print("Invalid temperature sample; omitting.")
 
     payload = {
 
@@ -916,10 +928,8 @@ def upload_sensor_reading(
         "gyro_y_dps": motion_values.get("gyro_y_dps"),
         "gyro_z_dps": motion_values.get("gyro_z_dps"),
 
-        # Temperature module is not selected yet.
-        # Backend schema must allow null for this field.
-
-        "skin_temperature_c": None,
+        # Only a validated driver reading is sent; no temperature is fabricated.
+        "skin_temperature_c": temperature_value,
 
         "signal_quality": "moderate" if metrics else "poor",
 
