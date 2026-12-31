@@ -120,3 +120,13 @@ The WESAD candidate inference helper now enforces exact 60-second sample counts 
 - Updated production train_model.py: calculate holdout metrics using the participant-held-out training subset, then refit the final saved model/imputer on every labelled row. Its report differentiates holdout-training records from final-artifact fit records. This code has not been run because the original production stress_dataset.csv is not available; the existing production artifact was only load-/contract-tested.
 - GitHub Actions on the current tested snapshot: 348 passed, 1 skipped in the backend suite and 10 passed in the isolated WESAD artifact suite. New grouped-evaluator and production refit tests are now included in the next CI run.
 - No user dataset, raw windows, subject-level predictions or generated participant metrics are committed. No artifact is deployed, no Render service is changed, and main remains untouched.
+
+## 6. Critical WESAD confounding diagnostic
+
+The time-only audit in ml_model/analyze_wesad_protocol_confound.py found that condition metadata is an exact alias of target_stress. Baseline windows cover 30–1,770 seconds; stress windows cover 1,890–4,200 seconds, with no overlap. A logistic model using only window_start_sec gives:
+- 5-fold participant-grouped CV: 99.89% accuracy, 99.91% balanced accuracy, 99.84% stress F1, ROC-AUC 1.000.
+- 15-fold participant-held-out LOSO: 99.66% accuracy, 99.74% balanced accuracy, 99.52% stress F1, ROC-AUC 1.000.
+
+This means WESAD labels are almost perfectly recoverable from the fixed protocol timeline alone. The sensor model does not consume timestamp or condition columns, but its feature signals may still encode task/phase drift. The 85–86% WESAD sensor scores are not evidence of stress-specific physiological detection. Do not tune further on this same dataset or integrate the WESAD candidate into production as a stress detector. Require repeated/counterbalanced conditions, activity-matched windows and independent participants/sessions.
+
+The dedicated time-only audit has unit-tested validation guards and is included in CI. The dataset itself remains research-only; no participant rows or predictions are committed.
