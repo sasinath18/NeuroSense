@@ -48,3 +48,36 @@ The CATSA Transformer research GitHub Actions workflow downloads the archive, ru
 - catsa_transformer_research.pt: all-participant research refit with model/scaler/feature contract. It is not an independent test artifact and is not enabled in FastAPI.
 
 Production promotion is blocked pending independent-user validation, calibration, task/time confound analysis, and hardware-domain validation against NeuroSense MAX30102, calibrated GSR, temperature and MPU6050 streams. GSR remains a required NeuroSense sensor; CATSA EDA is only a research-domain analogue, not proof of hardware equivalence.
+
+
+## Run results (2026-12-31)
+
+The version-2 Figshare archive was loaded successfully: 50 participants, 200 participant-condition recordings, 1,000 participant-held-out sequences and 99 features. No recording folders were skipped. Each sequence contains four 60-second feature windows at 15-second spacing. The target remains baseline/rest versus a researcher-designated cognitive-task phase.
+
+### Participant-held-out 5-fold OOF comparison
+
+| Model | Accuracy | Balanced accuracy | Stress F1 | ROC-AUC |
+|---|---:|---:|---:|---:|
+| Transformer Encoder | 69.50% | 66.07% | 78.20% | 69.04% |
+| Logistic Regression | 70.70% | **69.13%** | 78.72% | **78.07%** |
+| Random Forest | **78.60%** | 64.13% | **86.71%** | 77.26% |
+
+The Random Forest's higher raw accuracy/F1 comes with lower balanced accuracy and lower baseline specificity. Logistic Regression is the strongest balanced/ROC-AUC baseline in this run. The Transformer did not outperform it.
+
+### Unseen stress-task plus unseen-participant evaluation
+
+Each of the three task types was excluded from every training participant, then evaluated alongside baseline recordings for a participant-held-out fold. The table reports mean balanced accuracy across the five folds for each held-out task.
+
+| Unseen task | Transformer | Logistic Regression | Random Forest |
+|---|---:|---:|---:|
+| Logic | 64.60% | **67.00%** | 65.20% |
+| Stroop | 66.20% | **73.00%** | 67.20% |
+| Sudoku | 67.00% | **68.00%** | 67.00% |
+
+This is still protocol-phase generalization, not subjective stress recognition. Results vary materially by participant and task. Per-participant OOF balanced accuracy for the Transformer was below 50% for 7 of 50 participants; the small per-person sample makes these diagnostic summaries noisy.
+
+### Research decision
+
+Keep the CATSA Transformer as a reproducible research candidate only. Do not promote it to FastAPI or the deployed model. For CATSA feature baselines, Logistic Regression is currently stronger on balanced accuracy and ROC-AUC. All probabilities are uncalibrated. Independent-user validation, calibrated NeuroSense GSR, MAX30102 reference checks, temperature/MPU6050 parity and a dataset with more direct stress ground truth remain pending.
+
+The first run emitted SciPy precision-loss warnings on nearly constant channel windows. The feature extractor now handles near-constant channels explicitly and the optional workflow runs regression tests before training.

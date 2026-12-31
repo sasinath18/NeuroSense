@@ -31,6 +31,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r ml_model/transformer_candidate/requirements-catsa.txt
           python -m pip install "torch>=2.2,<3" --index-url https://download.pytorch.org/whl/cpu
+      - name: Run CATSA pipeline regression tests
+        run: python -m unittest discover -s ml_model/transformer_candidate -p 'test_catsa_*.py' -v
       - name: Download and verify public CATSA archive
         env:
           CATSA_URL: https://figshare.com/ndownloader/articles/28690988/versions/2

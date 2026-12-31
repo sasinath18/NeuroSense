@@ -23,7 +23,6 @@ import numpy as np
 import pandas as pd
 import torch
 from scipy.signal import welch
-from scipy.stats import kurtosis, skew
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
@@ -65,6 +64,37 @@ def _number(row: list[str]) -> list[float] | None:
     except (ValueError, TypeError):
         return None
     return vals if vals else None
+
+
+def _safe_moments(values: np.ndarray) -> tuple[float, float]:
+    """Return bias-corrected skew and Fisher kurtosis without cancellation warnings.
+
+    Nearly constant sensor channels carry no reliable shape information; their
+    standardized moments are reported as zero rather than emitting unstable
+    infinities/NaNs from floating-point cancellation.
+    """
+    x = np.asarray(values, dtype=np.float64).reshape(-1)
+    n = int(x.size)
+    if n < 3:
+        return 0.0, 0.0
+    mean = float(np.mean(x))
+    std = float(np.std(x))
+    if not np.isfinite(std) or std <= 1e-10 * max(1.0, abs(mean)):
+        return 0.0, 0.0
+    z = (x - mean) / std
+    skew_value = float((np.sqrt(n * (n - 1)) / (n - 2)) * np.mean(z ** 3))
+    if n < 4:
+        kurtosis_value = 0.0
+    else:
+        b2 = float(np.mean(z ** 4))
+        kurtosis_value = float(
+            ((n - 1) / ((n - 2) * (n - 3))) * ((n + 1) * b2 - 3 * (n - 1))
+        )
+    if not np.isfinite(skew_value):
+        skew_value = 0.0
+    if not np.isfinite(kurtosis_value):
+        kurtosis_value = 0.0
+    return skew_value, kurtosis_value
 
 
 def read_e4_csv(archive: zipfile.ZipFile, member: zipfile.ZipInfo, channel: str) -> dict[str, Any]:
@@ -132,6 +162,7 @@ def _signal_stats(prefix: str, values: np.ndarray, sample_rate: float) -> dict[s
     dx = np.diff(x)
     t = np.arange(x.size, dtype=np.float64) / sample_rate
     slope = float(np.polyfit(t, x, 1)[0]) if x.size > 1 else 0.0
+    skew_value, kurtosis_value = _safe_moments(x)
     result = {
         f"{prefix}_mean": float(np.mean(x)),
         f"{prefix}_std": float(np.std(x)),
@@ -140,8 +171,8 @@ def _signal_stats(prefix: str, values: np.ndarray, sample_rate: float) -> dict[s
         f"{prefix}_max": float(np.max(x)),
         f"{prefix}_range": float(np.ptp(x)),
         f"{prefix}_rms": float(np.sqrt(np.mean(np.square(x)))),
-        f"{prefix}_skew": float(skew(x, bias=False)) if x.size > 2 else 0.0,
-        f"{prefix}_kurtosis": float(kurtosis(x, bias=False)) if x.size > 3 else 0.0,
+        f"{prefix}_skew": skew_value,
+        f"{prefix}_kurtosis": kurtosis_value,
         f"{prefix}_slope_per_sec": slope,
         f"{prefix}_diff_mean": float(np.mean(dx)) if dx.size else 0.0,
         f"{prefix}_diff_std": float(np.std(dx)) if dx.size else 0.0,
@@ -689,10 +720,30 @@ def evaluate_stress_task_holdout(X, y, groups, conditions, max_epochs, patience,
                 },
             })
         summaries[heldout_task] = fold_metrics
+    metric_names = (
+        "accuracy", "balanced_accuracy", "stress_precision", "stress_recall",
+        "stress_f1", "roc_auc", "mcc",
+    )
+    mean_fold_metrics: dict[str, Any] = {}
+    std_fold_metrics: dict[str, Any] = {}
+    for task_name, fold_reports in summaries.items():
+        mean_fold_metrics[task_name] = {}
+        std_fold_metrics[task_name] = {}
+        for model_name in ("transformer", "logistic_regression", "random_forest"):
+            mean_fold_metrics[task_name][model_name] = {
+                metric: float(np.mean([item["metrics"][model_name][metric] for item in fold_reports]))
+                for metric in metric_names
+            }
+            std_fold_metrics[task_name][model_name] = {
+                metric: float(np.std([item["metrics"][model_name][metric] for item in fold_reports], ddof=1))
+                for metric in metric_names
+            }
     return {
         "validation": "stress-task-held-out plus participant-held-out; baseline/rest retained; held-out task absent from all training participants",
         "task_results": summaries,
-        "interpretation": "Tests transfer to a stress-inducing task type not seen during training; labels remain protocol/task-phase labels, not momentary self-reports.",
+        "mean_fold_metrics_by_held_out_task": mean_fold_metrics,
+        "std_fold_metrics_by_held_out_task": std_fold_metrics,
+        "interpretation": "Tests transfer to a stress-inducing task type not seen during training; labels remain protocol/task-phase labels, not momentary self-reports. Fold means and standard deviations describe this protocol only and are not external validation.",
     }
 
 
