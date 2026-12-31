@@ -37,6 +37,19 @@ METADATA_COLUMNS = {"subject_id", "target_stress", "window_start_sec", "conditio
 N_SPLITS = 5
 RANDOM_STATE = 42
 
+SCHEMA_PATH = Path(__file__).resolve().parent / "wesad_window_candidate" / "feature_schema.json"
+
+
+def load_feature_schema() -> list[str]:
+    """Load the canonical 63-feature names in the packaged model's exact order."""
+    if not SCHEMA_PATH.is_file():
+        raise FileNotFoundError(f"WESAD feature schema not found: {SCHEMA_PATH}")
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    columns = schema.get("feature_columns_in_order")
+    if not isinstance(columns, list) or len(columns) != 63 or len(set(columns)) != 63:
+        raise ValueError("WESAD schema must contain 63 unique ordered feature names.")
+    return columns
+
 
 def create_candidate() -> Pipeline:
     """Recreate the supplied 5-fold candidate's exact preprocessing/model recipe."""
@@ -79,6 +92,17 @@ def validate_frame(frame: pd.DataFrame) -> tuple[list[str], np.ndarray, np.ndarr
     if groups.eq("").any() or groups.nunique() < N_SPLITS:
         raise ValueError(f"At least {N_SPLITS} non-empty participants are required.")
 
+    timestamps = pd.to_numeric(frame["window_start_sec"], errors="coerce")
+    timestamp_values = timestamps.to_numpy(dtype=float)
+    if timestamps.isna().any() or not np.isfinite(timestamp_values).all():
+        raise ValueError("window_start_sec must contain finite numeric values.")
+    window_keys = pd.DataFrame({
+        "subject_id": groups.to_numpy(),
+        "window_start_sec": timestamp_values,
+    })
+    if window_keys.duplicated().any():
+        raise ValueError("Duplicate subject/window timestamp keys are not allowed.")
+
     labels = pd.to_numeric(frame["target_stress"], errors="coerce")
     if labels.isna().any() or set(labels.unique()) != {0, 1}:
         raise ValueError("target_stress must contain exactly 0=baseline and 1=stress.")
@@ -92,6 +116,10 @@ def validate_frame(frame: pd.DataFrame) -> tuple[list[str], np.ndarray, np.ndarr
     features = [column for column in frame.columns if column not in METADATA_COLUMNS]
     if len(features) != 63:
         raise ValueError(f"Expected exactly 63 WESAD features; found {len(features)}.")
+    if features != load_feature_schema():
+        raise ValueError(
+            "WESAD feature names/order do not match the packaged 63-feature schema."
+        )
     numeric = frame[features].apply(pd.to_numeric, errors="coerce").replace(
         [np.inf, -np.inf], np.nan
     )

@@ -107,3 +107,10 @@ def test_extractor_requires_at_least_eighty_percent_finite_samples():
     eda[:50] = np.nan
     with pytest.raises(ValueError, match="at least 192"):
         extract_window_features(eda, bvp, temp, acc)
+
+
+
+def test_extractor_rejects_multidimensional_scalar_signal_arrays():
+    eda, bvp, temp, acc = _signals()
+    with pytest.raises(ValueError, match="one-dimensional"):
+        extract_window_features(eda.reshape(-1, 1), bvp, temp, acc)

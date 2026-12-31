@@ -26,6 +26,20 @@ from sklearn.preprocessing import RobustScaler, StandardScaler
 from sklearn.svm import LinearSVC
 
 
+SCHEMA_PATH = Path(__file__).resolve().parent / "wesad_window_candidate" / "feature_schema.json"
+
+
+def load_feature_schema() -> list[str]:
+    """Load the exact ordered features used by the packaged WESAD candidate."""
+    if not SCHEMA_PATH.is_file():
+        raise FileNotFoundError(f"WESAD feature schema not found: {SCHEMA_PATH}")
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    columns = schema.get("feature_columns_in_order")
+    if not isinstance(columns, list) or len(columns) != 63 or len(set(columns)) != 63:
+        raise ValueError("WESAD schema must contain 63 unique ordered feature names.")
+    return columns
+
+
 def ece_10_bins(y_true: np.ndarray, probabilities: np.ndarray) -> float:
     edges = np.linspace(0.0, 1.0, 11)
     error = 0.0
@@ -92,15 +106,30 @@ def validate(frame: pd.DataFrame):
         raise ValueError(f"Missing metadata columns: {missing}")
     if frame["subject_id"].isna().any():
         raise ValueError("Missing subject_id; participant-held-out validation cannot proceed.")
+    frame = frame.copy()
     groups = frame["subject_id"].astype(str).str.strip()
     if groups.eq("").any() or groups.nunique() < 4:
         raise ValueError("At least four non-empty participant IDs are required.")
+    timestamps = pd.to_numeric(frame["window_start_sec"], errors="coerce")
+    timestamp_values = timestamps.to_numpy(dtype=float)
+    if timestamps.isna().any() or not np.isfinite(timestamp_values).all():
+        raise ValueError("window_start_sec must contain finite numeric values.")
+    window_keys = pd.DataFrame({
+        "subject_id": groups.to_numpy(),
+        "window_start_sec": timestamp_values,
+    })
+    if window_keys.duplicated().any():
+        raise ValueError("Duplicate subject/window timestamp keys are not allowed.")
     y = pd.to_numeric(frame["target_stress"], errors="coerce")
     if y.isna().any() or set(y.unique()) != {0, 1}:
         raise ValueError("target_stress must contain exactly 0=baseline and 1=stress.")
     features = feature_columns(frame)
-    if not features:
-        raise ValueError("No feature columns found.")
+    if len(features) != 63:
+        raise ValueError(f"Expected exactly 63 WESAD features; found {len(features)}.")
+    if features != load_feature_schema():
+        raise ValueError(
+            "WESAD feature names/order do not match the packaged 63-feature schema."
+        )
     frame[features] = frame[features].apply(pd.to_numeric, errors="coerce")
     frame[features] = frame[features].replace([np.inf, -np.inf], np.nan)
     empty = frame[features].columns[frame[features].isna().all()].tolist()

@@ -42,3 +42,19 @@ def test_time_only_audit_fails_closed_on_missing_subject_identity():
     frame.loc[0, "subject_id"] = None
     with pytest.raises(ValueError, match="Missing subject IDs"):
         analyze_frame(frame)
+
+
+
+def test_time_only_audit_rejects_non_finite_timestamps():
+    frame = _ordered_protocol_frame()
+    frame.loc[0, "window_start_sec"] = np.inf
+    with pytest.raises(ValueError, match="non-finite"):
+        analyze_frame(frame)
+
+
+def test_time_only_audit_rejects_duplicate_normalized_subject_window_keys():
+    frame = _ordered_protocol_frame()
+    frame.loc[1, "subject_id"] = " P00 "
+    frame.loc[1, "window_start_sec"] = "0.0"
+    with pytest.raises(ValueError, match="Duplicate subject/window"):
+        analyze_frame(frame)

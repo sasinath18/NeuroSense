@@ -61,7 +61,9 @@ def load_artifacts(
 
 def _validated_signal(name: str, values: Any) -> np.ndarray:
     """Validate one exact-length signal window while preserving dropout positions."""
-    array = np.asarray(values, dtype=np.float64).reshape(-1)
+    array = np.asarray(values, dtype=np.float64)
+    if array.ndim != 1:
+        raise ValueError(f"{name} input must be a one-dimensional signal array.")
     expected = WINDOW_SECONDS * EXPECTED_FS[name]
     if array.size != expected:
         raise ValueError(

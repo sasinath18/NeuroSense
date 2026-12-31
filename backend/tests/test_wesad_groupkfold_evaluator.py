@@ -4,7 +4,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ml_model.evaluate_wesad_window_groupkfold import create_candidate, evaluate_frame, validate_frame
+from ml_model.evaluate_wesad_window_groupkfold import (
+    create_candidate, evaluate_frame, load_feature_schema, validate_frame,
+)
+
+
+FEATURE_COLUMNS = load_feature_schema()
 
 
 def _frame(subjects: int = 10, windows_per_subject: int = 20) -> pd.DataFrame:
@@ -20,7 +25,7 @@ def _frame(subjects: int = 10, windows_per_subject: int = 20) -> pd.DataFrame:
                 "window_start_sec": float(window * 30),
                 "target_stress": label,
                 "condition": "stress" if label else "baseline",
-                **{f"feature_{index:02d}": value for index, value in enumerate(feature_values)},
+                **dict(zip(FEATURE_COLUMNS, feature_values)),
             })
     return pd.DataFrame(rows)
 
@@ -74,6 +79,31 @@ def test_grouped_evaluator_rejects_missing_participant_identity():
 
 
 def test_grouped_evaluator_rejects_wrong_feature_count():
-    frame = _frame().drop(columns=["feature_62"])
+    frame = _frame().drop(columns=[FEATURE_COLUMNS[-1]])
     with pytest.raises(ValueError, match="exactly 63 WESAD features"):
+        validate_frame(frame)
+
+
+
+def test_grouped_evaluator_rejects_non_finite_timestamps():
+    frame = _frame()
+    frame.loc[0, "window_start_sec"] = np.inf
+    with pytest.raises(ValueError, match="finite numeric values"):
+        validate_frame(frame)
+
+
+def test_grouped_evaluator_rejects_duplicate_keys_after_subject_and_timestamp_normalization():
+    frame = _frame()
+    frame.loc[1, "subject_id"] = " S00 "
+    frame.loc[1, "window_start_sec"] = "0.0"
+    with pytest.raises(ValueError, match="Duplicate subject/window"):
+        validate_frame(frame)
+
+
+def test_grouped_evaluator_rejects_feature_order_that_differs_from_packaged_schema():
+    frame = _frame()
+    features = list(reversed(FEATURE_COLUMNS))
+    metadata = ["subject_id", "window_start_sec", "target_stress", "condition"]
+    frame = frame[metadata + features]
+    with pytest.raises(ValueError, match="feature names/order"):
         validate_frame(frame)

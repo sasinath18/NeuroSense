@@ -13,6 +13,7 @@ on:
       - main
       - aiml-completion-dec31-2026
       - backend-completion-jan2027
+      - ml-engineering-completion-jan2027
   workflow_dispatch:
 
 # Keep only one active CI run per branch/PR; a newer commit supersedes stale runs.
@@ -87,7 +88,7 @@ jobs:
 
       - name: Validate firmware Python syntax
         run: |
-          python -m py_compile firmware/esp32_firmware.py ml_model/train_model.py ml_model/evaluate_wesad_loso.py ml_model/package_face_stress_artifacts.py ml_model/train_face_stress_model.py ml_model/wesad_window_candidate/inference.py ml_model/train_multimodal_fusion.py ml_model/transformer_candidate/data.py ml_model/transformer_candidate/model.py ml_model/transformer_candidate/train.py ml_model/transformer_candidate/train_nested.py ml_model/transformer_candidate/train_architecture_search.py ml_model/transformer_candidate/inference.py ml_model/transformer_candidate/inference_tuned.py backend/face_valence.py backend/face_arousal.py backend/face_stress.py
+          python -m py_compile firmware/esp32_firmware.py ml_model/train_model.py ml_model/evaluate_wesad_loso.py ml_model/evaluate_wesad_window_groupkfold.py ml_model/evaluate_wesad_window_loso.py ml_model/analyze_wesad_protocol_confound.py ml_model/package_face_stress_artifacts.py ml_model/train_face_stress_model.py ml_model/wesad_window_candidate/inference.py ml_model/train_multimodal_fusion.py ml_model/transformer_candidate/data.py ml_model/transformer_candidate/model.py ml_model/transformer_candidate/train.py ml_model/transformer_candidate/train_nested.py ml_model/transformer_candidate/train_architecture_search.py ml_model/transformer_candidate/inference.py ml_model/transformer_candidate/inference_tuned.py backend/face_valence.py backend/face_arousal.py backend/face_stress.py
 
       - name: Validate frontend JavaScript syntax
         run: |
@@ -108,7 +109,7 @@ jobs:
 
       - name: Run backend tests
         run: |
-          python -m pytest backend/tests/test_main.py backend/tests/test_face_stress_training.py backend/tests/test_face_stress_prediction.py backend/tests/test_face_stress_packaging.py backend/tests/test_wearable_training_split.py backend/tests/test_wesad_preprocessing.py backend/tests/test_wesad_loso_evaluation.py backend/tests/test_recovery_features.py backend/tests/test_face_valence.py backend/tests/test_face_arousal.py backend/tests/test_frontend_face_scan.py backend/tests/test_firmware_configuration.py backend/tests/test_multimodal_fusion_training.py backend/tests/test_transformer_candidate.py backend/tests/test_ml_artifact_integrity.py backend/tests/test_wesad_groupkfold_evaluator.py backend/tests/test_wesad_protocol_confound.py -v
+          python -m pytest backend/tests/test_main.py backend/tests/test_face_stress_training.py backend/tests/test_face_stress_prediction.py backend/tests/test_face_stress_packaging.py backend/tests/test_wearable_training_split.py backend/tests/test_wesad_preprocessing.py backend/tests/test_wesad_loso_evaluation.py backend/tests/test_recovery_features.py backend/tests/test_face_valence.py backend/tests/test_face_arousal.py backend/tests/test_frontend_face_scan.py backend/tests/test_firmware_configuration.py backend/tests/test_multimodal_fusion_training.py backend/tests/test_transformer_candidate.py backend/tests/test_ml_artifact_integrity.py backend/tests/test_wesad_groupkfold_evaluator.py backend/tests/test_wesad_protocol_confound.py backend/tests/test_wesad_window_loso.py -v
 
       - name: Test WESAD candidate with its serialized scikit-learn version
         run: |

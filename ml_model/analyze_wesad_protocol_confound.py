@@ -59,7 +59,10 @@ def _evaluate(frame: pd.DataFrame, splitter: Any, protocol: str) -> dict[str, An
             "accuracy": float(accuracy_score(y[test_idx], pred[test_idx])),
             "balanced_accuracy": float(balanced_accuracy_score(y[test_idx], pred[test_idx])),
             "stress_f1": float(f1_score(y[test_idx], pred[test_idx], zero_division=0)),
-            "roc_auc": float(roc_auc_score(y[test_idx], prob[test_idx])),
+            "roc_auc": (
+                float(roc_auc_score(y[test_idx], prob[test_idx]))
+                if len(np.unique(y[test_idx])) == 2 else None
+            ),
         })
 
     if (pred < 0).any() or not np.isfinite(prob).all():
@@ -92,7 +95,7 @@ def analyze_frame(frame: pd.DataFrame) -> dict[str, Any]:
     if labels.isna().any() or set(labels.unique()) != {0, 1}:
         raise ValueError("target_stress must contain exactly binary labels 0 and 1.")
     if times.isna().any() or not np.isfinite(times.to_numpy(dtype=float)).all():
-        raise ValueError("window_start_sec must be finite numeric values.")
+        raise ValueError("Missing window timestamps or non-finite numeric values.")
 
     data = frame.copy()
     data["target_stress"] = labels.astype(int)
@@ -100,6 +103,8 @@ def analyze_frame(frame: pd.DataFrame) -> dict[str, Any]:
     data["subject_id"] = data["subject_id"].astype(str).str.strip()
     if data["subject_id"].eq("").any() or data["subject_id"].nunique() < 5:
         raise ValueError("At least five non-empty participant IDs are required.")
+    if data.duplicated(["subject_id", "window_start_sec"]).any():
+        raise ValueError("Duplicate subject/window timestamp keys are not allowed.")
 
     ranges = {}
     for label, name in ((0, "baseline"), (1, "stress")):
