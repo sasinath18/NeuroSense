@@ -193,6 +193,48 @@ def test_sensor_upload_keeps_gsr_and_unconfirmed_temperature_null():
 
 
 
+def test_sensor_upload_transmits_valid_temperature_from_a_confirmed_driver():
+    tree = _firmware_tree()
+    captured = {}
+
+    def fake_http_request(method, path, payload):
+        captured.update({"method": method, "path": path, "payload": payload})
+        return 201, "created"
+
+    upload = _load_function(
+        tree,
+        "upload_sensor_reading",
+        {"API_PATH": "/api/devices/test/readings", "http_request": fake_http_request},
+    )
+    metrics = {
+        "heart_rate_bpm": 72.0,
+        "hrv_ms": 35.0,
+        "ibi_ms": [810.0, 830.0, 820.0],
+    }
+
+    assert upload(metrics, 1842, None, 33.4) == 201
+    assert captured["payload"]["gsr_raw"] == 1842
+    assert captured["payload"]["skin_temperature_c"] == 33.4
+
+
+def test_sensor_upload_omits_out_of_range_temperature_samples():
+    tree = _firmware_tree()
+    captured = {}
+
+    def fake_http_request(method, path, payload):
+        captured.update(payload)
+        return 201, "created"
+
+    upload = _load_function(
+        tree,
+        "upload_sensor_reading",
+        {"API_PATH": "/api/devices/test/readings", "http_request": fake_http_request},
+    )
+
+    assert upload({"heart_rate_bpm": 72.0}, None, None, 19.9) == 201
+    assert captured["skin_temperature_c"] is None
+
+
 def test_motor_boot_configuration_starts_with_gpio_low():
     tree = _firmware_tree()
     motor_assignment = next(
