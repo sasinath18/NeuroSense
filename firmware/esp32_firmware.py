@@ -68,6 +68,11 @@ I2C_SCL_PIN = 22
 GSR_PIN = 34
 MOTOR_PIN = 25
 
+def gsr_enabled_from_private_config(value):
+    """Enable GSR only for an actual Python boolean True in the private config."""
+    return value is True
+
+
 # GSR is a required primary sensor in the NeuroSense hardware design.
 # Keep ADC acquisition disabled by default until the selected module, electrode
 # wiring, output voltage and calibration have been checked on the actual board.
@@ -85,11 +90,6 @@ except ImportError:
 # Median of five 12-bit ADC samples reduces short spikes in the raw channel.
 # This remains raw ADC data; it is not calibrated EDA in microsiemens.
 GSR_SAMPLES_PER_READING = 5
-
-def gsr_enabled_from_private_config(value):
-    """Enable GSR only for an actual Python boolean True in the private config."""
-    return value is True
-
 
 # Temperature sensor is required by the project design, but its exact model
 # and interface are not confirmed. Keep acquisition disabled until identified.
