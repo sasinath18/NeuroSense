@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import math
 import random
@@ -201,28 +202,46 @@ def load_catsa_sequences(dataset_root: Path) -> tuple[np.ndarray, np.ndarray, np
     skipped: list[dict[str, str]] = []
     archive_path = dataset_root if dataset_root.is_file() else None
 
+    def index_archive(archive):
+        indexed = defaultdict(dict)
+        nested_archives = []
+        for member in archive.infolist():
+            if member.is_dir():
+                continue
+            name = PurePosixPath(member.filename)
+            if name.suffix.lower() == ".zip":
+                nested_archives.append(member)
+                continue
+            channel = name.name.lower().removesuffix(".csv")
+            if channel in required_files:
+                indexed[str(name.parent)][channel] = member
+        return indexed, nested_archives
+
     if archive_path is not None and archive_path.suffix.lower() == ".zip":
         with zipfile.ZipFile(archive_path) as archive:
-            for member in archive.infolist():
-                if member.is_dir():
-                    continue
-                name = PurePosixPath(member.filename)
-                channel = name.name.lower().removesuffix(".csv")
-                if channel in required_files:
-                    folder_files[str(name.parent)][channel] = member
-            return _sequences_from_archive(archive, folder_files, skipped)
+            folder_files, nested_archives = index_archive(archive)
+            if folder_files:
+                return _sequences_from_archive(archive, folder_files, skipped)
+            # Figshare's article download is a wrapper ZIP containing the
+            # actual CATSA.zip dataset and a participant metadata CSV.
+            if nested_archives:
+                with zipfile.ZipFile(io.BytesIO(archive.read(nested_archives[0]))) as inner:
+                    inner_files, deeper_archives = index_archive(inner)
+                    if inner_files:
+                        return _sequences_from_archive(inner, inner_files, skipped)
+                    if deeper_archives:
+                        with zipfile.ZipFile(io.BytesIO(inner.read(deeper_archives[0]))) as deepest:
+                            deepest_files, _ = index_archive(deepest)
+                            if deepest_files:
+                                return _sequences_from_archive(deepest, deepest_files, skipped)
+            raise RuntimeError(
+                "ZIP archive contains no recognized BVP/ACC/EDA/TEMP/HR CSV files. "
+                f"Top-level entries: {[item.filename for item in archive.infolist()[:20]]}"
+            )
 
     zip_candidates = list(dataset_root.rglob("*.zip"))
     if len(zip_candidates) == 1:
-        with zipfile.ZipFile(zip_candidates[0]) as archive:
-            for member in archive.infolist():
-                if member.is_dir():
-                    continue
-                name = PurePosixPath(member.filename)
-                channel = name.name.lower().removesuffix(".csv")
-                if channel in required_files:
-                    folder_files[str(name.parent)][channel] = member
-            return _sequences_from_archive(archive, folder_files, skipped)
+        return load_catsa_sequences(zip_candidates[0])
 
     # Extracted dataset support.
     for path in dataset_root.rglob("*.csv"):
