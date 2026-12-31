@@ -83,7 +83,7 @@ jobs:
 
       - name: Validate firmware Python syntax
         run: |
-          python -m py_compile firmware/esp32_firmware.py ml_model/train_model.py ml_model/evaluate_wesad_loso.py ml_model/package_face_stress_artifacts.py ml_model/train_face_stress_model.py ml_model/wesad_window_candidate/inference.py backend/face_valence.py backend/face_arousal.py backend/face_stress.py
+          python -m py_compile firmware/esp32_firmware.py ml_model/train_model.py ml_model/evaluate_wesad_loso.py ml_model/package_face_stress_artifacts.py ml_model/train_face_stress_model.py ml_model/wesad_window_candidate/inference.py ml_model/train_multimodal_fusion.py backend/face_valence.py backend/face_arousal.py backend/face_stress.py
 
       - name: Validate frontend JavaScript syntax
         run: |
@@ -104,7 +104,7 @@ jobs:
 
       - name: Run backend tests
         run: |
-          python -m pytest backend/tests/test_main.py backend/tests/test_face_stress_training.py backend/tests/test_face_stress_prediction.py backend/tests/test_face_stress_packaging.py backend/tests/test_wearable_training_split.py backend/tests/test_wesad_preprocessing.py backend/tests/test_wesad_loso_evaluation.py backend/tests/test_recovery_features.py backend/tests/test_face_valence.py backend/tests/test_face_arousal.py backend/tests/test_frontend_face_scan.py backend/tests/test_firmware_configuration.py backend/tests/test_wesad_candidate_inference.py -v
+          python -m pytest backend/tests/test_main.py backend/tests/test_face_stress_training.py backend/tests/test_face_stress_prediction.py backend/tests/test_face_stress_packaging.py backend/tests/test_wearable_training_split.py backend/tests/test_wesad_preprocessing.py backend/tests/test_wesad_loso_evaluation.py backend/tests/test_recovery_features.py backend/tests/test_face_valence.py backend/tests/test_face_arousal.py backend/tests/test_frontend_face_scan.py backend/tests/test_firmware_configuration.py backend/tests/test_wesad_candidate_inference.py backend/tests/test_multimodal_fusion_training.py -v
 
   openface-docker-smoke:
     name: Build OpenFace image and run sample extraction
@@ -178,7 +178,7 @@ jobs:
             sha256sum cen_patches_*.dat
             echo "99d3df9888115428075de7b8f1bc86176881de640c2fdf47e2ab0cee556661bf  cen_patches_0.25_of.dat" | sha256sum -c -
             echo "1070bff51b077ee6a18ce8e1ebbc6f568e1a7a469f6911a8263413878b3df469  cen_patches_0.35_of.dat" | sha256sum -c -
-            echo "3f08124067e326e83e3261a55c79493e745b01138c9c1b59713dd9b17424168e  cen_patches_0.50_of.dat" | sha256sum -c -
+            echo "3f08124067e326e83e3261a55c79493e745b01138c9c1b597dd9b17424168e  cen_patches_0.50_of.dat" | sha256sum -c -
             echo "bed961bbfa2cc41a709d44c1d1d8a92b2537bc46f2fd6ab430c137fedd0e21b0  cen_patches_1.00_of.dat" | sha256sum -c -
             test -f "$OPENFACE_ROOT/build/bin/model/main_clm_general.txt"
             test -f /app/ml_model/neurosense_stress_model.joblib
