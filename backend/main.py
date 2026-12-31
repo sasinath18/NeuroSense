@@ -926,6 +926,42 @@ def firestore_write(
         return "failed"
 
 
+def require_cloud_persistence(operation: str, cloud_status: str) -> None:
+    """Do not acknowledge production writes unless Firestore confirms durability.
+
+    SQLite remains a local cache and retry buffer. On the ephemeral Render
+    filesystem, a queued-only write is not durable across a process restart.
+    Development keeps its local-only workflow.
+    """
+    if APP_ENV == "development" or cloud_status == "synced":
+        return
+
+    if cloud_status == "not_configured":
+        detail = f"{operation} was not saved because durable cloud storage is not configured."
+    else:
+        detail = f"{operation} was not confirmed saved to cloud storage. Please retry."
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=detail,
+    )
+
+
+def firestore_connectivity_check() -> bool:
+    """Verify that the configured Firestore client can reach the remote service."""
+    if FIRESTORE_CLIENT is None:
+        return False
+    try:
+        # A read of a dedicated, non-user document checks remote reachability
+        # without creating or changing application data.
+        FIRESTORE_CLIENT.collection("_neurosense_system").document("readiness").get(
+            timeout=2
+        )
+        return True
+    except Exception:
+        logger.exception("Firestore readiness connectivity check failed.")
+        return False
+
+
 def firestore_read_document_checked(
     collection_path: tuple[str, ...],
     document_id: str,
@@ -995,26 +1031,22 @@ def firestore_delete_document(
         return "failed"
 
 
-def firestore_read_collection(
+def firestore_read_collection_checked(
     collection_path: tuple[str, ...],
     limit: int = 100,
     order_by: str | None = None,
-    descending: bool = True
-) -> list[dict]:
-
+    descending: bool = True,
+) -> tuple[list[dict], bool]:
+    """Read a Firestore collection and distinguish an empty result from an outage."""
     if FIRESTORE_CLIENT is None:
-        return []
+        return [], False
 
-    # A collection path alternates collection/document segments and
-    # therefore contains an odd number of segments, e.g.
-    # ("users", user_id, "sensor_readings").
     if not collection_path or len(collection_path) % 2 == 0:
         logger.error("Invalid Firestore collection path: %s", collection_path)
-        return []
+        return [], False
 
     try:
         reference = FIRESTORE_CLIENT.collection(collection_path[0])
-
         for index, segment in enumerate(collection_path[1:], start=1):
             if index % 2 == 1:
                 reference = reference.document(segment)
@@ -1027,27 +1059,36 @@ def firestore_read_collection(
                 if descending
                 else firestore.Query.ASCENDING
             )
-            reference = reference.order_by(
-                order_by,
-                direction=direction
-            )
+            reference = reference.order_by(order_by, direction=direction)
 
         documents = reference.limit(limit).stream()
         results = []
-
         for document in documents:
             data = document.to_dict() or {}
             data.setdefault("document_id", document.id)
             results.append(data)
-
-        return results
-
+        return results, True
     except Exception:
         logger.exception(
             "Firestore collection read failed for %s",
-            collection_path
+            collection_path,
         )
-        return []
+        return [], False
+
+
+def firestore_read_collection(
+    collection_path: tuple[str, ...],
+    limit: int = 100,
+    order_by: str | None = None,
+    descending: bool = True
+) -> list[dict]:
+    results, _read_succeeded = firestore_read_collection_checked(
+        collection_path,
+        limit=limit,
+        order_by=order_by,
+        descending=descending,
+    )
+    return results
 
 
 def firestore_read_collection_between(
@@ -1639,6 +1680,14 @@ class StrictModel(BaseModel):
 
 
 class SensorReadingIn(StrictModel):
+
+    # Optional client-generated idempotency key. ESP32 firmware retains this
+    # ID with each queued payload so an ACK lost after a successful cloud write
+    # cannot create a second reading when the same payload is retried.
+    reading_id: str | None = Field(
+        default=None, min_length=16, max_length=64,
+        pattern=r"^[0-9a-f]{16,64}$",
+    )
 
     timestamp: datetime | None = None
 
@@ -2542,8 +2591,9 @@ def calibrate_baseline(
         "current",
         baseline
     )
-    if cloud_sync not in {"synced", "not_configured"}:
+    if cloud_sync != "synced":
         enqueue_baseline_firestore_sync(user_id, baseline)
+    require_cloud_persistence("Baseline calibration", cloud_sync)
 
     return baseline
 
@@ -2918,6 +2968,7 @@ def predict_stress(
                     enqueue_stress_event_firestore_sync(
                         user_id, event_id, event_payload
                     )
+                result["cloud_event_sync"] = event_cloud_status
 
                 # NeuroSense uses Telegram as its only emergency-contact channel.
                 # Do not dispatch the legacy Firebase Web Push path.
@@ -3638,6 +3689,85 @@ def retry_sensor_firestore_outbox(limit: int = 25) -> int:
     return synced
 
 
+def firestore_create_sensor_reading(payload: dict) -> tuple[str, dict | None]:
+    """Create a sensor document once; read it back when the create may be a retry.
+
+    Firestore's document create precondition is the cross-instance idempotency
+    guard. A retry after a lost HTTP response receives ALREADY_EXISTS, then
+    verifies the existing document instead of overwriting another payload.
+    """
+    if FIRESTORE_CLIENT is None:
+        return "not_configured", None
+
+    user_id = str(payload.get("user_id") or "")
+    reading_id = str(payload.get("id") or "")
+    if not user_id or not reading_id:
+        return "failed", None
+
+    try:
+        document_ref = (
+            FIRESTORE_CLIENT.collection("users")
+            .document(user_id)
+            .collection("sensor_readings")
+            .document(reading_id)
+        )
+        try:
+            document_ref.create(payload)
+            return "synced", None
+        except Exception:
+            # The create may have committed but the response was lost, or the
+            # document may already exist from an earlier delivery. A bounded
+            # read distinguishes those cases from a Firestore outage.
+            snapshot = document_ref.get(timeout=3)
+            if not snapshot.exists:
+                logger.exception(
+                    "Firestore sensor create failed without an existing document for %s.",
+                    reading_id,
+                )
+                return "failed", None
+            return "exists", snapshot.to_dict() or {}
+    except Exception:
+        logger.exception(
+            "Firestore sensor idempotency write failed for %s.",
+            reading_id,
+        )
+        return "failed", None
+
+
+def sensor_payload_matches(
+    existing: dict,
+    expected: dict,
+    user_id: str,
+    device_id: str,
+    reading_id: str,
+) -> bool:
+    """Compare immutable reading identity and measurements, ignoring receive time."""
+    if (
+        str(existing.get("id") or "") != reading_id
+        or str(existing.get("user_id") or "") != user_id
+        or str(existing.get("device_id") or "") != device_id
+    ):
+        return False
+
+    fields = (
+        "timestamp",
+        "heart_rate_bpm",
+        "hrv_ms",
+        "gsr_raw",
+        "skin_temperature_c",
+        "accel_x_g",
+        "accel_y_g",
+        "accel_z_g",
+        "gyro_x_dps",
+        "gyro_y_dps",
+        "gyro_z_dps",
+        "signal_quality",
+        "source",
+        "ibi_features",
+    )
+    return all(existing.get(field) == expected.get(field) for field in fields)
+
+
 def store_sensor_reading(
     user_id: str,
     device_id: str,
@@ -3646,13 +3776,157 @@ def store_sensor_reading(
 
     payload = prepare_sensor_payload(reading)
 
-    reading_id = str(uuid.uuid4())
+    reading_id = reading.reading_id or uuid.uuid4().hex
 
     ibi_json = (
         json.dumps(reading.ibi_ms)
         if reading.ibi_ms
         else None
     )
+
+    # A duplicate upload can arrive after the backend committed SQLite but
+    # before the ESP32 received the response. Reuse the original record and
+    # cloud outbox instead of running inference or creating a second event.
+    if reading.reading_id:
+        with db_connection() as db:
+            existing_row = db.execute(
+                "SELECT * FROM sensor_readings WHERE id = ?",
+                (reading_id,),
+            ).fetchone()
+            outbox_row = db.execute(
+                "SELECT payload_json FROM sensor_firestore_outbox WHERE reading_id = ? AND user_id = ?",
+                (reading_id, user_id),
+            ).fetchone()
+
+        if existing_row is not None:
+            existing_local = dict(existing_row)
+            if (
+                str(existing_local.get("user_id") or "") != user_id
+                or str(existing_local.get("device_id") or "") != device_id
+                or existing_local.get("ibi_ms_json") != ibi_json
+                or any(
+                    existing_local.get(field) != payload.get(field)
+                    for field in (
+                        "timestamp", "heart_rate_bpm", "hrv_ms", "gsr_raw",
+                        "skin_temperature_c", "accel_x_g", "accel_y_g",
+                        "accel_z_g", "gyro_x_dps", "gyro_y_dps",
+                        "gyro_z_dps", "signal_quality", "source",
+                    )
+                )
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="This reading ID was already used for a different sensor payload.",
+                )
+
+            if outbox_row is not None:
+                stored = json.loads(outbox_row["payload_json"])
+            else:
+                stored = {
+                    "id": reading_id,
+                    "user_id": user_id,
+                    "device_id": device_id,
+                    "received_at": existing_local["received_at"],
+                    **{
+                        field: existing_local.get(field)
+                        for field in (
+                            "timestamp", "heart_rate_bpm", "hrv_ms", "gsr_raw",
+                            "skin_temperature_c", "accel_x_g", "accel_y_g",
+                            "accel_z_g", "gyro_x_dps", "gyro_y_dps",
+                            "gyro_z_dps", "signal_quality", "source",
+                        )
+                    },
+                    "ibi_features": payload.get("ibi_features"),
+                    "stress_score": existing_local.get("stress_score"),
+                    "stress_probability": existing_local.get("stress_probability"),
+                    "stress_status": existing_local.get("stress_status"),
+                }
+
+            if not sensor_payload_matches(
+                stored, payload, user_id, device_id, reading_id
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="This reading ID does not match its previously stored sensor payload.",
+                )
+
+            cloud_status, existing_cloud = firestore_create_sensor_reading(stored)
+            if cloud_status == "exists":
+                if not sensor_payload_matches(
+                    existing_cloud or {}, payload, user_id, device_id, reading_id
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="This reading ID already belongs to a different cloud record.",
+                    )
+                stored = existing_cloud
+                cloud_status = "synced"
+            elif cloud_status != "synced":
+                enqueue_sensor_firestore_sync(user_id, reading_id, stored)
+
+            require_cloud_persistence("Sensor reading", cloud_status)
+            if cloud_status == "synced":
+                with db_connection() as db:
+                    db.execute(
+                        "DELETE FROM sensor_firestore_outbox WHERE reading_id = ? AND user_id = ?",
+                        (reading_id, user_id),
+                    )
+
+            # If the first request committed a high-stress event locally but
+            # lost its HTTP response, retry that event before acknowledging the
+            # duplicate sensor upload. The event ID is deterministic.
+            event_id = "stress-" + reading_id
+            with db_connection() as db:
+                existing_event = db.execute(
+                    """
+                    SELECT event_id, reading_id, stress_probability, occurred_at
+                    FROM high_stress_events
+                    WHERE event_id = ? AND user_id = ?
+                    """,
+                    (event_id, user_id),
+                ).fetchone()
+                event_outbox = db.execute(
+                    """
+                    SELECT payload_json FROM stress_event_firestore_outbox
+                    WHERE event_id = ? AND user_id = ?
+                    """,
+                    (event_id, user_id),
+                ).fetchone()
+            if existing_event is not None:
+                if event_outbox is not None:
+                    event_payload = json.loads(event_outbox["payload_json"])
+                else:
+                    event_payload = {
+                        "event_id": event_id,
+                        "user_id": user_id,
+                        "reading_id": reading_id,
+                        "stress_probability": existing_event["stress_probability"],
+                        "occurred_at": existing_event["occurred_at"],
+                    }
+                event_cloud_status = firestore_write(
+                    ("users", user_id, "high_stress_events"),
+                    event_id,
+                    event_payload,
+                )
+                if event_cloud_status != "synced":
+                    enqueue_stress_event_firestore_sync(
+                        user_id, event_id, event_payload
+                    )
+                require_cloud_persistence("High-stress event", event_cloud_status)
+
+            duplicate_prediction = {
+                "status": stored.get("stress_status") or "duplicate_reading",
+                "stress_score": stored.get("stress_score"),
+                "stress_probability": stored.get("stress_probability"),
+                "duplicate": True,
+            }
+            return {
+                "reading": stored,
+                "cloud_sync": cloud_status,
+                "stress": duplicate_prediction,
+                "haptic_nudge": {"queued": False, "reason": "duplicate_reading"},
+                "duplicate": True,
+            }
 
     with db_connection() as db:
 
@@ -3763,13 +4037,30 @@ def store_sensor_reading(
             ),
         )
 
-    cloud_status = firestore_write(
-        ("users", user_id, "sensor_readings"),
-        reading_id,
-        stored
-    )
+    if reading.reading_id:
+        cloud_status, existing_cloud = firestore_create_sensor_reading(stored)
+        if cloud_status == "exists":
+            if not sensor_payload_matches(
+                existing_cloud or {}, payload, user_id, device_id, reading_id
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="This reading ID already belongs to a different cloud record.",
+                )
+            stored = existing_cloud
+            cloud_status = "synced"
+    else:
+        cloud_status = firestore_write(
+            ("users", user_id, "sensor_readings"),
+            reading_id,
+            stored
+        )
     if cloud_status != "synced":
         enqueue_sensor_firestore_sync(user_id, reading_id, stored)
+    require_cloud_persistence("Sensor reading", cloud_status)
+    event_cloud_status = prediction.get("cloud_event_sync")
+    if event_cloud_status is not None:
+        require_cloud_persistence("High-stress event", event_cloud_status)
 
     haptic_nudge = (
         maybe_queue_personal_haptic_nudge(user_id, device_id, stored)
@@ -4352,10 +4643,15 @@ def readiness():
             detail={"status": "not_ready", "web_authentication": "not_configured"},
         )
 
-    if APP_ENV != "development" and FIRESTORE_CLIENT is None:
+    firestore_reachable = firestore_connectivity_check() if FIRESTORE_CLIENT is not None else False
+    if APP_ENV != "development" and not firestore_reachable:
+        persistence_state = (
+            "firestore_not_configured" if FIRESTORE_CLIENT is None
+            else "firestore_unreachable"
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"status": "not_ready", "persistence": "firestore_not_configured"},
+            detail={"status": "not_ready", "persistence": persistence_state},
         )
 
     return {
@@ -4369,15 +4665,15 @@ def readiness():
             "configured" if firebase_web_configured() else "not_configured"
         ),
         "firestore_client": (
-            "configured" if FIRESTORE_CLIENT is not None else "not_configured"
+            "reachable" if firestore_reachable else "not_configured"
         ),
         "persistence_mode": (
-            "sqlite_with_firestore_backup"
-            if FIRESTORE_CLIENT is not None else "local_sqlite_only"
+            "firestore_durable_with_sqlite_cache"
+            if firestore_reachable else "local_sqlite_only"
         ),
         "note": (
-            "Configuration presence only; this probe does not verify remote "
-            "Firestore connectivity or restart-proof local outbox storage."
+            "Production write endpoints acknowledge user data only after Firestore "
+            "confirms the write. SQLite is an ephemeral local cache/retry buffer."
         ),
     }
 
@@ -4633,6 +4929,8 @@ def pair_device(
             )
 
     cloud_sync = sync_device_record(record)
+    for scope, sync_status in cloud_sync.items():
+        require_cloud_persistence(f"Device {scope} metadata", sync_status)
     return {
         "success": True,
         "device_id": payload.device_id,
@@ -4687,6 +4985,8 @@ def unpair_device(
         ).fetchone()
 
     cloud_sync = sync_device_record(dict(row))
+    for scope, sync_status in cloud_sync.items():
+        require_cloud_persistence(f"Device {scope} metadata", sync_status)
     return {
         "success": True,
         "device_id": device_id,
@@ -5422,16 +5722,13 @@ def get_settings(
 
 
 def cancel_pending_haptic_commands_for_user(user_id: str) -> int:
-    """Cancel local and cloud-only haptic commands when a user opts out."""
-    cloud_commands = []
-    if FIRESTORE_CLIENT is not None:
-        cloud_commands = firestore_read_collection(
-            ("users", user_id, "haptic_commands"),
-            limit=500,
-            order_by="created_at",
-            descending=True,
-        )
+    """Disable haptics, persist OFF first, then cancel every known pending cloud cue.
 
+    Writing the OFF preference before enumerating/cancelling commands is important:
+    when Firestore is temporarily unreadable, the device still sees the cloud opt-out
+    after a process restart. Re-enabling calls this function again, so stale commands
+    must be fully reconciled before the cloud preference can become ON.
+    """
     payloads_to_sync = {}
     with db_connection() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -5474,6 +5771,45 @@ def cancel_pending_haptic_commands_for_user(user_id: str) -> int:
             row["command_status"] = "cancelled"
             payloads_to_sync[str(row["command_id"])] = row
 
+    # Persist the OFF preference before reading/cancelling commands. If the
+    # later read or any command write fails, the device remains opted out.
+    preferences = get_settings(user_id)
+    preference_payload = {
+        "user_id": user_id,
+        "haptic_enabled": False,
+        "music_mode": preferences.get("music_mode", "manual"),
+        "warning_sound_enabled": preferences.get("warning_sound_enabled", False),
+        "notifications_enabled": preferences.get("notifications_enabled", False),
+        "monitoring_interval_seconds": preferences.get(
+            "monitoring_interval_seconds", DEFAULT_MONITORING_INTERVAL_SECONDS
+        ),
+        "monitoring_interval_value": preferences.get("monitoring_interval_value", 10),
+        "monitoring_interval_unit": preferences.get("monitoring_interval_unit", "minutes"),
+        "updated_at": iso(),
+    }
+    preference_status = sync_firestore_document(
+        user_id,
+        ("users", user_id, "settings"),
+        "preferences",
+        preference_payload,
+    )
+    require_cloud_persistence("Haptic opt-out preference", preference_status)
+
+    cloud_commands, read_succeeded = firestore_read_collection_checked(
+        ("users", user_id, "haptic_commands"),
+        limit=500,
+        order_by="created_at",
+        descending=True,
+    )
+    if not read_succeeded and APP_ENV != "development":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Haptic feedback is OFF, but pending commands could not be checked. "
+                "Keep haptics OFF and retry before enabling them again."
+            ),
+        )
+
     for item in cloud_commands:
         command_id = str(item.get("command_id") or item.get("document_id") or "")
         if (
@@ -5506,7 +5842,13 @@ def cancel_pending_haptic_commands_for_user(user_id: str) -> int:
         payloads_to_sync[command_id] = cloud_payload
 
     for command_id, command in payloads_to_sync.items():
-        sync_haptic_command_to_firestore(user_id, command_id, command)
+        cloud_status = sync_haptic_command_to_firestore(
+            user_id, command_id, command
+        )
+        require_cloud_persistence(
+            "Pending haptic command cancellation",
+            cloud_status,
+        )
 
     return len(payloads_to_sync)
 
@@ -5552,6 +5894,7 @@ def set_haptic_setting(
             "updated_at": iso()
         }
     )
+    require_cloud_persistence("Haptic preference", cloud_sync)
 
     return {
         "success": True,
@@ -5630,6 +5973,7 @@ def create_haptic_command(
     cloud_sync = sync_haptic_command_to_firestore(
         user_id, command_id, command
     )
+    require_cloud_persistence("Haptic command", cloud_sync)
     return {
         "success": True,
         "command_id": command_id,
@@ -5944,6 +6288,7 @@ def acknowledge_device_command(
     cloud_sync = sync_haptic_command_to_firestore(
         user_id, command_id, dict(command_row)
     )
+    require_cloud_persistence("Haptic command acknowledgement", cloud_sync)
     return {
         "success": True,
         "status": "acknowledged",
@@ -6179,8 +6524,9 @@ def save_recovery_session(
         session_id,
         session_doc
     )
-    if cloud_sync not in {"synced", "not_configured"}:
+    if cloud_sync != "synced":
         enqueue_recovery_session_firestore_sync(user_id, session_id, session_doc)
+    require_cloud_persistence("Recovery session", cloud_sync)
 
     comparison = build_recovery_comparison(
         before,
@@ -6562,6 +6908,7 @@ def set_monitoring_interval(
             "updated_at": updated_at,
         },
     )
+    require_cloud_persistence("Monitoring interval preference", cloud_sync)
     return {
         "success": True,
         "monitoring_interval_seconds": interval_seconds,
@@ -6610,6 +6957,7 @@ def set_recovery_preferences(
             "updated_at": updated_at,
         },
     )
+    require_cloud_persistence("Recovery preferences", cloud_sync)
     return {
         "success": True,
         "music_mode": payload.music_mode,
@@ -6846,14 +7194,16 @@ def set_default_music_track(
         cloud_id = str(item.get("track_id") or item.get("document_id") or "")
         item["is_default"] = cloud_id == track_id
         if cloud_id:
-            sync_firestore_document(
+            sync_status = sync_firestore_document(
                 user_id, ("users", user_id, "music_tracks"), cloud_id, item
             )
+            require_cloud_persistence("Music default selection", sync_status)
     selected_doc = dict(selected)
     selected_doc["is_default"] = True
-    sync_firestore_document(
+    sync_status = sync_firestore_document(
         user_id, ("users", user_id, "music_tracks"), track_id, selected_doc
     )
+    require_cloud_persistence("Music default selection", sync_status)
     return {"success": True, "default_track_id": track_id}
 
 
@@ -7019,10 +7369,11 @@ def save_personal_feedback(
             (user_id, payload.reading_id),
         ).fetchone()
     item = dict(saved)
-    sync_firestore_document(
+    cloud_sync = sync_firestore_document(
         user_id, ("users", user_id, "reading_feedback"),
         item["reading_id"], item
     )
+    require_cloud_persistence("Personal feedback", cloud_sync)
     return {"success": True, "feedback": item,
             "notice": "This is user-provided context, not a clinical ground-truth label."}
 
@@ -7255,6 +7606,7 @@ def save_blink_summary(
     cloud_sync = sync_firestore_document(
         user_id, ("users", user_id, "blink_summaries"), summary_id, summary
     )
+    require_cloud_persistence("Blink summary", cloud_sync)
     return {"success": True, "summary": summary, "cloud_sync": cloud_sync}
 
 
