@@ -3334,6 +3334,27 @@ def maybe_queue_personal_haptic_nudge(
             "SELECT haptic_enabled FROM user_settings WHERE user_id = ?",
             (user_id,),
         ).fetchone()
+        if current_settings is None:
+            # A Render restart may clear the local SQLite row. get_settings()
+            # has already rehydrated the effective UID-scoped Firestore
+            # preference; restore that opt-in under the write lock before the
+            # final safety check. A concurrent local opt-out wins this race.
+            db.execute(
+                """
+                INSERT OR IGNORE INTO user_settings (
+                    user_id, haptic_enabled, updated_at
+                ) VALUES (?, ?, ?)
+                """,
+                (
+                    user_id,
+                    int(bool(settings.get("haptic_enabled"))),
+                    str(settings.get("updated_at") or iso()),
+                ),
+            )
+            current_settings = db.execute(
+                "SELECT haptic_enabled FROM user_settings WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
         if current_settings is None or not bool(current_settings["haptic_enabled"]):
             return {"queued": False, "reason": "haptic_opt_out"}
 
