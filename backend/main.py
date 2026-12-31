@@ -1676,6 +1676,14 @@ class StrictModel(BaseModel):
 
 class SensorReadingIn(StrictModel):
 
+    # Optional client-generated idempotency key. ESP32 firmware retains this
+    # ID with each queued payload so an ACK lost after a successful cloud write
+    # cannot create a second reading when the same payload is retried.
+    reading_id: str | None = Field(
+        default=None, min_length=16, max_length=64,
+        pattern=r"^[0-9a-f]{16,64}$",
+    )
+
     timestamp: datetime | None = None
 
     heart_rate_bpm: float | None = Field(
@@ -3676,6 +3684,85 @@ def retry_sensor_firestore_outbox(limit: int = 25) -> int:
     return synced
 
 
+def firestore_create_sensor_reading(payload: dict) -> tuple[str, dict | None]:
+    """Create a sensor document once; read it back when the create may be a retry.
+
+    Firestore's document create precondition is the cross-instance idempotency
+    guard. A retry after a lost HTTP response receives ALREADY_EXISTS, then
+    verifies the existing document instead of overwriting another payload.
+    """
+    if FIRESTORE_CLIENT is None:
+        return "not_configured", None
+
+    user_id = str(payload.get("user_id") or "")
+    reading_id = str(payload.get("id") or "")
+    if not user_id or not reading_id:
+        return "failed", None
+
+    try:
+        document_ref = (
+            FIRESTORE_CLIENT.collection("users")
+            .document(user_id)
+            .collection("sensor_readings")
+            .document(reading_id)
+        )
+        try:
+            document_ref.create(payload)
+            return "synced", None
+        except Exception:
+            # The create may have committed but the response was lost, or the
+            # document may already exist from an earlier delivery. A bounded
+            # read distinguishes those cases from a Firestore outage.
+            snapshot = document_ref.get(timeout=3)
+            if not snapshot.exists:
+                logger.exception(
+                    "Firestore sensor create failed without an existing document for %s.",
+                    reading_id,
+                )
+                return "failed", None
+            return "exists", snapshot.to_dict() or {}
+    except Exception:
+        logger.exception(
+            "Firestore sensor idempotency write failed for %s.",
+            reading_id,
+        )
+        return "failed", None
+
+
+def sensor_payload_matches(
+    existing: dict,
+    expected: dict,
+    user_id: str,
+    device_id: str,
+    reading_id: str,
+) -> bool:
+    """Compare immutable reading identity and measurements, ignoring receive time."""
+    if (
+        str(existing.get("id") or "") != reading_id
+        or str(existing.get("user_id") or "") != user_id
+        or str(existing.get("device_id") or "") != device_id
+    ):
+        return False
+
+    fields = (
+        "timestamp",
+        "heart_rate_bpm",
+        "hrv_ms",
+        "gsr_raw",
+        "skin_temperature_c",
+        "accel_x_g",
+        "accel_y_g",
+        "accel_z_g",
+        "gyro_x_dps",
+        "gyro_y_dps",
+        "gyro_z_dps",
+        "signal_quality",
+        "source",
+        "ibi_features",
+    )
+    return all(existing.get(field) == expected.get(field) for field in fields)
+
+
 def store_sensor_reading(
     user_id: str,
     device_id: str,
@@ -3684,13 +3771,108 @@ def store_sensor_reading(
 
     payload = prepare_sensor_payload(reading)
 
-    reading_id = str(uuid.uuid4())
+    reading_id = reading.reading_id or uuid.uuid4().hex
 
     ibi_json = (
         json.dumps(reading.ibi_ms)
         if reading.ibi_ms
         else None
     )
+
+    # A duplicate upload can arrive after the backend committed SQLite but
+    # before the ESP32 received the response. Reuse the original record and
+    # cloud outbox instead of running inference or creating a second event.
+    if reading.reading_id:
+        with db_connection() as db:
+            existing_row = db.execute(
+                "SELECT * FROM sensor_readings WHERE id = ?",
+                (reading_id,),
+            ).fetchone()
+            outbox_row = db.execute(
+                "SELECT payload_json FROM sensor_firestore_outbox WHERE reading_id = ? AND user_id = ?",
+                (reading_id, user_id),
+            ).fetchone()
+
+        if existing_row is not None:
+            existing_local = dict(existing_row)
+            if (
+                str(existing_local.get("user_id") or "") != user_id
+                or str(existing_local.get("device_id") or "") != device_id
+                or existing_local.get("ibi_ms_json") != ibi_json
+                or any(
+                    existing_local.get(field) != payload.get(field)
+                    for field in (
+                        "timestamp", "heart_rate_bpm", "hrv_ms", "gsr_raw",
+                        "skin_temperature_c", "accel_x_g", "accel_y_g",
+                        "accel_z_g", "gyro_x_dps", "gyro_y_dps",
+                        "gyro_z_dps", "signal_quality", "source",
+                    )
+                )
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="This reading ID was already used for a different sensor payload.",
+                )
+
+            if outbox_row is not None:
+                stored = json.loads(outbox_row["payload_json"])
+            else:
+                stored = {
+                    "id": reading_id,
+                    "user_id": user_id,
+                    "device_id": device_id,
+                    "received_at": existing_local["received_at"],
+                    **{
+                        field: existing_local.get(field)
+                        for field in (
+                            "timestamp", "heart_rate_bpm", "hrv_ms", "gsr_raw",
+                            "skin_temperature_c", "accel_x_g", "accel_y_g",
+                            "accel_z_g", "gyro_x_dps", "gyro_y_dps",
+                            "gyro_z_dps", "signal_quality", "source",
+                        )
+                    },
+                    "ibi_features": payload.get("ibi_features"),
+                    "stress_score": existing_local.get("stress_score"),
+                    "stress_probability": existing_local.get("stress_probability"),
+                    "stress_status": existing_local.get("stress_status"),
+                }
+
+            if not sensor_payload_matches(
+                stored, payload, user_id, device_id, reading_id
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="This reading ID does not match its previously stored sensor payload.",
+                )
+
+            cloud_status, existing_cloud = firestore_create_sensor_reading(stored)
+            if cloud_status == "exists":
+                if not sensor_payload_matches(
+                    existing_cloud or {}, payload, user_id, device_id, reading_id
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="This reading ID already belongs to a different cloud record.",
+                    )
+                stored = existing_cloud
+                cloud_status = "synced"
+            elif cloud_status != "synced":
+                enqueue_sensor_firestore_sync(user_id, reading_id, stored)
+
+            require_cloud_persistence("Sensor reading", cloud_status)
+            duplicate_prediction = {
+                "status": stored.get("stress_status") or "duplicate_reading",
+                "stress_score": stored.get("stress_score"),
+                "stress_probability": stored.get("stress_probability"),
+                "duplicate": True,
+            }
+            return {
+                "reading": stored,
+                "cloud_sync": cloud_status,
+                "stress": duplicate_prediction,
+                "haptic_nudge": {"queued": False, "reason": "duplicate_reading"},
+                "duplicate": True,
+            }
 
     with db_connection() as db:
 
@@ -3801,11 +3983,24 @@ def store_sensor_reading(
             ),
         )
 
-    cloud_status = firestore_write(
-        ("users", user_id, "sensor_readings"),
-        reading_id,
-        stored
-    )
+    if reading.reading_id:
+        cloud_status, existing_cloud = firestore_create_sensor_reading(stored)
+        if cloud_status == "exists":
+            if not sensor_payload_matches(
+                existing_cloud or {}, payload, user_id, device_id, reading_id
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="This reading ID already belongs to a different cloud record.",
+                )
+            stored = existing_cloud
+            cloud_status = "synced"
+    else:
+        cloud_status = firestore_write(
+            ("users", user_id, "sensor_readings"),
+            reading_id,
+            stored
+        )
     if cloud_status != "synced":
         enqueue_sensor_firestore_sync(user_id, reading_id, stored)
     require_cloud_persistence("Sensor reading", cloud_status)
