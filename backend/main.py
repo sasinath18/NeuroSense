@@ -5225,6 +5225,87 @@ def get_settings(
     }
 
 
+def cancel_pending_haptic_commands_for_user(user_id: str) -> int:
+    """Cancel local and cloud-only haptic commands when a user opts out."""
+    cloud_commands = []
+    if FIRESTORE_CLIENT is not None:
+        cloud_commands = firestore_read_collection(
+            ("users", user_id, "haptic_commands"),
+            limit=500,
+            order_by="created_at",
+            descending=True,
+        )
+
+    payloads_to_sync = {}
+    with db_connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        local_rows = db.execute(
+            """
+            SELECT command_id, user_id, device_id, duration_ms,
+                   command_status, created_at, delivered_at, acknowledged_at
+            FROM haptic_commands
+            WHERE user_id = ?
+            """,
+            (user_id,),
+        ).fetchall()
+        local_by_id = {str(row["command_id"]): dict(row) for row in local_rows}
+
+        active_rows = [
+            dict(row) for row in local_rows
+            if str(row["command_status"]) in {"pending", "delivered"}
+        ]
+        if active_rows:
+            db.execute(
+                """
+                UPDATE haptic_commands
+                SET command_status = 'cancelled'
+                WHERE user_id = ?
+                  AND command_status IN ('pending', 'delivered')
+                """,
+                (user_id,),
+            )
+
+        for row in active_rows:
+            row["command_status"] = "cancelled"
+            payloads_to_sync[str(row["command_id"])] = row
+
+    for item in cloud_commands:
+        command_id = str(item.get("command_id") or item.get("document_id") or "")
+        if (
+            not command_id
+            or str(item.get("user_id") or user_id) != user_id
+            or str(item.get("command_status") or "") not in {"pending", "delivered"}
+        ):
+            continue
+
+        local = local_by_id.get(command_id)
+        if local is not None:
+            local_status = (
+                "cancelled"
+                if local["command_status"] in {"pending", "delivered"}
+                else str(local["command_status"])
+            )
+            if local_status == "cancelled":
+                cancelled_payload = dict(local)
+                cancelled_payload["command_status"] = "cancelled"
+                payloads_to_sync.setdefault(command_id, cancelled_payload)
+            # Preserve terminal local states (ACKed/expired) over stale cloud snapshots.
+            continue
+
+        cloud_payload = dict(item)
+        cloud_payload.update({
+            "command_id": command_id,
+            "user_id": user_id,
+            "command_status": "cancelled",
+        })
+        payloads_to_sync[command_id] = cloud_payload
+
+    for command_id, command in payloads_to_sync.items():
+        sync_haptic_command_to_firestore(user_id, command_id, command)
+
+    return len(payloads_to_sync)
+
+
 @app.put("/api/settings/haptic")
 def set_haptic_setting(
     payload: HapticSettingIn,
@@ -5232,7 +5313,7 @@ def set_haptic_setting(
 ):
 
     with db_connection() as db:
-
+        db.execute("BEGIN IMMEDIATE")
         db.execute(
             """
             INSERT INTO user_settings (
@@ -5254,6 +5335,11 @@ def set_haptic_setting(
             )
         )
 
+    cancelled_commands = (
+        cancel_pending_haptic_commands_for_user(user_id)
+        if not payload.haptic_enabled
+        else 0
+    )
     current_preferences = get_settings(user_id)
     cloud_sync = sync_firestore_document(
         user_id, ("users", user_id, "settings"),
@@ -5274,6 +5360,7 @@ def set_haptic_setting(
         "success": True,
         "haptic_enabled": payload.haptic_enabled,
         "cloud_sync": cloud_sync,
+        "cancelled_commands": cancelled_commands,
     }
 
 
