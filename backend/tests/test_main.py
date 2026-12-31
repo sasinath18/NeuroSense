@@ -100,9 +100,11 @@ class FakeStorageBucket:
 def client(tmp_path, monkeypatch):
     """Start the API with an isolated test database and no cloud services."""
     monkeypatch.setattr(api, "DB_PATH", tmp_path / "neurosense_test.db")
-    # Keep the app's background scheduler out of tests that invoke
-    # create_due_summaries() directly; avoid a 60-second wake-up race on SQLite.
-    monkeypatch.setattr(api, "SUMMARY_SCHEDULER_INTERVAL_SECONDS", 3600)
+    # These tests exercise summary generation directly. Disable the background
+    # loop so it cannot contend for the same isolated SQLite file.
+    async def idle_summary_scheduler():
+        return None
+    monkeypatch.setattr(api, "summary_scheduler", idle_summary_scheduler)
     monkeypatch.setattr(api, "APP_ENV", "development")
     monkeypatch.setattr(api, "FIREBASE_APP", None)
     monkeypatch.setattr(api, "FIRESTORE_CLIENT", None)
