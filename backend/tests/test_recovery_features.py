@@ -14,6 +14,9 @@ from backend import main as api
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(api, "DB_PATH", tmp_path / "neurosense_features.db")
+    # The tests call summary generation directly; prevent periodic wake-up
+    # from colliding with those explicit SQLite transactions.
+    monkeypatch.setattr(api, "SUMMARY_SCHEDULER_INTERVAL_SECONDS", 3600)
     monkeypatch.setattr(api, "MUSIC_STORAGE_DIR", tmp_path / "music")
     monkeypatch.setattr(api, "APP_ENV", "development")
     monkeypatch.setattr(api, "FIREBASE_APP", None)
