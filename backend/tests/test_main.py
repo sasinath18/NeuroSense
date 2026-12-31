@@ -3798,8 +3798,8 @@ def test_telegram_invitation_is_bound_to_one_chat_and_same_chat_retry_is_safe(cl
     assert listed.json()["contacts"][0]["status"] == "connected"
 
 
-def test_firestore_telegram_invite_claim_atomically_owns_both_invite_and_chat(monkeypatch):
-    """One invite belongs to one chat and one chat belongs to one invite/UID."""
+def test_firestore_telegram_invite_claim_atomically_owns_both_invite_chat_and_contact(monkeypatch):
+    """Invite, private chat link and active contact are one atomic claim."""
     from datetime import datetime, timedelta, timezone
 
     owner_a = "neurosense-telegram-firestore-invite-owner-a"
@@ -3807,6 +3807,8 @@ def test_firestore_telegram_invite_claim_atomically_owns_both_invite_and_chat(mo
     invite_a = "telegram-invite-claim-a"
     invite_b = "telegram-invite-claim-b"
     now = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+    chat_id = "440001"
+    chat_document_id = api.telegram_chat_document_id(chat_id)
 
     class FakeSnapshot:
         def __init__(self, payload):
@@ -3838,11 +3840,18 @@ def test_firestore_telegram_invite_claim_atomically_owns_both_invite_and_chat(mo
             return FakeSnapshot(self.payload)
 
     class FakeCollection:
-        def __init__(self, owner):
+        def __init__(self, owner, collection_name):
             self.owner = owner
+            self.collection_name = collection_name
 
         def document(self, document_id):
-            return fake.invites[(self.owner, document_id)]
+            if self.collection_name == "telegram_emergency_invites":
+                return fake.invites[(self.owner, document_id)]
+            assert self.collection_name == "telegram_emergency_contacts"
+            return fake.contacts.setdefault(
+                (self.owner, document_id),
+                FakeDocument(),
+            )
 
     class FakeFirestore:
         def __init__(self):
@@ -3862,6 +3871,7 @@ def test_firestore_telegram_invite_claim_atomically_owns_both_invite_and_chat(mo
                 }),
             }
             self.chat_link = FakeDocument()
+            self.contacts = {}
             self.transactions = []
 
         def transaction(self):
@@ -3875,37 +3885,35 @@ def test_firestore_telegram_invite_claim_atomically_owns_both_invite_and_chat(mo
     monkeypatch.setattr(
         api,
         "telegram_user_collection",
-        lambda owner, name: (
-            FakeCollection(owner)
-            if name == "telegram_emergency_invites"
-            else (_ for _ in ()).throw(AssertionError("Unexpected Firestore collection"))
-        ),
+        lambda owner, name: FakeCollection(owner, name),
     )
     monkeypatch.setattr(
         api,
         "telegram_global_document",
         lambda name, document_id: (
             fake.chat_link
-            if name == "telegram_chat_links"
-            else (_ for _ in ()).throw(AssertionError("Unexpected global Firestore collection"))
+            if name == "telegram_chat_links" and document_id == chat_document_id
+            else (_ for _ in ()).throw(AssertionError("Unexpected global Firestore document"))
         ),
     )
 
-    first = api.claim_telegram_invite_for_chat(owner_a, invite_a, "440001", now)
-    same_chat_retry = api.claim_telegram_invite_for_chat(owner_a, invite_a, "440001", now)
+    first = api.claim_telegram_invite_for_chat(owner_a, invite_a, chat_id, now)
+    same_chat_retry = api.claim_telegram_invite_for_chat(owner_a, invite_a, chat_id, now)
     second_chat = api.claim_telegram_invite_for_chat(owner_a, invite_a, "440002", now)
-    second_invite_same_chat = api.claim_telegram_invite_for_chat(owner_b, invite_b, "440001", now)
+    second_invite_same_chat = api.claim_telegram_invite_for_chat(owner_b, invite_b, chat_id, now)
 
     assert first == "claimed"
     assert same_chat_retry == "claimed"
     assert second_chat == "already_connected"
     assert second_invite_same_chat == "chat_already_linked"
-    assert fake.invites[(owner_a, invite_a)].payload["connected_chat_id"] == "440001"
+    assert fake.invites[(owner_a, invite_a)].payload["connected_chat_id"] == chat_id
     assert fake.invites[(owner_b, invite_b)].payload.get("connected_chat_id") is None
     assert fake.chat_link.payload["user_id"] == owner_a
     assert fake.chat_link.payload["invite_id"] == invite_a
-    assert [tx.writes for tx in fake.transactions] == [2, 1, 0, 0]
-    assert all(tx.reads == 2 for tx in fake.transactions)
+    assert fake.contacts[(owner_a, chat_document_id)].payload["active"] is True
+    assert fake.contacts[(owner_a, chat_document_id)].payload["user_id"] == owner_a
+    assert [tx.writes for tx in fake.transactions] == [3, 2, 0, 0]
+    assert all(tx.reads == 3 for tx in fake.transactions)
 
 
 
