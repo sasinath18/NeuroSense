@@ -5282,25 +5282,82 @@ def acknowledge_device_command(
     device = authenticated_device(device_id, x_device_token)
     user_id = str(device["user_id"])
 
+    # Rehydrate an already-delivered command after an ephemeral SQLite reset.
     with db_connection() as db:
-        cursor = db.execute(
-            """
-            UPDATE haptic_commands
-            SET command_status = 'acknowledged', acknowledged_at = ?
-            WHERE command_id = ? AND device_id = ?
-            AND user_id = ? AND command_status = 'delivered'
-            """,
-            (iso(), command_id, device_id, user_id),
-        )
-        if cursor.rowcount == 0:
-            raise HTTPException(
-                status_code=404,
-                detail="Command not found or already acknowledged."
-            )
         command_row = db.execute(
-            "SELECT * FROM haptic_commands WHERE command_id = ?",
-            (command_id,),
+            """
+            SELECT * FROM haptic_commands
+            WHERE command_id = ? AND device_id = ? AND user_id = ?
+            """,
+            (command_id, device_id, user_id),
         ).fetchone()
+
+    if command_row is None:
+        cloud_command = firestore_read_document(
+            ("users", user_id, "haptic_commands"), command_id
+        )
+        if (
+            not cloud_command
+            or str(cloud_command.get("command_id") or command_id) != command_id
+            or str(cloud_command.get("user_id") or "") != user_id
+            or str(cloud_command.get("device_id") or "") != device_id
+            or str(cloud_command.get("command_status") or "") not in {"delivered", "acknowledged"}
+        ):
+            raise HTTPException(status_code=404, detail="Delivered command not found.")
+        duration_ms = int(cloud_command.get("duration_ms") or 0)
+        if not 100 <= duration_ms <= 3000:
+            raise HTTPException(status_code=422, detail="Stored command duration is invalid.")
+        with db_connection() as db:
+            db.execute(
+                """
+                INSERT OR IGNORE INTO haptic_commands (
+                    command_id, user_id, device_id, duration_ms,
+                    command_status, created_at, delivered_at, acknowledged_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    command_id, user_id, device_id, duration_ms,
+                    str(cloud_command["command_status"]),
+                    str(cloud_command.get("created_at") or iso()),
+                    cloud_command.get("delivered_at"),
+                    cloud_command.get("acknowledged_at"),
+                ),
+            )
+
+    with db_connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        command_row = db.execute(
+            """
+            SELECT * FROM haptic_commands
+            WHERE command_id = ? AND device_id = ? AND user_id = ?
+            """,
+            (command_id, device_id, user_id),
+        ).fetchone()
+        if command_row is None:
+            raise HTTPException(status_code=404, detail="Command not found.")
+        already_acknowledged = command_row["command_status"] == "acknowledged"
+        if not already_acknowledged:
+            if command_row["command_status"] != "delivered":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Only delivered commands can be acknowledged.",
+                )
+            db.execute(
+                """
+                UPDATE haptic_commands
+                SET command_status = 'acknowledged', acknowledged_at = ?
+                WHERE command_id = ? AND device_id = ? AND user_id = ?
+                  AND command_status = 'delivered'
+                """,
+                (iso(), command_id, device_id, user_id),
+            )
+            command_row = db.execute(
+                """
+                SELECT * FROM haptic_commands
+                WHERE command_id = ? AND device_id = ? AND user_id = ?
+                """,
+                (command_id, device_id, user_id),
+            ).fetchone()
 
     cloud_sync = sync_haptic_command_to_firestore(
         user_id, command_id, dict(command_row)
@@ -5308,6 +5365,7 @@ def acknowledge_device_command(
     return {
         "success": True,
         "status": "acknowledged",
+        "already_acknowledged": already_acknowledged,
         "cloud_sync": cloud_sync,
     }
 
