@@ -926,6 +926,42 @@ def firestore_write(
         return "failed"
 
 
+def require_cloud_persistence(operation: str, cloud_status: str) -> None:
+    """Do not acknowledge production writes unless Firestore confirms durability.
+
+    SQLite remains a local cache and retry buffer. On the ephemeral Render
+    filesystem, a queued-only write is not durable across a process restart.
+    Development keeps its local-only workflow.
+    """
+    if APP_ENV == "development" or cloud_status == "synced":
+        return
+
+    if cloud_status == "not_configured":
+        detail = f"{operation} was not saved because durable cloud storage is not configured."
+    else:
+        detail = f"{operation} was not confirmed saved to cloud storage. Please retry."
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=detail,
+    )
+
+
+def firestore_connectivity_check() -> bool:
+    """Verify that the configured Firestore client can reach the remote service."""
+    if FIRESTORE_CLIENT is None:
+        return False
+    try:
+        # A read of a dedicated, non-user document checks remote reachability
+        # without creating or changing application data.
+        FIRESTORE_CLIENT.collection("_neurosense_system").document("readiness").get(
+            timeout=2
+        )
+        return True
+    except Exception:
+        logger.exception("Firestore readiness connectivity check failed.")
+        return False
+
+
 def firestore_read_document_checked(
     collection_path: tuple[str, ...],
     document_id: str,
@@ -2542,8 +2578,9 @@ def calibrate_baseline(
         "current",
         baseline
     )
-    if cloud_sync not in {"synced", "not_configured"}:
+    if cloud_sync != "synced":
         enqueue_baseline_firestore_sync(user_id, baseline)
+    require_cloud_persistence("Baseline calibration", cloud_sync)
 
     return baseline
 
@@ -2918,6 +2955,7 @@ def predict_stress(
                     enqueue_stress_event_firestore_sync(
                         user_id, event_id, event_payload
                     )
+                result["cloud_event_sync"] = event_cloud_status
 
                 # NeuroSense uses Telegram as its only emergency-contact channel.
                 # Do not dispatch the legacy Firebase Web Push path.
@@ -3770,6 +3808,10 @@ def store_sensor_reading(
     )
     if cloud_status != "synced":
         enqueue_sensor_firestore_sync(user_id, reading_id, stored)
+    require_cloud_persistence("Sensor reading", cloud_status)
+    event_cloud_status = prediction.get("cloud_event_sync")
+    if event_cloud_status is not None:
+        require_cloud_persistence("High-stress event", event_cloud_status)
 
     haptic_nudge = (
         maybe_queue_personal_haptic_nudge(user_id, device_id, stored)
@@ -4352,10 +4394,15 @@ def readiness():
             detail={"status": "not_ready", "web_authentication": "not_configured"},
         )
 
-    if APP_ENV != "development" and FIRESTORE_CLIENT is None:
+    firestore_reachable = firestore_connectivity_check() if FIRESTORE_CLIENT is not None else False
+    if APP_ENV != "development" and not firestore_reachable:
+        persistence_state = (
+            "firestore_not_configured" if FIRESTORE_CLIENT is None
+            else "firestore_unreachable"
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"status": "not_ready", "persistence": "firestore_not_configured"},
+            detail={"status": "not_ready", "persistence": persistence_state},
         )
 
     return {
@@ -4369,15 +4416,15 @@ def readiness():
             "configured" if firebase_web_configured() else "not_configured"
         ),
         "firestore_client": (
-            "configured" if FIRESTORE_CLIENT is not None else "not_configured"
+            "reachable" if firestore_reachable else "not_configured"
         ),
         "persistence_mode": (
-            "sqlite_with_firestore_backup"
-            if FIRESTORE_CLIENT is not None else "local_sqlite_only"
+            "firestore_durable_with_sqlite_cache"
+            if firestore_reachable else "local_sqlite_only"
         ),
         "note": (
-            "Configuration presence only; this probe does not verify remote "
-            "Firestore connectivity or restart-proof local outbox storage."
+            "Production write endpoints acknowledge user data only after Firestore "
+            "confirms the write. SQLite is an ephemeral local cache/retry buffer."
         ),
     }
 
@@ -4633,6 +4680,8 @@ def pair_device(
             )
 
     cloud_sync = sync_device_record(record)
+    for scope, sync_status in cloud_sync.items():
+        require_cloud_persistence(f"Device {scope} metadata", sync_status)
     return {
         "success": True,
         "device_id": payload.device_id,
@@ -4687,6 +4736,8 @@ def unpair_device(
         ).fetchone()
 
     cloud_sync = sync_device_record(dict(row))
+    for scope, sync_status in cloud_sync.items():
+        require_cloud_persistence(f"Device {scope} metadata", sync_status)
     return {
         "success": True,
         "device_id": device_id,
@@ -5552,6 +5603,7 @@ def set_haptic_setting(
             "updated_at": iso()
         }
     )
+    require_cloud_persistence("Haptic preference", cloud_sync)
 
     return {
         "success": True,
@@ -5630,6 +5682,7 @@ def create_haptic_command(
     cloud_sync = sync_haptic_command_to_firestore(
         user_id, command_id, command
     )
+    require_cloud_persistence("Haptic command", cloud_sync)
     return {
         "success": True,
         "command_id": command_id,
@@ -5944,6 +5997,7 @@ def acknowledge_device_command(
     cloud_sync = sync_haptic_command_to_firestore(
         user_id, command_id, dict(command_row)
     )
+    require_cloud_persistence("Haptic command acknowledgement", cloud_sync)
     return {
         "success": True,
         "status": "acknowledged",
@@ -6179,8 +6233,9 @@ def save_recovery_session(
         session_id,
         session_doc
     )
-    if cloud_sync not in {"synced", "not_configured"}:
+    if cloud_sync != "synced":
         enqueue_recovery_session_firestore_sync(user_id, session_id, session_doc)
+    require_cloud_persistence("Recovery session", cloud_sync)
 
     comparison = build_recovery_comparison(
         before,
@@ -6562,6 +6617,7 @@ def set_monitoring_interval(
             "updated_at": updated_at,
         },
     )
+    require_cloud_persistence("Monitoring interval preference", cloud_sync)
     return {
         "success": True,
         "monitoring_interval_seconds": interval_seconds,
@@ -6610,6 +6666,7 @@ def set_recovery_preferences(
             "updated_at": updated_at,
         },
     )
+    require_cloud_persistence("Recovery preferences", cloud_sync)
     return {
         "success": True,
         "music_mode": payload.music_mode,
@@ -6846,14 +6903,16 @@ def set_default_music_track(
         cloud_id = str(item.get("track_id") or item.get("document_id") or "")
         item["is_default"] = cloud_id == track_id
         if cloud_id:
-            sync_firestore_document(
+            sync_status = sync_firestore_document(
                 user_id, ("users", user_id, "music_tracks"), cloud_id, item
             )
+            require_cloud_persistence("Music default selection", sync_status)
     selected_doc = dict(selected)
     selected_doc["is_default"] = True
-    sync_firestore_document(
+    sync_status = sync_firestore_document(
         user_id, ("users", user_id, "music_tracks"), track_id, selected_doc
     )
+    require_cloud_persistence("Music default selection", sync_status)
     return {"success": True, "default_track_id": track_id}
 
 
@@ -7019,10 +7078,11 @@ def save_personal_feedback(
             (user_id, payload.reading_id),
         ).fetchone()
     item = dict(saved)
-    sync_firestore_document(
+    cloud_sync = sync_firestore_document(
         user_id, ("users", user_id, "reading_feedback"),
         item["reading_id"], item
     )
+    require_cloud_persistence("Personal feedback", cloud_sync)
     return {"success": True, "feedback": item,
             "notice": "This is user-provided context, not a clinical ground-truth label."}
 
@@ -7255,6 +7315,7 @@ def save_blink_summary(
     cloud_sync = sync_firestore_document(
         user_id, ("users", user_id, "blink_summaries"), summary_id, summary
     )
+    require_cloud_persistence("Blink summary", cloud_sync)
     return {"success": True, "summary": summary, "cloud_sync": cloud_sync}
 
 
