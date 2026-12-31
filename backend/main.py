@@ -3670,6 +3670,9 @@ def create_due_summaries() -> int:
     """Create per-user monitoring summaries from local and cloud-backed readings."""
     created = 0
     now = utc_now()
+    # Defer checkpoint sync until the SQLite transaction has committed.
+    # sync_firestore_document() can also write to the local retry outbox.
+    pending_summary_state_syncs = {}
 
     with db_connection() as db:
         # A user is discovered once their device sends a post-restart reading.
@@ -3790,12 +3793,10 @@ def create_due_summaries() -> int:
                     (user_id, next_checkpoint),
                 )
                 if state is None:
-                    sync_firestore_document(
-                        user_id,
-                        ("users", user_id, "monitoring_summary_state"),
-                        "current",
-                        {"user_id": user_id, "last_period_end": next_checkpoint},
-                    )
+                    pending_summary_state_syncs[user_id] = {
+                        "user_id": user_id,
+                        "last_period_end": next_checkpoint,
+                    }
                 continue
 
             local_sensor_rows = db.execute(
@@ -3855,12 +3856,10 @@ def create_due_summaries() -> int:
                     """,
                     (user_id, next_checkpoint),
                 )
-                sync_firestore_document(
-                    user_id,
-                    ("users", user_id, "monitoring_summary_state"),
-                    "current",
-                    {"user_id": user_id, "last_period_end": next_checkpoint},
-                )
+                pending_summary_state_syncs[user_id] = {
+                    "user_id": user_id,
+                    "last_period_end": next_checkpoint,
+                }
                 continue
 
             local_events = db.execute(
@@ -4009,12 +4008,19 @@ def create_due_summaries() -> int:
                 """,
                 (user_id, next_checkpoint),
             )
-            sync_firestore_document(
-                user_id,
-                ("users", user_id, "monitoring_summary_state"),
-                "current",
-                {"user_id": user_id, "last_period_end": next_checkpoint},
-            )
+            pending_summary_state_syncs[user_id] = {
+                "user_id": user_id,
+                "last_period_end": next_checkpoint,
+            }
+
+    # SQLite is committed and closed before Firestore retry persistence runs.
+    for user_id, payload in pending_summary_state_syncs.items():
+        sync_firestore_document(
+            user_id,
+            ("users", user_id, "monitoring_summary_state"),
+            "current",
+            payload,
+        )
 
     return created
 
