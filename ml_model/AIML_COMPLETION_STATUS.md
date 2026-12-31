@@ -29,6 +29,14 @@ This record separates completed software/research work from tasks that need real
 
 The current firmware does not supply this 60-second raw-signal contract. Therefore the WESAD candidate remains research-only. The existing 8-feature Random Forest remains the live backend model; its original training CSV is not in the repository and the previous test-split score is not a hardware validation.
 
+### Transformer sequence experiment (research-only)
+- Added `ml_model/transformer_candidate/` with a compact one-layer Transformer Encoder, contiguous sequence builder, participant-held-out LOSO trainer, and fail-closed offline inference helper.
+- Evaluated four consecutive WESAD feature windows (63 features each; 30-second step; 150-second total span) using 15-fold Leave-One-Subject-Out validation. Sequences crossing a subject, timestamp gap, condition boundary, or label transition are excluded.
+- Fold-specific StandardScaler fitting prevents information from the held-out participant entering preprocessing. Logistic Regression and Random Forest were compared on the exact same sequence boundaries and held-out participants.
+- On 793 valid sequences, Transformer balanced accuracy was 81.62% (accuracy 81.46%, stress F1 74.96%, ROC-AUC 89.36%). Logistic Regression was stronger at 91.57% balanced accuracy (90.16% accuracy, 86.82% stress F1, 97.79% ROC-AUC); Random Forest reached 80.77% balanced accuracy.
+- Decision: keep the Transformer as an educational/research candidate only; do not replace the stronger Logistic Regression or production Random Forest. The report and OOF predictions are reproducible from the local feature CSV with the optional PyTorch dependency. Probabilities are uncalibrated, participant results vary, and the all-participant saved artifact is not an external validation model.
+- PyTorch is isolated in an optional research requirements file and is not added to production backend requirements. No API, firmware, dashboard, Render, or main-branch change is made.
+
 ## 2. Face-only stress model
 
 ### Existing software
