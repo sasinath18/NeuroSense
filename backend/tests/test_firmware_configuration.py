@@ -827,7 +827,7 @@ def test_haptic_ack_journal_survives_failures_and_retries_on_next_poll(tmp_path)
 
     responses = [
         (503, "service unavailable"),
-        (200, "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + json.dumps({"cloud_sync": "synced"})),
+        (200, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + json.dumps({"cloud_sync": "synced"})),
     ]
     calls = []
     def fake_http_request(method, path, payload=None):
@@ -920,7 +920,7 @@ def test_duplicate_haptic_delivery_retries_ack_without_a_second_motor_pulse(tmp_
     response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + response_body
     statuses = [
         (503, "service unavailable"),
-        (200, "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + json.dumps({"cloud_sync": "synced"})),
+        (200, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + json.dumps({"cloud_sync": "synced"})),
     ]
     calls = []
 
@@ -967,8 +967,8 @@ def test_haptic_ack_journal_is_retained_until_cloud_sync_is_confirmed(tmp_path):
         _load_function(tree, helper_name, namespace)
     namespace["add_pending_haptic_ack"]("cloud-not-yet-synced")
     replies = [
-        (200, "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + json.dumps({"cloud_sync": "failed"})),
-        (200, "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + json.dumps({"cloud_sync": "synced"})),
+        (200, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + json.dumps({"cloud_sync": "failed"})),
+        (200, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + json.dumps({"cloud_sync": "synced"})),
     ]
     namespace["COMMAND_PATH"] = "/api/devices/test/commands"
 
