@@ -357,6 +357,7 @@ def test_sensor_reading_idempotency_key_returns_existing_record_without_duplicat
     monkeypatch.setattr(api, "firestore_create_sensor_reading", create_sensor_document)
     payload = {
         "reading_id": reading_id,
+        "timestamp": "2026-12-31T10:00:00+00:00",
         "heart_rate_bpm": 74,
         "hrv_ms": 42,
         "gsr_raw": 1820,
@@ -399,6 +400,7 @@ def test_sensor_reading_idempotency_key_rejects_changed_payload(
         "/api/sensors",
         json={
             "reading_id": reading_id,
+            "timestamp": "2026-12-31T10:00:00+00:00",
             "heart_rate_bpm": 74,
             "gsr_raw": 1820,
             "signal_quality": "moderate",
@@ -410,6 +412,7 @@ def test_sensor_reading_idempotency_key_rejects_changed_payload(
         "/api/sensors",
         json={
             "reading_id": reading_id,
+            "timestamp": "2026-12-31T10:00:00+00:00",
             "heart_rate_bpm": 91,
             "gsr_raw": 1900,
             "signal_quality": "moderate",
