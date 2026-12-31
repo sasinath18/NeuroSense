@@ -3760,7 +3760,8 @@ def create_due_summaries() -> int:
                     (user_id, next_checkpoint),
                 )
                 if state is None:
-                    firestore_write(
+                    sync_firestore_document(
+                        user_id,
                         ("users", user_id, "monitoring_summary_state"),
                         "current",
                         {"user_id": user_id, "last_period_end": next_checkpoint},
@@ -3824,7 +3825,8 @@ def create_due_summaries() -> int:
                     """,
                     (user_id, next_checkpoint),
                 )
-                firestore_write(
+                sync_firestore_document(
+                    user_id,
                     ("users", user_id, "monitoring_summary_state"),
                     "current",
                     {"user_id": user_id, "last_period_end": next_checkpoint},
@@ -3977,7 +3979,8 @@ def create_due_summaries() -> int:
                 """,
                 (user_id, next_checkpoint),
             )
-            firestore_write(
+            sync_firestore_document(
+                user_id,
                 ("users", user_id, "monitoring_summary_state"),
                 "current",
                 {"user_id": user_id, "last_period_end": next_checkpoint},
@@ -6425,8 +6428,8 @@ async def upload_music_track(
         )
 
     if storage_backend != "firebase_storage":
-        cloud_sync = firestore_write(
-            ("users", user_id, "music_tracks"), track_id, track
+        cloud_sync = sync_firestore_document(
+            user_id, ("users", user_id, "music_tracks"), track_id, track
         )
     return {
         "success": True,
@@ -6470,13 +6473,13 @@ def set_default_music_track(
         cloud_id = str(item.get("track_id") or item.get("document_id") or "")
         item["is_default"] = cloud_id == track_id
         if cloud_id:
-            firestore_write(
-                ("users", user_id, "music_tracks"), cloud_id, item
+            sync_firestore_document(
+                user_id, ("users", user_id, "music_tracks"), cloud_id, item
             )
     selected_doc = dict(selected)
     selected_doc["is_default"] = True
-    firestore_write(
-        ("users", user_id, "music_tracks"), track_id, selected_doc
+    sync_firestore_document(
+        user_id, ("users", user_id, "music_tracks"), track_id, selected_doc
     )
     return {"success": True, "default_track_id": track_id}
 
