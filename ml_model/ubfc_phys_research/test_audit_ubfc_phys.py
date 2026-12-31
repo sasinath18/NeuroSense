@@ -31,8 +31,9 @@ class AuditTests(unittest.TestCase):
             make_subject(root, 2, "ctrl")
             report = audit_dataset(root, 2)
             self.assertEqual(report["complete_subjects"], 2)
-            self.assertEqual(report["expected_file_total"], 22)
-            self.assertEqual(report["present_nonempty_file_total"], 22)
+            self.assertEqual(report["profile"], "signals")
+            self.assertEqual(report["expected_file_total"], 16)
+            self.assertEqual(report["present_nonempty_file_total"], 16)
             self.assertEqual(report["valid_3x2_questionnaire_count"], 2)
             self.assertEqual(report["aggregate_protocol_scenario_counts"], {"test": 1, "ctrl": 1, "unknown": 0})
             self.assertEqual(report["signal_sample_summaries"]["bvp"]["files_with_numeric_samples"], 6)
@@ -44,7 +45,7 @@ class AuditTests(unittest.TestCase):
             root = Path(temp)
             make_subject(root, 1, "test")
             (root / "s1" / "vid_s1_T3.avi").unlink()
-            report = audit_dataset(root, 1)
+            report = audit_dataset(root, 1, profile="full")
             self.assertEqual(report["complete_subjects"], 0)
             self.assertEqual(report["missing_empty_or_malformed_files_by_type"]["video"], 1)
             self.assertNotIn("s1", str(report))
@@ -52,8 +53,9 @@ class AuditTests(unittest.TestCase):
     def test_missing_subject_counts_full_required_inventory(self):
         with tempfile.TemporaryDirectory() as temp:
             report = audit_dataset(Path(temp), 1)
+            self.assertEqual(report["profile"], "signals")
             self.assertEqual(report["missing_empty_or_malformed_files_by_type"], {
-                "video": 3, "bvp": 3, "eda": 3, "info": 1, "questionnaire": 1
+                "video": 0, "bvp": 3, "eda": 3, "info": 1, "questionnaire": 1
             })
 
     def test_questionnaire_and_phase_semantics_are_explicit(self):
@@ -91,7 +93,7 @@ class AuditTests(unittest.TestCase):
                 write_csv(folder / f"eda_s1_{task}.csv", [[i] for i in range(2)])
             (folder / "vid_s88_T3.avi").write_bytes(b"synthetic-alias")
             (folder / "vid_s1_T3.avi").unlink()
-            report = audit_dataset(root, 1)
+            report = audit_dataset(root, 1, profile="full")
             self.assertEqual(report["complete_subjects"], 1)
             self.assertEqual(report["unique_filename_fallback_matches_by_type"]["video"], 1)
             self.assertEqual(report["unique_filename_fallback_matches_by_type"]["questionnaire"], 1)
@@ -105,9 +107,36 @@ class AuditTests(unittest.TestCase):
             (folder / "vid_s1_T3.avi").unlink()
             (folder / "vid_s40_T3.avi").write_bytes(b"candidate-a")
             (folder / "vid_s41_T3.avi").write_bytes(b"candidate-b")
-            report = audit_dataset(root, 1)
+            report = audit_dataset(root, 1, profile="full")
             self.assertEqual(report["complete_subjects"], 0)
             self.assertEqual(report["ambiguous_filename_fallbacks_by_type"]["video"], 1)
+
+    def test_signals_profile_does_not_require_video_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            make_subject(root, 1, "test")
+            for task in ("T1", "T2", "T3"):
+                (root / "s1" / f"vid_s1_{task}.avi").unlink()
+            report = audit_dataset(root, 1, profile="signals")
+            self.assertEqual(report["complete_subjects"], 1)
+            self.assertEqual(report["expected_file_total"], 8)
+            self.assertEqual(report["present_nonempty_file_total"], 8)
+            self.assertEqual(report["expected_files_by_type"]["video"], 0)
+            self.assertEqual(report["missing_empty_or_malformed_files_by_type"]["video"], 0)
+
+    def test_signals_profile_still_requires_each_bvp_and_eda_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            make_subject(root, 1, "test")
+            (root / "s1" / "bvp_s1_T2.csv").unlink()
+            report = audit_dataset(root, 1, profile="signals")
+            self.assertEqual(report["complete_subjects"], 0)
+            self.assertEqual(report["missing_empty_or_malformed_files_by_type"]["bvp"], 1)
+
+    def test_invalid_profile_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaises(ValueError):
+                audit_dataset(Path(temp), 1, profile="unknown")
 
     def test_bad_root_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:

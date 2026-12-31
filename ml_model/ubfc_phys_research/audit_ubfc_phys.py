@@ -55,13 +55,16 @@ def find_asset(folder: Path, expected_name: str, pattern: str) -> tuple[Path | N
     return None, False, len(candidates) > 1
 
 
-def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
+def audit_dataset(root: str | Path, expected_subjects: int = 56, profile: str = "signals") -> dict:
     root = Path(root).expanduser().resolve()
     if not root.is_dir():
         raise FileNotFoundError(f"Dataset root is not a directory: {root}")
     if expected_subjects < 1:
         raise ValueError("expected_subjects must be at least 1")
+    if profile not in {"signals", "full"}:
+        raise ValueError("profile must be 'signals' or 'full'")
 
+    required = {"video": 3 if profile == "full" else 0, "bvp": 3, "eda": 3, "info": 1, "questionnaire": 1}
     present = dict.fromkeys(ASSETS, 0)
     missing = dict.fromkeys(ASSETS, 0)
     samples = {"bvp": [], "eda": []}
@@ -73,8 +76,8 @@ def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
     for number in range(1, expected_subjects + 1):
         folder = subject_folder(root, number)
         if folder is None:
-            for kind in ASSETS:
-                missing[kind] += 3 if kind in {"video", "bvp", "eda"} else 1
+            for kind, count in required.items():
+                missing[kind] += count
             scenarios["unknown"] += 1
             continue
         discovered += 1
@@ -103,15 +106,16 @@ def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
             missing["questionnaire"] += 1; ok = False
 
         for task in TASKS:
-            video, alias, is_ambiguous = find_asset(
-                folder, f"vid_s{number}_{task}.avi", f"vid_s*_{task}.avi"
-            )
-            aliases["video"] += int(alias)
-            ambiguous["video"] += int(is_ambiguous)
-            if video is not None:
-                present["video"] += 1
-            else:
-                missing["video"] += 1; ok = False
+            if profile == "full":
+                video, alias, is_ambiguous = find_asset(
+                    folder, f"vid_s{number}_{task}.avi", f"vid_s*_{task}.avi"
+                )
+                aliases["video"] += int(alias)
+                ambiguous["video"] += int(is_ambiguous)
+                if video is not None:
+                    present["video"] += 1
+                else:
+                    missing["video"] += 1; ok = False
             for kind in ("bvp", "eda"):
                 signal, alias, is_ambiguous = find_asset(
                     folder, f"{kind}_s{number}_{task}.csv", f"{kind}_s*_{task}.csv"
@@ -125,7 +129,6 @@ def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
                     missing[kind] += 1; ok = False
         complete += int(ok)
 
-    required = {"video": 3, "bvp": 3, "eda": 3, "info": 1, "questionnaire": 1}
     expected = {key: value * expected_subjects for key, value in required.items()}
     summaries = {}
     for kind, values in samples.items():
@@ -141,6 +144,9 @@ def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
 
     warnings = [
         "T1/rest, T2/speech and T3/arithmetic are protocol-phase proxies, not continuous self-reported stress labels.",
+        "The signals profile intentionally excludes videos so wearable research can start before the larger video archive is acquired."
+        if profile == "signals" else
+        "The full profile requires all three task videos per participant as well as physiological signals.",
         "The pre/post CSAI questionnaire is participant-level; do not copy scores onto every signal window as instantaneous labels.",
         "The README lists video, BVP, EDA, info and questionnaire files. Do not assume raw temperature or accelerometer files are included.",
         "This checks file inventory and numeric structure only; it does not verify signal quality, video/wrist synchronization, license rights or model validity.",
@@ -150,6 +156,7 @@ def audit_dataset(root: str | Path, expected_subjects: int = 56) -> dict:
         warnings.insert(0, "One or more expected subject folders are incomplete or contain missing/empty/malformed assets.")
     return {
         "dataset": "UBFC-Phys", "audit_type": "local_structural_metadata_only",
+        "profile": profile,
         "expected_subjects": expected_subjects, "discovered_subject_directories": discovered,
         "complete_subjects": complete, "completeness_percent": round(100 * complete / expected_subjects, 2),
         "required_files_per_subject": required, "expected_files_by_type": expected,
@@ -171,11 +178,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset_root", type=Path, help="Extracted folder containing s1 through s56")
     parser.add_argument("--expected-subjects", type=int, default=56)
+    parser.add_argument(
+        "--profile", choices=("signals", "full"), default="signals",
+        help="signals: BVP/EDA/info/questionnaire only (default); full: also require all videos",
+    )
     parser.add_argument("--json-out", type=Path, help="Optional aggregate report path outside the repository")
     parser.add_argument("--fail-on-incomplete", action="store_true")
     args = parser.parse_args()
     try:
-        report = audit_dataset(args.dataset_root, args.expected_subjects)
+        report = audit_dataset(args.dataset_root, args.expected_subjects, profile=args.profile)
     except (FileNotFoundError, ValueError, OSError) as exc:
         parser.error(str(exc))
     rendered = json.dumps(report, indent=2, sort_keys=True)
