@@ -3342,12 +3342,21 @@ def maybe_queue_personal_haptic_nudge(
             db.execute(
                 """
                 INSERT OR IGNORE INTO user_settings (
-                    user_id, haptic_enabled, updated_at
-                ) VALUES (?, ?, ?)
+                    user_id, haptic_enabled, music_mode,
+                    warning_sound_enabled, notifications_enabled,
+                    monitoring_interval_seconds, monitoring_interval_value,
+                    monitoring_interval_unit, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     user_id,
                     int(bool(settings.get("haptic_enabled"))),
+                    str(settings.get("music_mode") or "manual"),
+                    int(bool(settings.get("warning_sound_enabled"))),
+                    int(bool(settings.get("notifications_enabled"))),
+                    int(settings.get("monitoring_interval_seconds") or DEFAULT_MONITORING_INTERVAL_SECONDS),
+                    int(settings.get("monitoring_interval_value") or 10),
+                    str(settings.get("monitoring_interval_unit") or "minutes"),
                     str(settings.get("updated_at") or iso()),
                 ),
             )
