@@ -3870,7 +3870,7 @@ def test_firestore_telegram_invite_claim_atomically_owns_both_invite_chat_and_co
                     "revoked_at": None,
                 }),
             }
-            self.chat_link = FakeDocument()
+            self.chat_links = {}
             self.contacts = {}
             self.transactions = []
 
@@ -3892,7 +3892,8 @@ def test_firestore_telegram_invite_claim_atomically_owns_both_invite_chat_and_co
         "telegram_global_document",
         lambda name, document_id: (
             fake.chat_link
-            if name == "telegram_chat_links" and document_id == chat_document_id
+            fake.chat_links.setdefault(document_id, FakeDocument())
+            if name == "telegram_chat_links"
             else (_ for _ in ()).throw(AssertionError("Unexpected global Firestore document"))
         ),
     )
@@ -3908,8 +3909,8 @@ def test_firestore_telegram_invite_claim_atomically_owns_both_invite_chat_and_co
     assert second_invite_same_chat == "chat_already_linked"
     assert fake.invites[(owner_a, invite_a)].payload["connected_chat_id"] == chat_id
     assert fake.invites[(owner_b, invite_b)].payload.get("connected_chat_id") is None
-    assert fake.chat_link.payload["user_id"] == owner_a
-    assert fake.chat_link.payload["invite_id"] == invite_a
+    assert fake.chat_links[chat_document_id].payload["user_id"] == owner_a
+    assert fake.chat_links[chat_document_id].payload["invite_id"] == invite_a
     assert fake.contacts[(owner_a, chat_document_id)].payload["active"] is True
     assert fake.contacts[(owner_a, chat_document_id)].payload["user_id"] == owner_a
     assert [tx.writes for tx in fake.transactions] == [3, 2, 0, 0]
