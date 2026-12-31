@@ -25,11 +25,20 @@ One aligned 60-second window is required:
 | Temperature | 4 Hz | 240 |
 | 3-axis ACC | 32 Hz | 1,920 rows |
 
-The 63 ordered features are documented in feature_schema.json. inference.py requires at least 80% finite samples per signal and exact feature names/order.
+The 63 ordered features are documented in feature_schema.json. `inference.py` enforces exact 60-second sample counts (EDA 240, BVP 3,840, temperature 240, ACC 1,920 rows), at least 80% finite coverage and exact feature names/order. Missing samples retain their original positions; adjacent-difference features are calculated only across contiguous finite samples so a dropout is never compressed into a fake time step.
+
+## Validation protocols are separate
+
+Two historical out-of-fold evaluations are recorded for this candidate:
+
+- **5-fold StratifiedGroupKFold:** 883 windows / 15 participants; accuracy 86.52%, balanced accuracy 86.32%, stress F1 81.83%, ROC-AUC 94.29%.
+- **15-fold Leave-One-Participant-Out:** 883 windows / 15 participants; accuracy 85.16%, balanced accuracy 85.27%, stress F1 0.804, ROC-AUC 0.941. Participant balanced accuracy ranged from 51.28% to 100%.
+
+These are different outer validation protocols and must not be presented as a before/after improvement or as directly interchangeable estimates. Use the strict LOSO audit as the primary cross-participant summary. Its ACC-only ablation reached 84.34% balanced accuracy, close to the all-modality score; investigate movement/protocol confounding. The raw probabilities remain uncalibrated. The source feature CSV and OOF prediction files are not committed, so a fresh clone cannot currently reproduce these numerical reports.
 
 ## Why it is not live yet
 
-The current NeuroSense firmware uploads derived HR/HRV readings at its monitoring interval; GSR acquisition is disabled and uncalibrated, temperature is not configured, and MPU6050 data are telemetry rather than a 32 Hz aligned raw window. MAX30102 IR and MPU6050 values are **not automatically equivalent** to WESAD BVP/ACC units or signal distributions. Do not deploy this candidate until sampling, calibration, preprocessing parity and external validation on actual NeuroSense hardware are complete.
+The current firmware branch enables GSR ADC acquisition on ESP32 GPIO34, but the values are raw 12-bit ADC counts, not calibrated conductance (µS); safe electrical range and sensor calibration still require bench verification. The wearable pipeline currently exposes derived MAX30102 HR/HRV rather than a validated 64 Hz WESAD-equivalent BVP stream. A calibrated temperature stream is not configured, and MPU6050 telemetry is not yet a synchronized 32 Hz three-axis ACC window. MAX30102 IR and MPU6050 values are **not automatically equivalent** to WESAD BVP/ACC units or signal distributions. Do not deploy this candidate until sampling, calibration, preprocessing parity and external validation on actual NeuroSense hardware are complete.
 
 The deployed model remains the separate 8-feature Random Forest in ../neurosense_stress_model.joblib. This 63-feature Logistic Regression result does not replace or validate that model.
 
