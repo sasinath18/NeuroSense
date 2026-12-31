@@ -5239,6 +5239,15 @@ def cancel_pending_haptic_commands_for_user(user_id: str) -> int:
     payloads_to_sync = {}
     with db_connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """
+            INSERT INTO user_settings (user_id, haptic_enabled, updated_at)
+            VALUES (?, 0, ?)
+            ON CONFLICT(user_id)
+            DO UPDATE SET haptic_enabled = 0, updated_at = excluded.updated_at
+            """,
+            (user_id, iso()),
+        )
         local_rows = db.execute(
             """
             SELECT command_id, user_id, device_id, duration_ms,
@@ -5311,35 +5320,27 @@ def set_haptic_setting(
     payload: HapticSettingIn,
     user_id: str = Depends(current_user_id)
 ):
-
-    with db_connection() as db:
-        db.execute("BEGIN IMMEDIATE")
-        db.execute(
-            """
-            INSERT INTO user_settings (
-                user_id,
-                haptic_enabled,
-                updated_at
+    if not payload.haptic_enabled:
+        # Preference OFF and local command cancellation are committed atomically.
+        cancelled_commands = cancel_pending_haptic_commands_for_user(user_id)
+    else:
+        with db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """
+                INSERT INTO user_settings (
+                    user_id, haptic_enabled, updated_at
+                )
+                VALUES (?, 1, ?)
+                ON CONFLICT(user_id)
+                DO UPDATE SET
+                    haptic_enabled = 1,
+                    updated_at = excluded.updated_at
+                """,
+                (user_id, iso()),
             )
-            VALUES (?, ?, ?)
+        cancelled_commands = 0
 
-            ON CONFLICT(user_id)
-            DO UPDATE SET
-                haptic_enabled=excluded.haptic_enabled,
-                updated_at=excluded.updated_at
-            """,
-            (
-                user_id,
-                int(payload.haptic_enabled),
-                iso()
-            )
-        )
-
-    cancelled_commands = (
-        cancel_pending_haptic_commands_for_user(user_id)
-        if not payload.haptic_enabled
-        else 0
-    )
     current_preferences = get_settings(user_id)
     cloud_sync = sync_firestore_document(
         user_id, ("users", user_id, "settings"),
