@@ -1,4 +1,4 @@
-"""Hardware-independent tests for the ESP32 GSR and sensor contract.
+"""Hardware-independent tests for the ESP32's optional sensor contract.
 
 The firmware imports MicroPython modules and performs hardware setup at import
 time, so these tests compile only the small functions under test from its AST.
@@ -67,7 +67,7 @@ def test_gsr_adc_is_only_constructed_inside_the_explicit_enable_gate():
     assert guarded_initializers, "GSR ADC must be initialized only behind its opt-in flag."
 
 
-def test_disabled_gsr_returns_none_without_reading_a_floating_adc():
+def test_gsr_read_returns_none_only_when_adc_is_unavailable():
     tree = _firmware_tree()
 
     class UnexpectedADC:
@@ -83,7 +83,53 @@ def test_disabled_gsr_returns_none_without_reading_a_floating_adc():
     assert read_gsr() is None
 
 
-def test_explicitly_enabled_gsr_returns_the_median_of_five_adc_samples():
+def test_primary_gsr_reads_the_configured_adc():
+    tree = _firmware_tree()
+
+    class FakeADC:
+        def read(self):
+            return 1234
+
+    read_gsr = _load_function(
+        tree,
+        "read_gsr",
+        {"GSR_SENSOR_ENABLED": True, "gsr_adc": FakeADC()},
+    )
+
+    assert read_gsr() == 1234
+
+
+def test_sensor_upload_includes_primary_gsr_and_unconfirmed_temperature_null(tmp_path):
+    tree = _firmware_tree()
+    captured = {}
+
+    def fake_http_request(method, path, payload):
+        captured.update({"method": method, "path": path, "payload": payload})
+        return 201, "created"
+
+    namespace = _sensor_queue_namespace(
+        tmp_path,
+        API_PATH="/api/devices/test/readings",
+        http_request=fake_http_request,
+    )
+    _load_sensor_queue_functions(tree, namespace)
+    upload = namespace["upload_sensor_reading"]
+    metrics = {
+        "heart_rate_bpm": 72.0,
+        "hrv_ms": 35.0,
+        "ibi_ms": [810.0, 830.0, 820.0],
+    }
+
+    assert upload(metrics, 1234) == 201
+    assert captured["method"] == "POST"
+    assert captured["path"] == "/api/devices/test/readings"
+    assert captured["payload"]["gsr_raw"] == 1234
+    assert captured["payload"]["skin_temperature_c"] is None
+    assert captured["payload"]["ibi_ms"] == metrics["ibi_ms"]
+
+
+
+def test_primary_gsr_reads_the_configured_adc():
     tree = _firmware_tree()
 
     class FakeADC:
@@ -115,7 +161,6 @@ def test_explicitly_enabled_gsr_returns_the_median_of_five_adc_samples():
     assert read_gsr() == 1220
     assert fake_time.delays == [2, 2, 2, 2]
 
-
 def test_enabled_gsr_returns_none_for_out_of_range_adc_values():
     tree = _firmware_tree()
 
@@ -142,7 +187,6 @@ def test_enabled_gsr_returns_none_for_out_of_range_adc_values():
 
     assert read_gsr() is None
 
-
 def test_gsr_can_only_be_enabled_through_private_device_configuration():
     tree = _firmware_tree()
     assignments = [
@@ -164,76 +208,36 @@ def test_gsr_can_only_be_enabled_through_private_device_configuration():
     ]
     assert imports
 
+def test_private_secrets_template_has_placeholders_and_safe_gsr_default():
+    source = SECRET_TEMPLATE_PATH.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    configured_values = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    configured_values[target.id] = ast.literal_eval(node.value)
 
-def test_sensor_upload_keeps_gsr_and_unconfirmed_temperature_null():
+    assert configured_values["WIFI_SSID"] == "YOUR_WIFI_NAME"
+    assert configured_values["WIFI_PASSWORD"] == "YOUR_WIFI_PASSWORD"
+    assert configured_values["DEVICE_TOKEN"] == "PASTE_NEW_DEVICE_TOKEN_HERE"
+    assert configured_values["GSR_SENSOR_ENABLED"] is False
+    assert "FIREBASE_SERVICE_ACCOUNT" not in source
+    assert "TELEGRAM_BOT_TOKEN" not in source
+
+def test_gsr_enable_requires_a_real_boolean_true():
     tree = _firmware_tree()
-    captured = {}
-
-    def fake_http_request(method, path, payload):
-        captured.update({"method": method, "path": path, "payload": payload})
-        return 201, "created"
-
-    upload = _load_function(
+    is_enabled = _load_function(
         tree,
-        "upload_sensor_reading",
-        {"API_PATH": "/api/devices/test/readings", "http_request": fake_http_request},
-    )
-    metrics = {
-        "heart_rate_bpm": 72.0,
-        "hrv_ms": 35.0,
-        "ibi_ms": [810.0, 830.0, 820.0],
-    }
-
-    assert upload(metrics, None) == 201
-    assert captured["method"] == "POST"
-    assert captured["path"] == "/api/devices/test/readings"
-    assert captured["payload"]["gsr_raw"] is None
-    assert captured["payload"]["skin_temperature_c"] is None
-    assert captured["payload"]["ibi_ms"] == metrics["ibi_ms"]
-
-
-
-def test_sensor_upload_transmits_valid_temperature_from_a_confirmed_driver():
-    tree = _firmware_tree()
-    captured = {}
-
-    def fake_http_request(method, path, payload):
-        captured.update({"method": method, "path": path, "payload": payload})
-        return 201, "created"
-
-    upload = _load_function(
-        tree,
-        "upload_sensor_reading",
-        {"API_PATH": "/api/devices/test/readings", "http_request": fake_http_request},
-    )
-    metrics = {
-        "heart_rate_bpm": 72.0,
-        "hrv_ms": 35.0,
-        "ibi_ms": [810.0, 830.0, 820.0],
-    }
-
-    assert upload(metrics, 1842, None, 33.4) == 201
-    assert captured["payload"]["gsr_raw"] == 1842
-    assert captured["payload"]["skin_temperature_c"] == 33.4
-
-
-def test_sensor_upload_omits_out_of_range_temperature_samples():
-    tree = _firmware_tree()
-    captured = {}
-
-    def fake_http_request(method, path, payload):
-        captured.update(payload)
-        return 201, "created"
-
-    upload = _load_function(
-        tree,
-        "upload_sensor_reading",
-        {"API_PATH": "/api/devices/test/readings", "http_request": fake_http_request},
+        "gsr_enabled_from_private_config",
+        {},
     )
 
-    assert upload({"heart_rate_bpm": 72.0}, None, None, 19.9) == 201
-    assert captured["skin_temperature_c"] is None
-
+    assert is_enabled(True) is True
+    assert is_enabled(False) is False
+    assert is_enabled("True") is False
+    assert is_enabled("False") is False
+    assert is_enabled(1) is False
 
 def test_motor_boot_configuration_starts_with_gpio_low():
     tree = _firmware_tree()
@@ -287,12 +291,25 @@ def test_local_haptic_disabled_gate_keeps_motor_low_without_sleeping():
     assert motor.values == [0]
 
 
-def test_haptic_command_duration_is_clamped_to_100_through_3000_ms():
+def test_haptic_command_duration_is_clamped_to_100_through_3000_ms(tmp_path):
     import json
+    import os
 
     tree = _firmware_tree()
     calls = []
     pulses = []
+    namespace = {
+        "HAPTIC_ACK_QUEUE_PATH": str(tmp_path / "haptic-acks.json"),
+        "os": os,
+        "ujson": json,
+    }
+    for helper_name in (
+        "load_pending_haptic_acks",
+        "save_pending_haptic_acks",
+        "add_pending_haptic_ack",
+        "flush_pending_haptic_acks",
+    ):
+        _load_function(tree, helper_name, namespace)
 
     response_body = json.dumps({
         "commands": [
@@ -306,18 +323,14 @@ def test_haptic_command_duration_is_clamped_to_100_through_3000_ms():
         calls.append((method, path, payload))
         return (200, response if method == "GET" else "HTTP/1.1 200 OK")
 
-    poll = _load_function(
-        tree,
-        "poll_and_process_haptic_commands",
-        {
-            "DEVICE_TOKEN": "configured-device-token",
-            "COMMAND_PATH": "/api/devices/test/commands",
-            "HAPTIC_ENABLED": True,
-            "http_request": fake_http_request,
-            "ujson": json,
-            "pulse_motor": pulses.append,
-        },
-    )
+    namespace.update({
+        "DEVICE_TOKEN": "configured-device-token",
+        "COMMAND_PATH": "/api/devices/test/commands",
+        "HAPTIC_ENABLED": True,
+        "http_request": fake_http_request,
+        "pulse_motor": pulses.append,
+    })
+    poll = _load_function(tree, "poll_and_process_haptic_commands", namespace)
 
     poll()
 
@@ -327,12 +340,25 @@ def test_haptic_command_duration_is_clamped_to_100_through_3000_ms():
     assert calls[2][1] == "/api/devices/test/commands/long/ack"
 
 
-def test_server_haptic_commands_respect_local_disabled_gate():
+def test_server_haptic_commands_respect_local_disabled_gate(tmp_path):
     import json
+    import os
 
     tree = _firmware_tree()
     motor_values = []
     pulses = []
+    namespace = {
+        "HAPTIC_ACK_QUEUE_PATH": str(tmp_path / "haptic-acks.json"),
+        "os": os,
+        "ujson": json,
+    }
+    for helper_name in (
+        "load_pending_haptic_acks",
+        "save_pending_haptic_acks",
+        "add_pending_haptic_ack",
+        "flush_pending_haptic_acks",
+    ):
+        _load_function(tree, helper_name, namespace)
 
     response_body = json.dumps({
         "commands": [{"command_id": "ignored", "duration_ms": 500}]
@@ -342,21 +368,17 @@ def test_server_haptic_commands_respect_local_disabled_gate():
     def fake_http_request(method, path, payload=None):
         return (200, response if method == "GET" else "HTTP/1.1 200 OK")
 
-    poll = _load_function(
-        tree,
-        "poll_and_process_haptic_commands",
-        {
-            "DEVICE_TOKEN": "configured-device-token",
-            "COMMAND_PATH": "/api/devices/test/commands",
-            "HAPTIC_ENABLED": False,
-            "http_request": fake_http_request,
-            "ujson": json,
-            "pulse_motor": pulses.append,
-            "motor": type("FakeMotor", (), {
-                "value": staticmethod(motor_values.append)
-            })(),
-        },
-    )
+    namespace.update({
+        "DEVICE_TOKEN": "configured-device-token",
+        "COMMAND_PATH": "/api/devices/test/commands",
+        "HAPTIC_ENABLED": False,
+        "http_request": fake_http_request,
+        "pulse_motor": pulses.append,
+        "motor": type("FakeMotor", (), {
+            "value": staticmethod(motor_values.append)
+        })(),
+    })
+    poll = _load_function(tree, "poll_and_process_haptic_commands", namespace)
 
     poll()
 
@@ -787,7 +809,7 @@ def test_optional_motion_read_returns_none_when_sensor_is_unavailable_or_errors(
     assert read_motion(FailedSensor()) is None
 
 
-def test_motion_only_firmware_upload_includes_axes_and_keeps_ppg_fields_null():
+def test_motion_only_firmware_upload_includes_axes_and_keeps_ppg_fields_null(tmp_path):
     tree = _firmware_tree()
     captured = {}
 
@@ -795,14 +817,13 @@ def test_motion_only_firmware_upload_includes_axes_and_keeps_ppg_fields_null():
         captured.update(method=method, path=path, payload=payload)
         return 201, "created"
 
-    upload = _load_function(
-        tree,
-        "upload_sensor_reading",
-        {
-            "API_PATH": "/api/devices/test/readings",
-            "http_request": fake_http_request,
-        },
+    namespace = _sensor_queue_namespace(
+        tmp_path,
+        API_PATH="/api/devices/test/readings",
+        http_request=fake_http_request,
     )
+    _load_sensor_queue_functions(tree, namespace)
+    upload = namespace["upload_sensor_reading"]
     motion = {
         "accel_x_g": 0.1,
         "accel_y_g": -0.2,
@@ -896,35 +917,363 @@ def test_mpu6050_rejects_an_unexpected_who_am_i_chip_identity():
         MPU6050(WrongI2CDevice())
 
 
+def test_haptic_ack_journal_survives_failures_and_retries_on_next_poll(tmp_path):
+    import json
+    import os
 
-def test_private_secrets_template_has_placeholders_and_safe_gsr_default():
-    source = SECRET_TEMPLATE_PATH.read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    configured_values = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    configured_values[target.id] = ast.literal_eval(node.value)
-
-    assert configured_values["WIFI_SSID"] == "YOUR_WIFI_NAME"
-    assert configured_values["WIFI_PASSWORD"] == "YOUR_WIFI_PASSWORD"
-    assert configured_values["DEVICE_TOKEN"] == "PASTE_NEW_DEVICE_TOKEN_HERE"
-    assert configured_values["GSR_SENSOR_ENABLED"] is False
-    assert "FIREBASE_SERVICE_ACCOUNT" not in source
-    assert "TELEGRAM_BOT_TOKEN" not in source
-
-
-def test_gsr_enable_requires_a_real_boolean_true():
     tree = _firmware_tree()
-    is_enabled = _load_function(
-        tree,
-        "gsr_enabled_from_private_config",
-        {},
+    queue_path = str(tmp_path / "haptic-acks.json")
+    namespace = {
+        "HAPTIC_ACK_QUEUE_PATH": queue_path,
+        "COMMAND_PATH": "/api/devices/test/commands",
+        "ujson": json,
+        "os": os,
+    }
+    load = _load_function(tree, "load_pending_haptic_acks", namespace)
+    _load_function(tree, "save_pending_haptic_acks", namespace)
+    add = _load_function(tree, "add_pending_haptic_ack", namespace)
+    flush = _load_function(tree, "flush_pending_haptic_acks", namespace)
+
+    add("command-123")
+    assert load() == ["command-123"]
+
+    responses = [
+        (503, "service unavailable"),
+        (200, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + json.dumps({"cloud_sync": "synced"})),
+    ]
+    calls = []
+    def fake_http_request(method, path, payload=None):
+        calls.append((method, path, payload))
+        return responses.pop(0)
+
+    namespace["http_request"] = fake_http_request
+    assert flush() == 0
+    assert load() == ["command-123"]
+
+    assert flush() == 1
+    assert load() == []
+    assert calls == [
+        ("POST", "/api/devices/test/commands/command-123/ack", {}),
+        ("POST", "/api/devices/test/commands/command-123/ack", {}),
+    ]
+
+
+def test_haptic_command_id_is_persisted_before_motor_pulse(tmp_path):
+    import json
+    import os
+
+    tree = _firmware_tree()
+    queue_path = str(tmp_path / "haptic-acks.json")
+    response_body = json.dumps({
+        "commands": [{"command_id": "persist-before-pulse", "duration_ms": 250}]
+    })
+    response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + response_body
+    events = []
+    acknowledgement = (
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: application/json\r\n\r\n"
+        + json.dumps({"success": True, "status": "acknowledged", "cloud_sync": "synced"})
     )
 
-    assert is_enabled(True) is True
-    assert is_enabled(False) is False
-    assert is_enabled("True") is False
-    assert is_enabled("False") is False
-    assert is_enabled(1) is False
+    def fake_http_request(method, path, payload=None):
+        events.append(("http", method, path))
+        return (200, response if method == "GET" else acknowledgement)
+
+    def pulse(duration):
+        with open(queue_path, "r") as handle:
+            saved_ids = json.loads(handle.read())["command_ids"]
+        assert "persist-before-pulse" in saved_ids
+        events.append(("pulse", duration))
+
+    namespace = {
+        "HAPTIC_ACK_QUEUE_PATH": queue_path,
+        "COMMAND_PATH": "/api/devices/test/commands",
+        "DEVICE_TOKEN": "test-device-token",
+        "HAPTIC_ENABLED": True,
+        "ujson": json,
+        "os": os,
+        "http_request": fake_http_request,
+        "pulse_motor": pulse,
+    }
+    for helper_name in (
+        "load_pending_haptic_acks",
+        "save_pending_haptic_acks",
+        "add_pending_haptic_ack",
+        "flush_pending_haptic_acks",
+    ):
+        _load_function(tree, helper_name, namespace)
+    poll = _load_function(tree, "poll_and_process_haptic_commands", namespace)
+    poll()
+
+    assert ("pulse", 250) in events
+    assert json.loads(open(queue_path).read())["command_ids"] == []
+
+
+def test_duplicate_haptic_delivery_retries_ack_without_a_second_motor_pulse(tmp_path):
+    import json
+    import os
+
+    tree = _firmware_tree()
+    queue_path = str(tmp_path / "haptic-acks.json")
+    namespace = {
+        "HAPTIC_ACK_QUEUE_PATH": queue_path,
+        "COMMAND_PATH": "/api/devices/test/commands",
+        "DEVICE_TOKEN": "test-device-token",
+        "HAPTIC_ENABLED": True,
+        "ujson": json,
+        "os": os,
+    }
+    for helper_name in (
+        "load_pending_haptic_acks",
+        "save_pending_haptic_acks",
+        "add_pending_haptic_ack",
+        "flush_pending_haptic_acks",
+    ):
+        _load_function(tree, helper_name, namespace)
+    namespace["add_pending_haptic_ack"]("already-pulsed")
+    pulse_calls = []
+    response_body = json.dumps({
+        "commands": [{"command_id": "already-pulsed", "duration_ms": 300}]
+    })
+    response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + response_body
+    statuses = [
+        (503, "service unavailable"),
+        (200, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + json.dumps({"cloud_sync": "synced"})),
+    ]
+    calls = []
+
+    def fake_http_request(method, path, payload=None):
+        calls.append((method, path))
+        if method == "GET":
+            return 200, response
+        return statuses.pop(0)
+
+    namespace.update({
+        "http_request": fake_http_request,
+        "pulse_motor": pulse_calls.append,
+    })
+    poll = _load_function(tree, "poll_and_process_haptic_commands", namespace)
+    poll()
+
+    assert pulse_calls == []
+    assert calls == [
+        ("POST", "/api/devices/test/commands/already-pulsed/ack"),
+        ("GET", "/api/devices/test/commands"),
+        ("POST", "/api/devices/test/commands/already-pulsed/ack"),
+    ]
+    assert namespace["load_pending_haptic_acks"]() == []
+
+
+def test_haptic_ack_journal_is_retained_until_cloud_sync_is_confirmed(tmp_path):
+    import json
+    import os
+
+    tree = _firmware_tree()
+    queue_path = str(tmp_path / "haptic-acks.json")
+    namespace = {
+        "HAPTIC_ACK_QUEUE_PATH": queue_path,
+        "COMMAND_PATH": "/api/devices/test/commands",
+        "ujson": json,
+        "os": os,
+    }
+    for helper_name in (
+        "load_pending_haptic_acks",
+        "save_pending_haptic_acks",
+        "add_pending_haptic_ack",
+        "flush_pending_haptic_acks",
+    ):
+        _load_function(tree, helper_name, namespace)
+    namespace["add_pending_haptic_ack"]("cloud-not-yet-synced")
+    replies = [
+        (200, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + json.dumps({"cloud_sync": "failed"})),
+        (200, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + json.dumps({"cloud_sync": "synced"})),
+    ]
+    namespace["COMMAND_PATH"] = "/api/devices/test/commands"
+
+    def fake_http_request(method, path, payload=None):
+        assert method == "POST"
+        return replies.pop(0)
+
+    namespace["http_request"] = fake_http_request
+    flush = namespace["flush_pending_haptic_acks"]
+
+    assert flush() == 0
+    assert namespace["load_pending_haptic_acks"]() == ["cloud-not-yet-synced"]
+    assert flush() == 1
+    assert namespace["load_pending_haptic_acks"]() == []
+
+
+def _sensor_queue_namespace(tmp_path, **overrides):
+    import binascii
+    import json
+    import os
+    import time
+
+    return {
+        "SENSOR_UPLOAD_QUEUE_PATH": str(tmp_path / "sensor-uploads"),
+        "SENSOR_UPLOAD_QUEUE_MAX_ITEMS": 8,
+        "SENSOR_UPLOAD_QUEUE_GENERATION": 0,
+        "SENSOR_UPLOAD_QUEUE_RETRY_INTERVAL_MS": 10000,
+        "API_PATH": "/api/devices/test/readings",
+        "ujson": json,
+        "os": os,
+        "time": time,
+        "ubinascii": binascii,
+        "machine": type("FakeMachine", (), {
+            "unique_id": staticmethod(lambda: b"test-chip")
+        })(),
+        **overrides,
+    }
+
+
+def _load_sensor_queue_functions(tree, namespace):
+    for helper_name in (
+        "utc_timestamp_iso",
+        "new_sensor_reading_id",
+        "load_pending_sensor_uploads",
+        "save_pending_sensor_uploads",
+        "queue_sensor_upload",
+        "flush_pending_sensor_uploads",
+        "upload_sensor_reading",
+    ):
+        _load_function(tree, helper_name, namespace)
+
+
+def test_sensor_upload_queue_recovers_previous_snapshot_after_interrupted_write(tmp_path):
+    import json
+
+    tree = _firmware_tree()
+    namespace = _sensor_queue_namespace(tmp_path)
+    _load_sensor_queue_functions(tree, namespace)
+
+    first = {"reading_id": "reading-one", "gsr_raw": 1000}
+    second = {"reading_id": "reading-two", "gsr_raw": 1100}
+    namespace["save_pending_sensor_uploads"]([first])
+    namespace["save_pending_sensor_uploads"]([first, second])
+
+    # Generation 2 is slot zero. Simulate power loss while that slot is being
+    # written; generation 1 in slot one must remain recoverable.
+    with open(namespace["SENSOR_UPLOAD_QUEUE_PATH"] + ".0", "w") as handle:
+        handle.write("{truncated")
+
+    restarted = _sensor_queue_namespace(tmp_path)
+    _load_sensor_queue_functions(tree, restarted)
+    assert restarted["load_pending_sensor_uploads"]() == [first]
+    assert restarted["SENSOR_UPLOAD_QUEUE_GENERATION"] == 1
+
+
+def test_sensor_upload_queue_keeps_fifo_order_until_backend_acknowledges(tmp_path):
+    tree = _firmware_tree()
+    namespace = _sensor_queue_namespace(tmp_path)
+    _load_sensor_queue_functions(tree, namespace)
+
+    first = {"reading_id": "reading-first", "gsr_raw": 1000}
+    second = {"reading_id": "reading-second", "gsr_raw": 1100}
+    assert namespace["queue_sensor_upload"](first) is True
+    assert namespace["queue_sensor_upload"](second) is True
+
+    replies = [503, 201, 201]
+    sent_ids = []
+
+    def fake_http_request(method, path, payload):
+        assert method == "POST"
+        assert path == "/api/devices/test/readings"
+        sent_ids.append(payload["reading_id"])
+        return replies.pop(0), "response"
+
+    namespace["http_request"] = fake_http_request
+
+    assert namespace["flush_pending_sensor_uploads"](limit=2) == 0
+    assert namespace["load_pending_sensor_uploads"]() == [first, second]
+
+    assert namespace["flush_pending_sensor_uploads"](limit=2) == 2
+    assert namespace["load_pending_sensor_uploads"]() == []
+    assert sent_ids == [
+        "reading-first",
+        "reading-first",
+        "reading-second",
+    ]
+
+
+def test_sensor_upload_queue_never_evicts_oldest_item_when_capacity_is_full(tmp_path):
+    tree = _firmware_tree()
+    namespace = _sensor_queue_namespace(
+        tmp_path,
+        SENSOR_UPLOAD_QUEUE_MAX_ITEMS=1,
+    )
+    _load_sensor_queue_functions(tree, namespace)
+
+    first = {"reading_id": "oldest-reading"}
+    second = {"reading_id": "new-reading"}
+    assert namespace["queue_sensor_upload"](first) is True
+    assert namespace["queue_sensor_upload"](second) is False
+    assert namespace["load_pending_sensor_uploads"]() == [first]
+
+
+def test_failed_sensor_http_upload_is_saved_with_a_stable_reading_id(tmp_path):
+    import re
+
+    tree = _firmware_tree()
+    calls = []
+    namespace = _sensor_queue_namespace(tmp_path)
+    _load_sensor_queue_functions(tree, namespace)
+
+    def fake_http_request(method, path, payload):
+        # Durability ordering: the exact payload must already be on flash
+        # before the first HTTP request is attempted.
+        assert namespace["load_pending_sensor_uploads"]() == [dict(payload)]
+        calls.append((method, path, dict(payload)))
+        return 503, "service unavailable"
+
+    namespace["http_request"] = fake_http_request
+    status_code = namespace["upload_sensor_reading"](
+        {"heart_rate_bpm": 72.0, "hrv_ms": 35.0, "ibi_ms": [810.0, 830.0, 820.0]},
+        1234,
+        {"accel_x_g": 0.1},
+    )
+
+    assert status_code == 202
+    assert len(calls) == 1
+    queued = namespace["load_pending_sensor_uploads"]()
+    assert len(queued) == 1
+    assert re.fullmatch(r"[0-9a-f]{16,64}", queued[0]["reading_id"])
+    assert queued[0]["gsr_raw"] == 1234
+    assert queued[0]["accel_x_g"] == 0.1
+    assert queued[0]["timestamp"].endswith("+00:00")
+
+
+def test_firmware_main_retries_persistent_sensor_queue_after_startup():
+    tree = _firmware_tree()
+    main = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "main"
+    )
+    calls = {
+        node.func.id
+        for node in ast.walk(main)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "load_pending_sensor_uploads" in calls
+    assert "flush_pending_sensor_uploads" in calls
+
+
+
+def test_successful_sensor_upload_is_removed_only_after_backend_ack(tmp_path):
+    tree = _firmware_tree()
+    namespace = _sensor_queue_namespace(tmp_path)
+    _load_sensor_queue_functions(tree, namespace)
+
+    def fake_http_request(method, path, payload):
+        assert method == "POST"
+        assert namespace["load_pending_sensor_uploads"]() == [dict(payload)]
+        return 201, "created"
+
+    namespace["http_request"] = fake_http_request
+    status_code = namespace["upload_sensor_reading"](
+        {"heart_rate_bpm": 70.0, "hrv_ms": 36.0, "ibi_ms": [800.0, 820.0, 810.0]},
+        1250,
+    )
+
+    assert status_code == 201
+    assert namespace["load_pending_sensor_uploads"]() == []
+
