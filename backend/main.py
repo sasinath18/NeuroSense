@@ -4433,10 +4433,6 @@ def system_status():
 # 17. DEVICE PAIRING AND MANAGEMENT
 # ============================================================
 
-@app.post(
-    "/api/devices/pair",
-    status_code=status.HTTP_201_CREATED
-)
 def claim_firestore_device_ownership(record: dict) -> str:
     """Atomically claim the global device ID for one UID across app instances."""
     if FIRESTORE_CLIENT is None:
@@ -4478,6 +4474,10 @@ def claim_firestore_device_ownership(record: dict) -> str:
     return claim(transaction)
 
 
+@app.post(
+    "/api/devices/pair",
+    status_code=status.HTTP_201_CREATED
+)
 def pair_device(
     payload: DevicePairIn,
     user_id: str = Depends(current_user_id)
