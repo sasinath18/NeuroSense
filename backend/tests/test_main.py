@@ -1090,6 +1090,29 @@ def test_device_reading_accepts_gsr_adc_boundary_values(client, gsr_raw):
     assert response.json()["reading"]["gsr_raw"] == gsr_raw
 
 
+def test_pair_device_fails_closed_when_cloud_ownership_cannot_be_checked(client, monkeypatch):
+    """A Firestore outage must not look like an unowned device after SQLite loss."""
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+
+    response = client.post(
+        "/api/devices/pair",
+        json={
+            "device_id": "neurosense-pairing-read-outage-device",
+            "device_name": "NeuroSense ESP32",
+        },
+        headers={"X-Demo-User": "neurosense-pairing-read-outage-user"},
+    )
+
+    assert response.status_code == 503
+    assert "ownership could not be verified" in response.json()["detail"].lower()
+    with api.db_connection() as db:
+        stored = db.execute(
+            "SELECT device_id FROM devices WHERE device_id = ?",
+            ("neurosense-pairing-read-outage-device",),
+        ).fetchone()
+    assert stored is None
+
+
 def test_device_cannot_be_paired_to_two_different_users(client):
     """API Test 3c: a device already owned by one user cannot be reassigned."""
     device_id = "neurosense-shared-test-device"
