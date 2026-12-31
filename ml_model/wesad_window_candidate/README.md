@@ -51,6 +51,12 @@ Under this exact LOSO protocol, ACC-only balanced accuracy is 85.52%, which is h
 
 The earlier `StandardScaler + LogisticRegression(C=1.0)` LOSO run is retained in the evaluator as a separately named reference (85.27% balanced accuracy). It is a different recipe and must not be compared as a same-model improvement or used as the candidate-matched result. Raw probabilities remain uncalibrated. The feature CSV is available in the user's Library package but is not committed to Git; generated OOF/personal metrics remain local.
 
+## Critical dataset confound discovered
+
+The condition metadata is an exact alias for the target (baseline=0, stress=1). All baseline windows occur between 30 and 1,770 seconds; all stress windows occur between 1,890 and 4,200 seconds, with no time overlap. A separate model using only window_start_sec (not the sensor features) reaches 99.89% accuracy / 99.91% balanced accuracy in 5-fold participant-grouped validation and 99.66% accuracy / 99.74% balanced accuracy in strict LOSO.
+
+Therefore the 85–86% sensor-model metrics may reflect fixed session phase/activity patterns and cannot be claimed as stress-specific physiological accuracy. More hyperparameter tuning on these same windows is not appropriate. Use this package as a research/inference-contract candidate only; a counterbalanced and activity-matched dataset is needed before a stress-detection claim.
+
 ## Why it is not live yet
 
 The current firmware branch enables GSR ADC acquisition on ESP32 GPIO34, but the values are raw 12-bit ADC counts, not calibrated conductance (µS); safe electrical range and sensor calibration still require bench verification. The wearable pipeline currently exposes derived MAX30102 HR/HRV rather than a validated 64 Hz WESAD-equivalent BVP stream. A calibrated temperature stream is not configured, and MPU6050 telemetry is not yet a synchronized 32 Hz three-axis ACC window. MAX30102 IR and MPU6050 values are **not automatically equivalent** to WESAD BVP/ACC units or signal distributions. Do not deploy this candidate until sampling, calibration, preprocessing parity and external validation on actual NeuroSense hardware are complete.
