@@ -68,13 +68,24 @@ I2C_SCL_PIN = 22
 GSR_PIN = 34
 MOTOR_PIN = 25
 
-# The current hardware BOM does not include a GSR module. Keep its ADC input
-# disabled so an unconnected GPIO34 cannot be reported as a real measurement.
-# Enable only after the module and its ADC calibration are confirmed.
+# GSR is a required primary sensor in the NeuroSense hardware design.
+# Keep ADC acquisition disabled by default until the selected module, electrode
+# wiring, output voltage and calibration have been checked on the actual board.
+# Set GSR_SENSOR_ENABLED = True in the private neurosense_secrets.py file only
+# after confirming the module output is safe for ESP32 GPIO34 (ADC1 input).
 GSR_SENSOR_ENABLED = False
+try:
+    from neurosense_secrets import GSR_SENSOR_ENABLED as _configured_gsr_sensor_enabled
+    GSR_SENSOR_ENABLED = bool(_configured_gsr_sensor_enabled)
+except ImportError:
+    pass
 
-# Temperature sensor is present in the parts list, but its exact model and
-# interface have not yet been confirmed. Do not probe or report it yet.
+# Median of five 12-bit ADC samples reduces short spikes in the raw channel.
+# This remains raw ADC data; it is not calibrated EDA in microsiemens.
+GSR_SAMPLES_PER_READING = 5
+
+# Temperature sensor is required by the project design, but its exact model
+# and interface are not confirmed. Keep acquisition disabled until identified.
 TEMP_SENSOR_ENABLED = False
 
 # MPU6050 shares the ESP32 I2C bus with the MAX30102. It is optional at boot:
@@ -128,18 +139,26 @@ motor = Pin(
 )
 
 
-# Optional GSR analog input. Avoid configuring a floating ADC pin when the
-# sensor is not part of this hardware build.
+# Required GSR channel. It stays disabled unless the private device
+# configuration explicitly enables it after the hardware safety/calibration
+# checks. A missing or faulty GSR input must not prevent PPG from starting.
 gsr_adc = None
 
 if GSR_SENSOR_ENABLED:
-    gsr_adc = ADC(Pin(GSR_PIN))
-    gsr_adc.atten(ADC.ATTN_11DB)
-
     try:
-        gsr_adc.width(ADC.WIDTH_12BIT)
-    except AttributeError:
-        pass
+        gsr_adc = ADC(Pin(GSR_PIN))
+        gsr_adc.atten(ADC.ATTN_11DB)
+        try:
+            gsr_adc.width(ADC.WIDTH_12BIT)
+        except AttributeError:
+            pass
+        print("GSR ADC configured on GPIO{} (raw 12-bit only).".format(GSR_PIN))
+    except Exception as error:
+        gsr_adc = None
+        GSR_SENSOR_ENABLED = False
+        print("GSR ADC unavailable; continuing without GSR readings:", error)
+else:
+    print("GSR is a required channel but acquisition is not configured yet.")
 
 
 # I2C initialization
@@ -711,10 +730,25 @@ def estimate_pulse(samples):
 # ============================================================
 
 def read_gsr():
-    """Return a GSR sample, or None when the optional sensor is not fitted."""
+    """Return a median raw ADC sample; never label it as calibrated conductance."""
     if not GSR_SENSOR_ENABLED or gsr_adc is None:
         return None
-    return int(gsr_adc.read())
+
+    samples = []
+    try:
+        for index in range(GSR_SAMPLES_PER_READING):
+            value = int(gsr_adc.read())
+            if value < 0 or value > 4095:
+                raise ValueError("GSR ADC value must be within the 12-bit range.")
+            samples.append(value)
+            if index + 1 < GSR_SAMPLES_PER_READING:
+                time.sleep_ms(2)
+    except Exception as error:
+        print("GSR sample unavailable:", error)
+        return None
+
+    samples.sort()
+    return samples[len(samples) // 2]
 
 
 # ============================================================
@@ -1079,7 +1113,7 @@ def main():
                 print("\n------------------------------")
 
                 if gsr_value is None:
-                    print("GSR sensor disabled (not fitted in the current BOM).")
+                    print("GSR reading unavailable (required channel not configured or ADC sample failed).")
                 else:
                     print("GSR ADC:", gsr_value)
 
