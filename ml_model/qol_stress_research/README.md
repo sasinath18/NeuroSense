@@ -26,6 +26,32 @@ The workflow compares ECG-only, EDA-only and paired ECG+EDA feature sets. Each m
 
 The paired ECG+EDA Logistic Regression artifact is saved for research reproducibility only. It is not wired into FastAPI, dashboard, firmware or Render and is not production eligible.
 
+## Observed results (PhysioNet v1.1.0 run, 2026-12-31)
+
+The official CSVs downloaded successfully and the participant-held-out evaluation completed:
+
+- 132 ECG rows and 132 STAI-S rows in the source files.
+- Four incomplete STAI forms excluded, leaving 128 phase rows from 66 participants.
+- 124 EDA phase recordings, with 120 phase rows having paired ECG + EDA features; eight ECG/STAI phase rows had no usable EDA features.
+- Complete target split: 71 low state-anxiety rows and 57 high state-anxiety rows (STAI-S >= 36).
+- EDA-only and paired ECG+EDA modalities each cover 120 rows from 64 participants.
+
+### Participant-held-out OOF results
+
+| Modality | Model | Accuracy | Balanced accuracy | High-anxiety F1 | ROC-AUC |
+|---|---|---:|---:|---:|---:|
+| ECG only | Dummy prior | 55.47% | 50.00% | 0.00% | 47.26% |
+| ECG only | Logistic Regression | 57.03% | 55.56% | 46.60% | 57.89% |
+| ECG only | ExtraTrees | **60.16%** | **60.28%** | **57.85%** | **61.06%** |
+| EDA only | Logistic Regression | 45.83% | 45.24% | 39.25% | 39.94% |
+| EDA only | ExtraTrees | 42.50% | 42.87% | 42.98% | 41.54% |
+| ECG + EDA | Logistic Regression | 51.67% | 51.33% | 47.27% | 52.39% |
+| ECG + EDA | ExtraTrees | 58.33% | 58.74% | 58.33% | 55.61% |
+
+No modality demonstrates strong predictive validity. ECG-only ExtraTrees is only modestly above the dummy baseline; EDA-only is below chance in this run; adding EDA to ECG did not improve the paired ExtraTrees result. These are exploratory STAI-S high-state-anxiety results, not stress-detection metrics. Do not select or deploy a model from these scores.
+
+The final artifact is a refit on all eligible paired rows for reproducibility, not an independently tested model. It is research-only, not calibrated and not production eligible.
+
 ## Known dataset limitations
 
 The authors explicitly say QoL_Stress is not a validated stress-detection benchmark. ECG and EDA are collected at the end of each protocol phase, not continuously during the tasks. The fixed condition order can confound physiology with time/task/activity. The STAI-S English translation is not validated. Eight expected EDA phase recordings are missing. Results therefore support independent-domain exploratory analysis only, not real-world stress recognition or validation of NeuroSense hardware.
