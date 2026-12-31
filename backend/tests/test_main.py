@@ -3662,6 +3662,100 @@ def test_telegram_emergency_alert_requires_three_events_and_respects_cooldown(cl
     assert len(sent) == 1
 
 
+def test_telegram_contact_limit_does_not_consume_invitation_or_claim_chat(monkeypatch):
+    """A full contact list must not burn a one-use invite before acceptance."""
+    user_id = "neurosense-telegram-contact-limit-user"
+    invite_id = "neurosense-telegram-contact-limit-invite"
+    token = "contact-limit-test-token"
+    sent = []
+    claim_calls = []
+
+    class Snapshot:
+        def __init__(self, payload):
+            self.exists = payload is not None
+            self.payload = dict(payload or {})
+
+        def to_dict(self):
+            return dict(self.payload)
+
+    class Collection:
+        def __init__(self, kind):
+            self.kind = kind
+
+        def document(self, document_id):
+            if self.kind == "invites":
+                assert document_id == invite_id
+                return Snapshot({
+                    "invite_id": invite_id,
+                    "user_id": user_id,
+                    "contact_name": "Parent",
+                    "expires_at": api.iso(api.utc_now() + api.timedelta(days=1)),
+                    "revoked_at": None,
+                })
+            assert self.kind == "contacts"
+            return Snapshot(None)
+
+        def stream(self):
+            return [
+                Snapshot({"active": True, "user_id": user_id})
+                for _ in range(api.TELEGRAM_MAX_CONTACTS)
+            ]
+
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(api, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(api, "telegram_webhook_secret", lambda: "test-secret")
+    monkeypatch.setattr(
+        api,
+        "telegram_global_document",
+        lambda name, document_id: (
+            Snapshot({"user_id": user_id, "invite_id": invite_id})
+            if name == "telegram_invite_tokens" and document_id == api.token_digest(token)
+            else (_ for _ in ()).throw(AssertionError("No chat-link claim should happen"))
+        ),
+    )
+    monkeypatch.setattr(
+        api,
+        "telegram_user_collection",
+        lambda owner, name: (
+            Collection("invites")
+            if owner == user_id and name == "telegram_emergency_invites"
+            else Collection("contacts")
+            if owner == user_id and name == "telegram_emergency_contacts"
+            else (_ for _ in ()).throw(AssertionError("Unexpected Telegram collection"))
+        ),
+    )
+    monkeypatch.setattr(
+        api,
+        "telegram_firestore_documents",
+        lambda collection: collection.stream(),
+    )
+    monkeypatch.setattr(
+        api,
+        "claim_telegram_invite_for_chat",
+        lambda *args, **kwargs: (claim_calls.append((args, kwargs)) or "claimed"),
+    )
+    monkeypatch.setattr(
+        api,
+        "send_telegram_message",
+        lambda chat_id, text: sent.append((chat_id, text)),
+    )
+
+    response = api.telegram_webhook(
+        {
+            "message": {
+                "chat": {"type": "private", "id": 440003},
+                "from": {"id": 440003, "username": "newcontact", "first_name": "New"},
+                "text": "/start " + token,
+            }
+        },
+        "test-secret",
+    )
+
+    assert response == {"ok": True}
+    assert claim_calls == []
+    assert "contact limit" in sent[-1][1].lower()
+
+
 def test_telegram_invitation_is_bound_to_one_chat_and_same_chat_retry_is_safe(client, monkeypatch):
     """One invite cannot silently fan out alerts to multiple Telegram accounts."""
     configure_test_telegram(monkeypatch)
