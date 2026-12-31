@@ -540,6 +540,18 @@ def initialize_database() -> None:
                 REFERENCES sensor_readings(id)
         );
 
+        CREATE TABLE IF NOT EXISTS stress_event_firestore_outbox (
+            event_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_attempt_at TEXT,
+            last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_stress_event_outbox_retry
+        ON stress_event_firestore_outbox(last_attempt_at, created_at);
+
         """)
 
         # Retire the legacy single-phone contact table; emergency contacts
@@ -2314,6 +2326,79 @@ def build_model_features(
     }
 
 
+def enqueue_stress_event_firestore_sync(user_id: str, event_id: str, payload: dict) -> None:
+    """Keep a failed high-stress event backup pending for idempotent retry."""
+    with db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO stress_event_firestore_outbox (
+                event_id, user_id, payload_json, attempts, created_at
+            ) VALUES (?, ?, ?, 0, ?)
+            ON CONFLICT(event_id) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                user_id = excluded.user_id
+            """,
+            (event_id, user_id, json.dumps(payload), iso()),
+        )
+
+
+def retry_stress_event_firestore_outbox(limit: int = 25) -> int:
+    """Retry pending high-stress event backups without creating duplicate cloud docs."""
+    if FIRESTORE_CLIENT is None:
+        return 0
+    safe_limit = max(1, min(100, int(limit)))
+    with db_connection() as db:
+        pending = db.execute(
+            """
+            SELECT event_id, user_id, payload_json
+            FROM stress_event_firestore_outbox
+            ORDER BY last_attempt_at ASC, created_at ASC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+
+    synced = 0
+    for item in pending:
+        event_id = str(item["event_id"])
+        user_id = str(item["user_id"])
+        try:
+            payload = json.loads(item["payload_json"])
+            if not isinstance(payload, dict) or payload.get("event_id") != event_id:
+                raise ValueError("Stress event outbox identity is invalid.")
+            status = firestore_write(
+                ("users", user_id, "high_stress_events"),
+                event_id,
+                payload,
+            )
+        except Exception as exc:
+            logger.exception("Stress event Firestore retry failed for %s.", event_id)
+            status = "failed"
+            error_text = str(exc)[:500]
+        else:
+            error_text = status
+
+        with db_connection() as db:
+            if status == "synced":
+                db.execute(
+                    "DELETE FROM stress_event_firestore_outbox WHERE event_id = ? AND user_id = ?",
+                    (event_id, user_id),
+                )
+                synced += 1
+            else:
+                db.execute(
+                    """
+                    UPDATE stress_event_firestore_outbox
+                    SET attempts = attempts + 1,
+                        last_attempt_at = ?,
+                        last_error = ?
+                    WHERE event_id = ? AND user_id = ?
+                    """,
+                    (iso(), error_text, event_id, user_id),
+                )
+    return synced
+
+
 def predict_stress(
     user_id: str,
     reading: dict
@@ -2444,7 +2529,15 @@ def predict_stress(
 
             if probability >= HIGH_STRESS_THRESHOLD:
 
-                event_id = str(uuid.uuid4())
+                # A deterministic event ID makes retries idempotent across process restarts.
+                event_id = f"stress-{reading['id']}"
+                event_payload = {
+                    "event_id": event_id,
+                    "user_id": user_id,
+                    "reading_id": reading["id"],
+                    "stress_probability": probability,
+                    "occurred_at": reading["timestamp"],
+                }
 
                 with db_connection() as db:
 
@@ -2468,17 +2561,15 @@ def predict_stress(
                         )
                     )
 
-                firestore_write(
+                event_cloud_status = firestore_write(
                     ("users", user_id, "high_stress_events"),
                     event_id,
-                    {
-                        "event_id": event_id,
-                        "user_id": user_id,
-                        "reading_id": reading["id"],
-                        "stress_probability": probability,
-                        "occurred_at": reading["timestamp"]
-                    }
+                    event_payload,
                 )
+                if event_cloud_status != "synced":
+                    enqueue_stress_event_firestore_sync(
+                        user_id, event_id, event_payload
+                    )
 
                 # NeuroSense uses Telegram as its only emergency-contact channel.
                 # Do not dispatch the legacy Firebase Web Push path.
@@ -3358,6 +3449,13 @@ async def summary_scheduler():
             retried = retry_sensor_firestore_outbox()
             if retried:
                 logger.info("Recovered %s pending sensor Firestore backup(s).", retried)
+
+            stress_events_retried = retry_stress_event_firestore_outbox()
+            if stress_events_retried:
+                logger.info(
+                    "Recovered %s pending high-stress event Firestore backup(s).",
+                    stress_events_retried,
+                )
 
             count = create_due_summaries()
 
