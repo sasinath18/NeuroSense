@@ -3459,6 +3459,127 @@ def test_telegram_alert_cooldown_reservation_is_transactional_and_idempotent(mon
     assert fake_firestore.transactions[1].writes == 0
 
 
+def test_telegram_webhook_registration_uses_secret_and_expected_route(monkeypatch):
+    configure_test_telegram(monkeypatch)
+    calls = []
+
+    def fake_api_call(method, payload):
+        calls.append((method, dict(payload)))
+        return {"ok": True, "result": True}
+
+    monkeypatch.setattr(api, "telegram_api_call", fake_api_call)
+
+    assert api.configure_telegram_webhook() is True
+    assert len(calls) == 1
+    method, payload = calls[0]
+    assert method == "setWebhook"
+    assert payload["url"] == "https://neurosense-test.onrender.com/api/telegram/webhook"
+    assert payload["secret_token"] == api.telegram_webhook_secret()
+    assert payload["allowed_updates"] == ["message"]
+    assert payload["drop_pending_updates"] is False
+
+
+def test_telegram_emergency_alert_requires_three_events_and_respects_cooldown(client, monkeypatch):
+    """Only three distinct high-stress events trigger one alert per cooldown."""
+    from datetime import timedelta
+
+    configure_test_telegram(monkeypatch)
+    user_id = "neurosense-telegram-alert-threshold"
+    sent = []
+    monkeypatch.setattr(
+        api,
+        "send_user_telegram_alert",
+        lambda owner, title, body: (
+            sent.append((owner, title, body)) or ("sent", 1)
+        ),
+    )
+
+    now = api.utc_now()
+    with api.db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO telegram_emergency_invites (
+                invite_id, user_id, contact_name, token_hash,
+                created_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "telegram-alert-threshold-invite",
+                user_id,
+                "Parent",
+                "b" * 64,
+                api.iso(now),
+                api.iso(now + timedelta(days=1)),
+            ),
+        )
+        db.execute(
+            """
+            INSERT INTO telegram_emergency_contacts (
+                contact_id, invite_id, user_id, chat_id,
+                created_at, last_seen_at, active
+            ) VALUES (?, ?, ?, ?, ?, ?, 1)
+            """,
+            (
+                "telegram-alert-threshold-contact",
+                "telegram-alert-threshold-invite",
+                user_id,
+                "440099",
+                api.iso(now),
+                api.iso(now),
+            ),
+        )
+        for index in range(2):
+            reading_id = f"telegram-alert-reading-{index}"
+            occurred_at = api.iso(now - timedelta(seconds=30 * index))
+            db.execute(
+                """
+                INSERT INTO sensor_readings (
+                    id, user_id, device_id, timestamp, received_at,
+                    signal_quality, source
+                ) VALUES (?, ?, ?, ?, ?, 'good', 'wearable')
+                """,
+                (reading_id, user_id, "telegram-alert-device", occurred_at, occurred_at),
+            )
+            db.execute(
+                """
+                INSERT INTO high_stress_events (
+                    event_id, user_id, reading_id, stress_probability, occurred_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (f"telegram-alert-event-{index}", user_id, reading_id, 0.95, occurred_at),
+            )
+
+    assert api.maybe_send_emergency_telegram_alert(user_id, 0.99) == "awaiting_repeated_readings"
+    assert sent == []
+
+    reading_id = "telegram-alert-reading-2"
+    occurred_at = api.iso(now - timedelta(seconds=60))
+    with api.db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO sensor_readings (
+                id, user_id, device_id, timestamp, received_at,
+                signal_quality, source
+            ) VALUES (?, ?, ?, ?, ?, 'good', 'wearable')
+            """,
+            (reading_id, user_id, "telegram-alert-device", occurred_at, occurred_at),
+        )
+        db.execute(
+            """
+            INSERT INTO high_stress_events (
+                event_id, user_id, reading_id, stress_probability, occurred_at
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            ("telegram-alert-event-2", user_id, reading_id, 0.97, occurred_at),
+        )
+
+    assert api.maybe_send_emergency_telegram_alert(user_id, 0.99) == "sent"
+    assert len(sent) == 1
+    assert sent[0][0] == user_id
+    assert api.maybe_send_emergency_telegram_alert(user_id, 0.99) == "cooldown"
+    assert len(sent) == 1
+
+
 def test_telegram_invitation_is_bound_to_one_chat_and_same_chat_retry_is_safe(client, monkeypatch):
     """One invite cannot silently fan out alerts to multiple Telegram accounts."""
     configure_test_telegram(monkeypatch)
