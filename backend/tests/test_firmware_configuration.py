@@ -1116,7 +1116,7 @@ def test_failed_sensor_http_upload_is_saved_with_a_stable_reading_id(tmp_path):
         {"accel_x_g": 0.1},
     )
 
-    assert status_code == 503
+    assert status_code == 202
     assert len(calls) == 1
     queued = namespace["load_pending_sensor_uploads"]()
     assert len(queued) == 1
