@@ -1123,6 +1123,7 @@ def test_failed_sensor_http_upload_is_saved_with_a_stable_reading_id(tmp_path):
     assert re.fullmatch(r"[0-9a-f]{16,64}", queued[0]["reading_id"])
     assert queued[0]["gsr_raw"] == 1234
     assert queued[0]["accel_x_g"] == 0.1
+    assert queued[0]["timestamp"].endswith("+00:00")
 
 
 def test_firmware_main_retries_persistent_sensor_queue_after_startup():
