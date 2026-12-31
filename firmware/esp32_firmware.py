@@ -76,7 +76,10 @@ MOTOR_PIN = 25
 GSR_SENSOR_ENABLED = False
 try:
     from neurosense_secrets import GSR_SENSOR_ENABLED as _configured_gsr_sensor_enabled
-    GSR_SENSOR_ENABLED = bool(_configured_gsr_sensor_enabled)
+    if _configured_gsr_sensor_enabled is True:
+        GSR_SENSOR_ENABLED = True
+    elif _configured_gsr_sensor_enabled is not False:
+        print("Invalid GSR_SENSOR_ENABLED setting; expected True/False. GSR remains disabled.")
 except ImportError:
     pass
 
