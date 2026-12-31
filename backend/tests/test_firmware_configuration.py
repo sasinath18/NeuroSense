@@ -210,21 +210,14 @@ def test_haptic_command_duration_is_clamped_to_100_through_3000_ms(tmp_path):
         calls.append((method, path, payload))
         return (200, response if method == "GET" else "HTTP/1.1 200 OK")
 
-    poll = _load_function(
-        tree,
-        "poll_and_process_haptic_commands",
-        {
-            "DEVICE_TOKEN": "configured-device-token",
-            "COMMAND_PATH": "/api/devices/test/commands",
-            "HAPTIC_ENABLED": True,
-            "http_request": fake_http_request,
-            "ujson": json,
-            "pulse_motor": pulses.append,
-            "HAPTIC_ACK_QUEUE_PATH": namespace["HAPTIC_ACK_QUEUE_PATH"],
-            "os": os,
-            **namespace,
-        },
-    )
+    namespace.update({
+        "DEVICE_TOKEN": "configured-device-token",
+        "COMMAND_PATH": "/api/devices/test/commands",
+        "HAPTIC_ENABLED": True,
+        "http_request": fake_http_request,
+        "pulse_motor": pulses.append,
+    })
+    poll = _load_function(tree, "poll_and_process_haptic_commands", namespace)
 
     poll()
 
@@ -262,24 +255,17 @@ def test_server_haptic_commands_respect_local_disabled_gate(tmp_path):
     def fake_http_request(method, path, payload=None):
         return (200, response if method == "GET" else "HTTP/1.1 200 OK")
 
-    poll = _load_function(
-        tree,
-        "poll_and_process_haptic_commands",
-        {
-            "DEVICE_TOKEN": "configured-device-token",
-            "COMMAND_PATH": "/api/devices/test/commands",
-            "HAPTIC_ENABLED": False,
-            "http_request": fake_http_request,
-            "ujson": json,
-            "pulse_motor": pulses.append,
-            "motor": type("FakeMotor", (), {
-                "value": staticmethod(motor_values.append)
-            })(),
-            "HAPTIC_ACK_QUEUE_PATH": namespace["HAPTIC_ACK_QUEUE_PATH"],
-            "os": os,
-            **namespace,
-        },
-    )
+    namespace.update({
+        "DEVICE_TOKEN": "configured-device-token",
+        "COMMAND_PATH": "/api/devices/test/commands",
+        "HAPTIC_ENABLED": False,
+        "http_request": fake_http_request,
+        "pulse_motor": pulses.append,
+        "motor": type("FakeMotor", (), {
+            "value": staticmethod(motor_values.append)
+        })(),
+    })
+    poll = _load_function(tree, "poll_and_process_haptic_commands", namespace)
 
     poll()
 
