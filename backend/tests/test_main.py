@@ -343,6 +343,96 @@ def test_sensor_firestore_outbox_keeps_failed_retry_for_later(client, monkeypatc
     assert queued["last_error"] == "failed"
 
 
+def test_sensor_reading_idempotency_key_returns_existing_record_without_duplicate_row(
+    client, monkeypatch
+):
+    user_id = "sensor-idempotency-user"
+    reading_id = "a1b2c3d4e5f607182736455667788990"
+    cloud_writes = []
+
+    def create_sensor_document(payload):
+        cloud_writes.append(dict(payload))
+        return "synced", None
+
+    monkeypatch.setattr(api, "firestore_create_sensor_reading", create_sensor_document)
+    payload = {
+        "reading_id": reading_id,
+        "heart_rate_bpm": 74,
+        "hrv_ms": 42,
+        "gsr_raw": 1820,
+        "signal_quality": "moderate",
+        "source": "simulated",
+    }
+    headers = {"X-Demo-User": user_id}
+
+    first = client.post("/api/sensors", json=payload, headers=headers)
+    second = client.post("/api/sensors", json=payload, headers=headers)
+
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    assert first.json()["reading"]["id"] == reading_id
+    assert second.json()["reading"]["id"] == reading_id
+    assert second.json()["duplicate"] is True
+    assert second.json()["haptic_nudge"]["reason"] == "duplicate_reading"
+
+    with api.db_connection() as db:
+        total = db.execute(
+            "SELECT COUNT(*) AS total FROM sensor_readings WHERE id = ? AND user_id = ?",
+            (reading_id, user_id),
+        ).fetchone()["total"]
+    assert total == 1
+    assert len(cloud_writes) == 2
+
+
+def test_sensor_reading_idempotency_key_rejects_changed_payload(
+    client, monkeypatch
+):
+    reading_id = "b1b2c3d4e5f607182736455667788990"
+    monkeypatch.setattr(
+        api,
+        "firestore_create_sensor_reading",
+        lambda payload: ("synced", None),
+    )
+    headers = {"X-Demo-User": "sensor-idempotency-conflict-user"}
+
+    first = client.post(
+        "/api/sensors",
+        json={
+            "reading_id": reading_id,
+            "heart_rate_bpm": 74,
+            "gsr_raw": 1820,
+            "signal_quality": "moderate",
+            "source": "simulated",
+        },
+        headers=headers,
+    )
+    changed = client.post(
+        "/api/sensors",
+        json={
+            "reading_id": reading_id,
+            "heart_rate_bpm": 91,
+            "gsr_raw": 1900,
+            "signal_quality": "moderate",
+            "source": "simulated",
+        },
+        headers=headers,
+    )
+
+    assert first.status_code == 201, first.text
+    assert changed.status_code == 409
+    assert "different sensor payload" in changed.json()["detail"]
+
+
+def test_sensor_reading_idempotency_key_must_be_hexadecimal():
+    with pytest.raises(Exception):
+        api.SensorReadingIn(
+            reading_id="not-a-valid-reading-id",
+            heart_rate_bpm=75,
+            signal_quality="moderate",
+            source="wearable",
+        )
+
+
 def test_sensor_history_reads_only_the_matching_users_firestore_subcollection(
     client,
     monkeypatch,
