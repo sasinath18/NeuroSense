@@ -1160,6 +1160,50 @@ def send_telegram_message(chat_id: str | int, text: str) -> bool:
     return bool(result.get("ok"))
 
 
+def claim_telegram_invite_for_chat(
+    user_id: str,
+    invite_id: str,
+    chat_id: str,
+    now: datetime,
+) -> str:
+    """Atomically bind one invitation to its first Telegram private chat."""
+    invite_ref = telegram_user_collection(
+        user_id, "telegram_emergency_invites"
+    ).document(invite_id)
+    transaction = FIRESTORE_CLIENT.transaction()
+    now_text = iso(now)
+
+    @firestore.transactional
+    def claim(transaction):
+        snapshot = invite_ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return "invalid"
+        invite = snapshot.to_dict() or {}
+        if invite.get("revoked_at"):
+            return "invalid"
+        try:
+            if parse_iso(str(invite["expires_at"])) <= now:
+                return "expired"
+        except (KeyError, TypeError, ValueError):
+            return "invalid"
+
+        existing_chat_id = str(invite.get("connected_chat_id") or "")
+        if existing_chat_id and existing_chat_id != chat_id:
+            return "already_connected"
+        if not existing_chat_id:
+            transaction.set(
+                invite_ref,
+                {
+                    "connected_chat_id": chat_id,
+                    "accepted_at": now_text,
+                },
+                merge=True,
+            )
+        return "claimed"
+
+    return claim(transaction)
+
+
 def telegram_chat_document_id(chat_id: str | int) -> str:
     """Stable Firestore-safe ID for a Telegram chat."""
     return hashlib.sha256(str(chat_id).encode("utf-8")).hexdigest()
@@ -7540,6 +7584,22 @@ def telegram_webhook(
             invite = invite_snapshot.to_dict() or {}
             if invite.get("revoked_at") or parse_iso(invite["expires_at"]) <= now:
                 send_telegram_message(chat_id, "This NeuroSense invitation has expired. Ask the NeuroSense user to create a new Telegram link.")
+                return {"ok": True}
+
+            invite_claim = claim_telegram_invite_for_chat(
+                owner_id,
+                invite_id,
+                chat_id_text,
+                now,
+            )
+            if invite_claim == "expired":
+                send_telegram_message(chat_id, "This NeuroSense invitation has expired. Ask the NeuroSense user to create a new Telegram link.")
+                return {"ok": True}
+            if invite_claim == "invalid":
+                send_telegram_message(chat_id, "This NeuroSense invitation is invalid or has been revoked. Ask the NeuroSense user for a new link.")
+                return {"ok": True}
+            if invite_claim == "already_connected":
+                send_telegram_message(chat_id, "This invitation has already been connected to another Telegram account. Ask the NeuroSense user for a new invitation.")
                 return {"ok": True}
 
             chat_link_ref = telegram_global_document(
