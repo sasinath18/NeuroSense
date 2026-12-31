@@ -9,6 +9,7 @@ on:
       - "ml_model/transformer_candidate/catsa_train.py"
       - "ml_model/transformer_candidate/model.py"
       - "ml_model/transformer_candidate/requirements-catsa.txt"
+      - "ml_model/transformer_candidate/test_catsa_train.py"
   workflow_dispatch:
 
 permissions:
