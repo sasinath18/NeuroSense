@@ -3197,6 +3197,90 @@ def test_haptic_queue_is_cancelled_when_user_disables_preference(client):
     assert polled.json()["commands"] == []
 
 
+def test_haptic_opt_out_persists_cloud_off_before_pending_command_read(
+    client, monkeypatch
+):
+    user_id = "neurosense-haptic-read-outage-user"
+    operations = []
+
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(
+        api,
+        "firestore_write",
+        lambda path, document_id, payload: (
+            operations.append(("write", path, document_id, dict(payload))) or "synced"
+        ),
+    )
+
+    def failed_read(path, **kwargs):
+        operations.append(("read", path))
+        return [], False
+
+    monkeypatch.setattr(api, "firestore_read_collection_checked", failed_read)
+
+    response = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": False},
+        headers={"X-Demo-User": user_id},
+    )
+
+    assert response.status_code == 503
+    assert operations[0][0] == "write"
+    assert operations[0][1] == ("users", user_id, "settings")
+    assert operations[0][2] == "preferences"
+    assert operations[0][3]["haptic_enabled"] is False
+    assert operations[1] == ("read", ("users", user_id, "haptic_commands"))
+
+
+def test_haptic_opt_out_returns_503_if_cloud_command_cancellation_fails(
+    client, monkeypatch
+):
+    user_id = "neurosense-haptic-cancel-write-failure-user"
+    cloud_command = {
+        "command_id": "cloud-pending-haptic-cue",
+        "user_id": user_id,
+        "device_id": "neurosense-haptic-cancel-device",
+        "duration_ms": 500,
+        "command_status": "pending",
+        "created_at": api.iso(),
+        "delivered_at": None,
+        "acknowledged_at": None,
+    }
+    operations = []
+
+    monkeypatch.setattr(api, "APP_ENV", "production")
+    monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
+    monkeypatch.setattr(
+        api,
+        "firestore_read_collection_checked",
+        lambda path, **kwargs: (
+            [dict(cloud_command)] if path == ("users", user_id, "haptic_commands") else [],
+            True,
+        ),
+    )
+
+    def flaky_write(path, document_id, payload):
+        operations.append((path, document_id, dict(payload)))
+        if path == ("users", user_id, "haptic_commands"):
+            return "failed"
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_write", flaky_write)
+
+    response = client.put(
+        "/api/settings/haptic",
+        json={"haptic_enabled": False},
+        headers={"X-Demo-User": user_id},
+    )
+
+    assert response.status_code == 503
+    assert operations[0][0] == ("users", user_id, "settings")
+    assert operations[0][2]["haptic_enabled"] is False
+    assert operations[1][0] == ("users", user_id, "haptic_commands")
+    assert operations[1][2]["command_status"] == "cancelled"
+
+
 def test_haptic_opt_out_cancels_cloud_only_commands_after_sqlite_reset(client, monkeypatch):
     """A cloud-pending cue is cancelled even when its local SQLite row is gone."""
     user_id = "neurosense-haptic-cloud-opt-out-user"
@@ -3235,9 +3319,11 @@ def test_haptic_opt_out_cancels_cloud_only_commands_after_sqlite_reset(client, m
     monkeypatch.setattr(api, "FIRESTORE_CLIENT", object())
     monkeypatch.setattr(
         api,
-        "firestore_read_collection",
-        lambda path, **kwargs: [dict(cloud_command)]
-        if path == ("users", user_id, "haptic_commands") else [],
+        "firestore_read_collection_checked",
+        lambda path, **kwargs: (
+            [dict(cloud_command)] if path == ("users", user_id, "haptic_commands") else [],
+            True,
+        ),
     )
 
     def successful_write(path, document_id, payload):
