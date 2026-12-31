@@ -45,6 +45,14 @@ The current firmware does not supply this 60-second raw-signal contract. Therefo
 - Final offline artifact uses the medium Transformer (32-dimensional representation, 4 heads, one encoder layer) at the median selected epoch count. It loads through the candidate inference helper and returns an uncalibrated research score; its all-participant fit is not an external-user test.
 - Decision: Transformer is now a trained deep-learning research candidate suitable for academic demonstration, but the stronger Logistic Regression reference means it is not selected as the WESAD winner. Do not replace the production Random Forest based only on WESAD results; hardware-domain validation remains mandatory.
 
+### Additional Transformer refinement attempt (31 Dec 2026)
+- Re-trained and compared medium/deeper Transformer configurations on a separate 5-fold StratifiedGroupKFold outer evaluation, with participant-grouped inner validation and fold-only scaling.
+- On the four-window sequence setup, tuned Transformer reached 83.95% balanced accuracy, 82.98% accuracy, 77.54% stress F1 and 87.07% ROC-AUC. Logistic Regression on the same five outer folds reached 89.98% balanced accuracy; Random Forest reached 78.15%.
+- Longer 6- and 8-window histories scored 82.03% and 82.78% Transformer balanced accuracy; inner-validation threshold tuning did not improve the result. These distinct sequence-length runs are not directly comparable across identical test windows.
+- Added `REFINEMENT_EXPERIMENT.md` and `inference_tuned.py`; the corresponding offline all-participant model artifact and OOF files are packaged separately. Model-load and inference smoke test passed; malformed shape and non-finite input checks reject as expected.
+- This additional attempt did **not** demonstrate increased performance. The earlier 15-fold nested experiment (84.89% balanced accuracy) uses different outer folds; do not claim a direct score delta between protocols. Logistic Regression remains the stronger reference in the current 5-fold run.
+- Production Random Forest, FastAPI inference, firmware, dashboard, Render deployment and main branch remain unchanged.
+  
 ## 2. Face-only stress model
 
 ### Existing software
