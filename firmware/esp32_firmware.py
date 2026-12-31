@@ -1054,7 +1054,10 @@ def upload_sensor_reading(
             flush_pending_sensor_uploads(limit=3)
         except OSError as error:
             print("Sensor queue retry deferred until network recovers:", error)
-        return 202
+        remaining = load_pending_sensor_uploads()
+        if any(item.get("reading_id") == payload["reading_id"] for item in remaining):
+            return 202
+        return 201
 
     try:
         status_code, response = http_request(
