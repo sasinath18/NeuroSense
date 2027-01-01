@@ -8667,13 +8667,13 @@ function drawFacePulseWaveform(signal) {
 
 function setFaceStressResult() {
     const result = $("faceStressResult");
-    if (result) result.dataset.state = "pending";
+    if (result) result.dataset.state = "supplementary_only";
 
     setText("faceStressResultTitle", "Wearable model remains primary");
     setText("faceStressResultBadge", "Supplementary only");
     setText(
         "faceStressResultMessage",
-        "Face pulse and blink measurements provide supplementary context. They are not independently interpreted as stress."
+        "Face Assist does not generate an independent stress score. Blink and rPPG measurements are supplementary; the wearable model remains the source of the stress score."
     );
 
     const confidenceElement = $("faceStressResultConfidence");
@@ -8683,75 +8683,17 @@ function setFaceStressResult() {
     }
 }
 
-async function fetchFaceStressPrediction(windows, durationSeconds, request = apiRequest) {
-    // The status gate must pass before any feature window leaves this browser.
-    const availability = await request("/api/face/stress/status");
-    if (!availability || availability.inference_available !== true) {
-        return {
-            status: availability?.status || "model_not_available",
-            stress_level: null,
-            confidence: null,
-            message: availability?.message ||
-                "The validated face-only stress model is not available."
-        };
-    }
-    const apiWindows = windows.map(window => ({
-        start_seconds: window.startSeconds,
-        end_seconds: window.endSeconds,
-        sample_count: window.sampleCount,
-        features: window.features
-    }));
-    return request("/api/face/stress/predict", {
-        method: "POST",
-        body: JSON.stringify({
-            duration_seconds: durationSeconds,
-            windows: apiWindows
-        })
-    });
-}
-
-async function requestFaceStressPrediction(windows, durationSeconds) {
+function discardFaceStressFeatureWindows(windows) {
+    // Blendshape windows are research-only. Never upload them for a face-only
+    // stress prediction; Face Assist only supplies supplementary local metrics.
     const localWindows = Array.isArray(windows) ? windows : [];
+    localWindows.length = 0;
     faceStressFeatureWindows = [];
-
-    if (localWindows.length !== 21) {
-        localWindows.length = 0;
-        setFaceStressResult(
-            "poor_signal_quality",
-            "The 120-second scan did not produce all 21 valid facial feature windows."
-        );
-        return;
-    }
-
-    setFaceStressResult(
-        "validation_pending",
-        "Checking whether a validated face-only model is available."
-    );
-    try {
-        const prediction = await fetchFaceStressPrediction(localWindows, durationSeconds);
-        setFaceStressResult(
-            prediction.status,
-            prediction.message,
-            prediction.stress_level,
-            prediction.confidence
-        );
-    } catch (error) {
-        setFaceStressResult(
-            "model_not_available",
-            error.message || "The face-only stress service could not be reached."
-        );
-    } finally {
-        // Submitted feature windows are transient and are never saved in account history.
-        localWindows.length = 0;
-        faceStressFeatureWindows = [];
-    }
+    setFaceStressResult();
 }
 
 function resetFaceOnlyScanUI() {
-    setFaceStressResult(
-        "validation_pending",
-        "A validated face-only stress model is required before a stress level can be shown."
-    );
+    setFaceStressResult();
     $("facePulseValue").innerHTML = '-- <small>BPM</small>';
     $("faceSignalQuality").textContent = "Not measured";
     $("blinkCountValue").textContent = "0";
