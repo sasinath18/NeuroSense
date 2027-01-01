@@ -664,6 +664,126 @@ def test_firebase_storage_upload_saves_audio_and_uid_scoped_metadata(client, mon
     )
 
 
+
+def test_firebase_storage_audio_download_round_trip(client, monkeypatch):
+    """An uploaded cloud track must stream the exact bytes back to its owner."""
+    user_id = "music-storage-download-user"
+    audio_bytes = b"neurosense-firebase-download-check"
+    bucket = FakeStorageBucket()
+    monkeypatch.setattr(api, "configured_music_bucket", lambda: bucket)
+    monkeypatch.setattr(api, "firestore_read_collection", lambda *args, **kwargs: [])
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "synced")
+
+    upload = client.post(
+        "/api/music/upload",
+        files={"file": ("round-trip.wav", audio_bytes, "audio/wav")},
+        headers={"X-Demo-User": user_id},
+    )
+    assert upload.status_code == 201, upload.text
+    track_id = upload.json()["track"]["track_id"]
+
+    download = client.get(
+        f"/api/music/{track_id}/audio",
+        headers={"X-Demo-User": user_id},
+    )
+    assert download.status_code == 200, download.text
+    assert download.content == audio_bytes
+    assert download.headers["content-type"].startswith("audio/wav")
+    assert "round-trip.wav" in download.headers["content-disposition"]
+    assert download.headers["cache-control"] == "private, no-store"
+
+    wrong_user = client.get(
+        f"/api/music/{track_id}/audio",
+        headers={"X-Demo-User": "different-user"},
+    )
+    assert wrong_user.status_code == 404
+
+
+def test_firebase_storage_delete_removes_blob_firestore_metadata_and_local_row(
+    client, monkeypatch
+):
+    """Deleting a cloud track must remove both durable objects and its local cache."""
+    user_id = "music-storage-delete-user"
+    bucket = FakeStorageBucket()
+    deleted_documents = []
+    monkeypatch.setattr(api, "configured_music_bucket", lambda: bucket)
+    monkeypatch.setattr(api, "firestore_read_collection", lambda *args, **kwargs: [])
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "synced")
+
+    upload = client.post(
+        "/api/music/upload",
+        files={"file": ("delete-check.wav", b"delete-me", "audio/wav")},
+        headers={"X-Demo-User": user_id},
+    )
+    assert upload.status_code == 201, upload.text
+    track = upload.json()["track"]
+    storage_path = next(iter(bucket.objects))
+    assert bucket.objects[storage_path]["content"] == b"delete-me"
+
+    def record_delete(path, document_id):
+        deleted_documents.append((path, document_id))
+        return "synced"
+
+    monkeypatch.setattr(api, "firestore_delete_document", record_delete)
+    response = client.delete(
+        f"/api/music/{track['track_id']}",
+        headers={"X-Demo-User": user_id},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["success"] is True
+    assert response.json()["deleted_track_id"] == track["track_id"]
+    assert response.json()["cloud_sync"] == "synced"
+    assert bucket.objects == {}
+    assert deleted_documents == [
+        (("users", user_id, "music_tracks"), track["track_id"])
+    ]
+    with api.db_connection() as db:
+        row = db.execute(
+            "SELECT track_id FROM music_tracks WHERE track_id = ? AND user_id = ?",
+            (track["track_id"], user_id),
+        ).fetchone()
+    assert row is None
+
+
+def test_firebase_storage_delete_keeps_retry_metadata_when_firestore_delete_fails(
+    client, monkeypatch
+):
+    """A cloud delete failure must retain local metadata for a safe retry."""
+    user_id = "music-storage-delete-retry-user"
+    bucket = FakeStorageBucket()
+    monkeypatch.setattr(api, "configured_music_bucket", lambda: bucket)
+    monkeypatch.setattr(api, "firestore_read_collection", lambda *args, **kwargs: [])
+    monkeypatch.setattr(api, "firestore_write", lambda *args, **kwargs: "synced")
+
+    upload = client.post(
+        "/api/music/upload",
+        files={"file": ("retry-check.wav", b"retry-delete", "audio/wav")},
+        headers={"X-Demo-User": user_id},
+    )
+    assert upload.status_code == 201, upload.text
+    track_id = upload.json()["track"]["track_id"]
+
+    monkeypatch.setattr(
+        api, "firestore_delete_document", lambda *args, **kwargs: "failed"
+    )
+    response = client.delete(
+        f"/api/music/{track_id}",
+        headers={"X-Demo-User": user_id},
+    )
+
+    assert response.status_code == 503
+    assert "Could not remove the song from your cloud library" in response.json()["detail"]
+    assert bucket.objects == {}
+    with api.db_connection() as db:
+        row = db.execute(
+            "SELECT track_id, storage_backend FROM music_tracks WHERE track_id = ? AND user_id = ?",
+            (track_id, user_id),
+        ).fetchone()
+    assert row is not None
+    assert row["storage_backend"] == "firebase_storage"
+
+
 def test_firebase_storage_upload_cleans_orphan_when_firestore_metadata_fails(
     client,
     monkeypatch,
