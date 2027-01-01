@@ -12,6 +12,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIRMWARE_PATH = REPO_ROOT / "firmware" / "esp32_firmware.py"
+SECRET_TEMPLATE_PATH = REPO_ROOT / "firmware" / "neurosense_secrets.py.example"
 
 
 def _firmware_tree() -> ast.Module:
@@ -41,10 +42,10 @@ def _load_function(tree: ast.Module, name: str, namespace: dict):
     return namespace[name]
 
 
-def test_primary_gsr_is_enabled_and_unconfirmed_temperature_remains_disabled():
+def test_required_gsr_and_unconfirmed_temperature_remain_safely_disabled_by_default():
     tree = _firmware_tree()
 
-    assert _module_constant(tree, "GSR_SENSOR_ENABLED") is True
+    assert _module_constant(tree, "GSR_SENSOR_ENABLED") is False
     assert _module_constant(tree, "TEMP_SENSOR_ENABLED") is False
 
 
@@ -82,20 +83,118 @@ def test_gsr_read_returns_none_only_when_adc_is_unavailable():
     assert read_gsr() is None
 
 
-def test_primary_gsr_reads_the_configured_adc():
+def test_primary_gsr_reads_the_configured_adc_with_median_filter():
+    tree = _firmware_tree()
+
+    class FakeADC:
+        def __init__(self):
+            self.values = iter([1200, 1234, 1220, 4095, 1210])
+
+        def read(self):
+            return next(self.values)
+
+    class FakeTime:
+        def __init__(self):
+            self.delays = []
+
+        def sleep_ms(self, duration):
+            self.delays.append(duration)
+
+    fake_time = FakeTime()
+    read_gsr = _load_function(
+        tree,
+        "read_gsr",
+        {
+            "GSR_SENSOR_ENABLED": True,
+            "GSR_SAMPLES_PER_READING": 5,
+            "gsr_adc": FakeADC(),
+            "time": fake_time,
+            "print": lambda *args: None,
+        },
+    )
+
+    assert read_gsr() == 1220
+    assert fake_time.delays == [2, 2, 2, 2]
+
+
+def test_enabled_gsr_returns_none_for_out_of_range_adc_values():
     tree = _firmware_tree()
 
     class FakeADC:
         def read(self):
-            return 1234
+            return 4096
+
+    class FakeTime:
+        @staticmethod
+        def sleep_ms(_duration):
+            pass
 
     read_gsr = _load_function(
         tree,
         "read_gsr",
-        {"GSR_SENSOR_ENABLED": True, "gsr_adc": FakeADC()},
+        {
+            "GSR_SENSOR_ENABLED": True,
+            "GSR_SAMPLES_PER_READING": 5,
+            "gsr_adc": FakeADC(),
+            "time": FakeTime(),
+            "print": lambda *args: None,
+        },
     )
 
-    assert read_gsr() == 1234
+    assert read_gsr() is None
+
+
+def test_gsr_can_only_be_enabled_through_private_device_configuration():
+    tree = _firmware_tree()
+    assignments = [
+        node for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "GSR_SENSOR_ENABLED"
+            for target in node.targets
+        )
+    ]
+    assert assignments
+    assert ast.literal_eval(assignments[0].value) is False
+
+    imports = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "neurosense_secrets"
+        and any(alias.name == "GSR_SENSOR_ENABLED" for alias in node.names)
+    ]
+    assert imports
+
+
+def test_gsr_enable_requires_a_real_boolean_true():
+    is_enabled = _load_function(
+        _firmware_tree(),
+        "gsr_enabled_from_private_config",
+        {},
+    )
+    assert is_enabled(True) is True
+    assert is_enabled(False) is False
+    assert is_enabled("True") is False
+    assert is_enabled("False") is False
+    assert is_enabled(1) is False
+
+
+def test_private_secrets_template_has_placeholders_and_safe_gsr_default():
+    source = SECRET_TEMPLATE_PATH.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    configured_values = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    configured_values[target.id] = ast.literal_eval(node.value)
+
+    assert configured_values["WIFI_SSID"] == "YOUR_WIFI_NAME"
+    assert configured_values["WIFI_PASSWORD"] == "YOUR_WIFI_PASSWORD"
+    assert configured_values["DEVICE_TOKEN"] == "PASTE_ONE_TIME_TOKEN_FROM_NEUROSENSE_DASHBOARD"
+    assert configured_values["GSR_SENSOR_ENABLED"] is False
+    assert "FIREBASE_SERVICE_ACCOUNT" not in source
+    assert "TELEGRAM_BOT_TOKEN" not in source
 
 
 def test_sensor_upload_includes_primary_gsr_and_unconfirmed_temperature_null(tmp_path):
