@@ -466,7 +466,7 @@ test("Face Assist never uploads face-only stress windows or exposes a separate p
     assert.doesNotMatch(backend, /FaceStressService|FACE_STRESS_SERVICE|@app\.(?:get|post)\(["']\/api\/face\/stress\//);
     assert.match(backend, /"stress_inference": False/);
     assert.match(backend, /"status": "disabled"/);
-    assert.match(script, /function discardFaceStressFeatureWindows\\(/);
+    assert.match(script, /function discardFaceStressFeatureWindows\(/);
 });
 
 test("Face Assist keeps stress score wearable-only and displays blink count only", () => {
