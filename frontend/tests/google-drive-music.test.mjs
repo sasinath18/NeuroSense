@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const html = readFileSync("frontend/index.html", "utf8");
+const scriptStart = html.indexOf("<script>");
+const scriptEnd = html.indexOf("</script>", scriptStart);
+assert.ok(scriptStart >= 0 && scriptEnd > scriptStart, "Inline application script was not found.");
+assert.equal(html.indexOf("<script>", scriptEnd + 9), -1, "Expected one inline application script.");
+const script = html.slice(scriptStart + "<script>".length, scriptEnd);
+
+function sourceBetween(startMarker, endMarker) {
+    const start = script.indexOf(startMarker);
+    const end = script.indexOf(endMarker, start);
+    assert.ok(start >= 0 && end > start, `Could not isolate ${startMarker}.`);
+    return script.slice(start, end);
+}
+
+const driveAuthorization = sourceBetween(
+    "async function authorizeGoogleDrive()",
+    "async function importDriveDocument(",
+);
+const driveImport = sourceBetween(
+    "async function importDriveDocument(",
+    "async function openDriveMusicPicker()",
+);
+const drivePicker = sourceBetween(
+    "async function openDriveMusicPicker()",
+    "function updateMusicModeUI()",
+);
+
+test("Drive authorization reauthenticates the current NeuroSense user instead of switching Firebase accounts", () => {
+    assert.ok(driveAuthorization.includes("reauthenticateWithPopup(currentUser, provider)"));
+    assert.ok(!driveAuthorization.includes("signInWithPopup("));
+    assert.ok(driveAuthorization.includes("const expectedUid = currentUser?.uid"));
+    assert.ok(driveAuthorization.includes("firebaseAuth.currentUser?.uid !== expectedUid"));
+    assert.ok(driveAuthorization.includes("result.user.uid !== expectedUid"));
+    assert.ok(driveAuthorization.includes("https://www.googleapis.com/auth/drive.readonly"));
+});
+
+test("Drive imports are read-only, bounded, and held only in browser memory", () => {
+    assert.ok(driveImport.includes("https://www.googleapis.com/drive/v3/files/"));
+    assert.ok(driveImport.includes('Authorization: "Bearer " + driveAccessToken'));
+    assert.ok(driveImport.includes("response.status === 401 || response.status === 403"));
+    assert.ok(driveImport.includes("blob.size > 20 * 1024 * 1024"));
+    assert.ok(driveImport.includes("URL.createObjectURL(blob)"));
+    assert.ok(driveImport.includes("driveSource: true"));
+    assert.ok(!driveImport.includes('/api/music/upload'));
+});
+
+test("Drive Picker restricts selection to supported audio files and keeps imports outside the saved library", () => {
+    assert.ok(drivePicker.includes('setMimeTypes("audio/mpeg,audio/wav'));
+    assert.ok(drivePicker.includes("setIncludeFolders(false)"));
+    assert.ok(drivePicker.includes("setSelectMultiple(true)"));
+    assert.ok(drivePicker.includes("setDeveloperKey(googleDrivePickerConfig.apiKey)"));
+    assert.ok(drivePicker.includes("setAppId(googleDrivePickerConfig.appId)"));
+    assert.ok(drivePicker.includes("Saved library songs were not changed"));
+});

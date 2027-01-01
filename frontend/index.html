@@ -9830,13 +9830,44 @@ async function authorizeGoogleDrive() {
     if (!firebaseAuthReady || !firebaseAuthModule || !firebaseAuth) {
         throw new Error("Google Sign-In is not ready.");
     }
+
+    // Drive is an optional permission for the account already using NeuroSense.
+    // A second sign-in operation could switch the Firebase UID that owns the
+    // dashboard's private data. Reauthenticate the existing user instead.
+    const currentUser = firebaseCurrentUser;
+    const expectedUid = currentUser?.uid;
+    if (!expectedUid || firebaseAuth.currentUser?.uid !== expectedUid) {
+        throw new Error("Your NeuroSense sign-in is unavailable. Sign in again before browsing Drive.");
+    }
+
     const provider = new firebaseAuthModule.GoogleAuthProvider();
     provider.addScope("https://www.googleapis.com/auth/drive.readonly");
-    provider.setCustomParameters({ prompt: "consent select_account" });
-    const result = await firebaseAuthModule.signInWithPopup(firebaseAuth, provider);
+    provider.setCustomParameters({ prompt: "consent" });
+
+    let result;
+    try {
+        result = await firebaseAuthModule.reauthenticateWithPopup(currentUser, provider);
+    } catch (error) {
+        if (error?.code === "auth/user-mismatch" || error?.code === "auth/credential-already-in-use") {
+            throw new Error("Use the same Google account that is currently signed in to NeuroSense.");
+        }
+        throw error;
+    }
+
+    if (
+        !result?.user ||
+        result.user.uid !== expectedUid ||
+        firebaseAuth.currentUser?.uid !== expectedUid
+    ) {
+        driveAccessToken = null;
+        throw new Error("The NeuroSense account changed during Drive authorization. Sign in again before continuing.");
+    }
+
     const credential = firebaseAuthModule.GoogleAuthProvider.credentialFromResult(result);
-    driveAccessToken = credential && credential.accessToken ? credential.accessToken : null;
-    if (!driveAccessToken) throw new Error("Google Drive read permission was not returned.");
+    driveAccessToken = credential?.accessToken || null;
+    if (!driveAccessToken) {
+        throw new Error("Google Drive read permission was not returned.");
+    }
     updateDriveImportAvailability();
 }
 
