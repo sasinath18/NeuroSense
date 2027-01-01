@@ -133,6 +133,26 @@ def test_application_starts(client):
     assert isinstance(response.json(), dict)
 
 
+def test_independent_face_stress_routes_are_not_registered(client):
+    """There must be no separate face-only stress prediction API."""
+    response = client.get("/openapi.json")
+    assert response.status_code == 200
+    paths = response.json().get("paths", {})
+    assert "/api/face/stress/status" not in paths
+    assert "/api/face/stress/predict" not in paths
+
+
+def test_face_scan_status_explicitly_disables_independent_stress(client):
+    """Face Assist only reports supplementary local signals, never its own score."""
+    response = client.get("/api/face-scan/status")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["stress_inference"] is False
+    assert payload["face_stress"]["status"] == "disabled"
+    assert payload["face_stress"]["inference_available"] is False
+    assert "wearable model remains the source" in payload["face_stress"]["message"]
+
+
 def test_health_endpoint(client):
     """Check backend and isolated database health."""
     response = client.get("/health")

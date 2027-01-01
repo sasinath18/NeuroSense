@@ -15,7 +15,7 @@ The application has two intended monitoring paths:
 
 Face Scan is not a standalone Face-only monitoring mode. Camera-derived blink/rPPG values remain experimental and must not replace wearable measurements or be presented as validated stress estimates.
 
-The current camera path does not produce a validated face-based stress score.
+The current camera path does not produce a validated face-based stress score. The live backend exposes no independent face-only stress prediction route, and Face Assist does not upload its blendshape windows to a separate predictor. Any future face contribution must be evaluated only as a paired wearable-plus-face fusion model with shared participant-held-out ground truth.
 
 ## 2. System architecture
 
@@ -48,8 +48,8 @@ FastAPI backend  <---- Firebase ID token ----  Browser dashboard
 | Face-valence worker | `backend/face_valence_worker.py` | Isolated worker environment for the separate AFFEC artifact |
 | ESP32 firmware | `firmware/esp32_firmware.py` | Wi-Fi connection, paired-device authentication, verified HTTPS sensor uploads and haptic command polling |
 | Wearable ML | `ml_model/` | Existing wearable model and offline training/evaluation assets |
-| Face-only stress trainer | `ml_model/train_face_stress_model.py` | Offline EmpathicSchool video-to-blendshape stress-training pipeline |
-| Face-only alternative trainer | `ml_model/train_emowork_face_stress_model.py` | Separate EmoWork facial-feature CSV experiment; not the same feature contract as the EmpathicSchool pipeline |
+| Offline face-modality research trainer | `ml_model/train_face_stress_model.py` | EmpathicSchool video-to-blendshape research pipeline; not connected to a user-facing stress API |
+| Alternative face-modality research trainer | `ml_model/train_emowork_face_stress_model.py` | Separate EmoWork facial-feature CSV experiment; offline research only, not a separate Face-only mode |
 
 ## 4. Data and request flows
 
