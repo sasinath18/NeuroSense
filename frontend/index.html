@@ -9832,8 +9832,8 @@ async function authorizeGoogleDrive() {
     }
 
     // Drive is an optional permission for the account already using NeuroSense.
-    // signInWithPopup() would sign in a new Firebase user and could switch the
-    // UID that owns the dashboard's private data. Reauthenticate instead.
+    // A second sign-in operation could switch the Firebase UID that owns the
+    // dashboard's private data. Reauthenticate the existing user instead.
     const currentUser = firebaseCurrentUser;
     const expectedUid = currentUser?.uid;
     if (!expectedUid || firebaseAuth.currentUser?.uid !== expectedUid) {
