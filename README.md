@@ -156,31 +156,13 @@ unless the product architecture is deliberately changed and the rules are review
 - Firestore is the durable store for production user records. Production write endpoints return success only after Firestore confirms the write; when a cloud write cannot be confirmed, the API returns HTTP 503 instead of claiming the record was saved. SQLite under Render's `/tmp` is only a local cache/retry buffer and can disappear on restart or redeploy, so queued-but-unsynced writes are not durable. The `/readyz` probe also checks remote Firestore reachability.
 - Telegram alerts require a configured bot token and a contact who explicitly accepts an invitation. The backend validates the Telegram webhook secret, transactionally binds the invite, global chat link and active contact record together, prevents one invite or chat from being reused by another account, records the emergency-alert cooldown transactionally in Firestore and supports `/stop`. Same-chat retries are idempotent; revocation conflicts with an in-flight invite claim rather than leaving a newly-created contact behind. These paths are covered by automated tests; actual Telegram delivery still requires a live bot and opted-in contact. This is a wellness check-in feature, not an emergency-response service.
 
-## Optional face-only stress model deployment
+## Face Assist and future multimodal research
 
-The dedicated MediaPipe face-stress model is separate from the wearable model and from the AFFEC felt-valence/arousal experiments. It stays unavailable unless the training artifact, complete participant-held-out evaluation and private independent-validation report match the runtime feature contract.
+Face Assist is available only inside the Combined Wearable + Face experience. Its supported live measurements are browser-local blink metrics and experimental rPPG pulse estimates. The browser does not send face-feature windows to a face-only stress predictor, and the backend exposes no independent face-only stress prediction endpoint or score.
 
-After an authorised EmpathicSchool training run, complete browser/offline feature-parity testing, independent-user validation and probability calibration. Only a maintainer who has reviewed the evidence should mark all three validation gates as `passed` in the private `face_stress_validation.json`. Its `artifact_sha256` must be the SHA-256 of the exact `face_stress_model.joblib` artifact.
+Wearable sensor inference remains the only source of the displayed stress score. Face metrics are supplementary context and must not override wearable readings or fabricate a stress percentage. If camera quality is poor or tracking is unavailable, the application continues with wearable-only estimation.
 
-Package the three private files only after all gates pass:
-
-```bash
-python ml_model/package_face_stress_artifacts.py
-```
-
-The command validates the model contract, complete LOSO report, unique held-out participant folds, out-of-fold Brier/log-loss/ECE diagnostics, model checksum and all three validation gates. The raw probability diagnostics are not post-hoc calibration and do not prove confidence is reliable. It writes `data/local/face_stress_artifacts.zip` and prints the ZIP SHA-256. It does not train, validate or enable a model.
-
-Upload that ZIP to a maintainer-controlled Google Drive location and create a Viewer sharing link. Configure these Render environment variables:
-
-- `NEUROSENSE_FACE_STRESS_BUNDLE_URL`: HTTPS Google Drive Viewer link for the ZIP.
-- `NEUROSENSE_FACE_STRESS_BUNDLE_SHA256`: exact SHA-256 printed by the packaging command.
-- `NEUROSENSE_FACE_STRESS_ENABLED`: leave `false` until the separate demo/acceptance approval.
-
-At startup, the backend downloads the bundle only from HTTPS Google Drive hosts, verifies the pinned SHA-256, and extracts only the three allow-listed files within size limits. Extra ZIP entries, traversal paths, missing files and checksum mismatches fail closed. The validation JSON must still match the extracted model artifact hash, and the backend independently rechecks LOSO coverage and the three gates.
-
-A Drive Viewer link is link-accessible, not private access control. Use a maintainer-controlled folder and rotate/remove the link when it is no longer needed. SHA-256 protects artifact integrity against unexpected file changes; it does not prove the identity of whoever published the file. Only package and deploy a model artifact produced by a trusted maintainer, because loading a joblib/pickle artifact executes trusted serialized Python objects.
-
-The feature remains disabled by default. Do not enable it for a demonstration simply because a model file exists or the trainer completed; all validation gates and the exact installed artifact must be independently approved first.
+Any future face contribution must be implemented as a paired multimodal fusion model—not a separate face-only score—and must use synchronized participant/session windows with common ground-truth labels, participant-held-out out-of-fold predictions for both modalities, a fair wearable-only versus wearable-plus-face comparison on identical held-out participants, calibration and independent-user validation. Until those gates pass, do not deploy or enable a face-derived stress artifact.
 
 ## Face Scan manual QA
 
