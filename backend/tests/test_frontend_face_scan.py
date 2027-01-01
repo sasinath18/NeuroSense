@@ -168,3 +168,17 @@ def test_one_face_assist_button_toggles_between_start_and_stop():
     assert '$("startFaceOnlyScanBtn").setAttribute("aria-pressed", "true")' in script
     assert 'stopCamera();' in script
     assert 'id="stopFaceOnlyScanBtn"' in html  # hidden compatibility hook only
+
+
+
+def test_render_blueprint_does_not_configure_retired_face_stress_runtime():
+    """The removed face-only API must not be re-enabled by stale Render settings."""
+    render_yaml = (ROOT / "render.yaml").read_text(encoding="utf-8")
+
+    retired_settings = (
+        "NEUROSENSE_FACE_STRESS_BUNDLE_URL",
+        "NEUROSENSE_FACE_STRESS_BUNDLE_SHA256",
+        "NEUROSENSE_FACE_STRESS_ENABLED",
+    )
+    for setting in retired_settings:
+        assert setting not in render_yaml
