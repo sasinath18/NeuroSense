@@ -171,14 +171,17 @@ def test_one_face_assist_button_toggles_between_start_and_stop():
 
 
 
-def test_render_blueprint_does_not_configure_retired_face_stress_runtime():
-    """The removed face-only API must not be re-enabled by stale Render settings."""
+def test_retired_face_stress_settings_are_absent_from_deployment_and_local_templates():
+    """The removed face-only API must not reappear in deployment or local setup."""
     render_yaml = (ROOT / "render.yaml").read_text(encoding="utf-8")
+    env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
 
     retired_settings = (
         "NEUROSENSE_FACE_STRESS_BUNDLE_URL",
         "NEUROSENSE_FACE_STRESS_BUNDLE_SHA256",
         "NEUROSENSE_FACE_STRESS_ENABLED",
+        "NEUROSENSE_FACE_STRESS_MIN_CONFIDENCE",
     )
     for setting in retired_settings:
         assert setting not in render_yaml
+        assert setting not in env_example
