@@ -462,8 +462,8 @@ test("motion history chart renders acceleration and gyroscope as combined trend 
 
 
 test("Face Assist never uploads face-only stress windows or exposes a separate prediction API", () => {
-    assert.doesNotMatch(script, /fetchFaceStressPrediction|requestFaceStressPrediction|\\/api\\/face\\/stress\\//);
-    assert.doesNotMatch(backend, /FaceStressService|FACE_STRESS_SERVICE|@app\\.(?:get|post)\\(["']\\/api\\/face\\/stress\\//);
+    assert.doesNotMatch(script, /fetchFaceStressPrediction|requestFaceStressPrediction|\/api\/face\/stress\//);
+    assert.doesNotMatch(backend, /FaceStressService|FACE_STRESS_SERVICE|@app\.(?:get|post)\(["']\/api\/face\/stress\//);
     assert.match(backend, /"stress_inference": False/);
     assert.match(backend, /"status": "disabled"/);
     assert.match(script, /function discardFaceStressFeatureWindows\\(/);
