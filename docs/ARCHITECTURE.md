@@ -48,8 +48,8 @@ FastAPI backend  <---- Firebase ID token ----  Browser dashboard
 | Face-valence worker | `backend/face_valence_worker.py` | Isolated worker environment for the separate AFFEC artifact |
 | ESP32 firmware | `firmware/esp32_firmware.py` | Wi-Fi connection, paired-device authentication, verified HTTPS sensor uploads and haptic command polling |
 | Wearable ML | `ml_model/` | Existing wearable model and offline training/evaluation assets |
-| Face-only stress trainer | `ml_model/train_face_stress_model.py` | Offline EmpathicSchool video-to-blendshape stress-training pipeline |
-| Face-only alternative trainer | `ml_model/train_emowork_face_stress_model.py` | Separate EmoWork facial-feature CSV experiment; not the same feature contract as the EmpathicSchool pipeline |
+| Face-modality stress trainer (offline research) | `ml_model/train_face_stress_model.py` | Offline EmpathicSchool video-to-blendshape candidate; any future output is auxiliary to Combined Wearable + Face only |
+| Face-modality alternative trainer (offline research) | `ml_model/train_emowork_face_stress_model.py` | Separate EmoWork facial-feature CSV experiment; not the same feature contract as EmpathicSchool and not a user-facing mode |
 
 ## 4. Data and request flows
 
@@ -167,7 +167,7 @@ The earlier checks in the historical operational record do not establish that PR
 - Run the browser checklist in `docs/FACESCAN_MANUAL_QA.md` for camera permission, 120-second scan, stop controls, unavailable stress state and local processing.
 - Manually exercise Sensors-only and Combined Wearable + Face modes, saved monitor history, breathing timer, music queue/playback, and mobile/responsive navigation in a signed-in browser.
 
-### Deferred face-only stress estimate
-The dedicated FaceScan stress estimate remains unavailable. Do not enable a user-facing percentage from blink rate, rPPG or the separate AFFEC felt-valence experiment. Model training and validation are deferred; existing feature-preparation code stays local-only and is not an inference pipeline.
+### Deferred face-derived auxiliary contribution
+The face-derived stress contribution remains unavailable. Face Scan is accessed only inside Combined Wearable + Face mode, with wearable sensors remaining the primary stress signal. Do not expose a standalone Face-only mode or a separate face-only user-facing stress score. Do not enable a user-facing percentage from blink rate, rPPG or the separate AFFEC felt-valence experiment. Model training and validation are deferred; existing feature-preparation code stays local-only and is not an inference pipeline.
 
 Keep NeuroSense labelled as a research/college prototype, not a medical device, until the physical hardware, account-specific end-to-end and manual browser checks are complete.

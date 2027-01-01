@@ -321,6 +321,18 @@ def create_model():
 # 7. TRAIN MODEL
 # ============================================================
 
+def fit_final_model(X, y):
+    """Fit the artifact on all labelled rows after holdout evaluation is complete."""
+    if len(X) != len(y):
+        raise ValueError("Feature rows and labels must have the same length.")
+    if len(X) < 2 or pd.Series(y).nunique() < 2:
+        raise ValueError("Final model fitting requires at least two rows and both classes.")
+
+    final_model = create_model()
+    final_model.fit(X, y)
+    return final_model
+
+
 def train_model():
 
     df = load_dataset()
@@ -401,11 +413,21 @@ def train_model():
     print(matrix)
 
     # ========================================================
-    # 9. SAVE MODEL
+    # 9. REFIT FINAL ARTIFACT ON ALL LABELED DATA
+    # ========================================================
+
+    # The holdout metrics above come from the model trained only on X_train.
+    # Once those metrics are fixed, refit a fresh artifact on every labeled row.
+    # This does not change the reported holdout score or expose test rows during
+    # the evaluation that produced it.
+    final_model = fit_final_model(X, y)
+
+    # ========================================================
+    # 10. SAVE MODEL
     # ========================================================
 
     joblib.dump(
-        model,
+        final_model,
         MODEL_PATH
     )
 
@@ -430,6 +452,12 @@ def train_model():
 
         "testing_records": int(len(X_test)),
 
+        "validation_training_records": int(len(X_train)),
+
+        "artifact_training_records": int(len(X)),
+
+        "artifact_refit_on_all_labelled_records": True,
+
         "participant_level_split": (
             "participant_id" in df.columns
             and df["participant_id"].nunique() >= 2
@@ -439,7 +467,7 @@ def train_model():
 
         "classes": [
             str(value)
-            for value in model.classes_
+            for value in final_model.classes_
         ],
 
         "accuracy": float(accuracy),
@@ -451,8 +479,9 @@ def train_model():
         "classification_report": report,
 
         "evaluation_note": (
-            "Performance on this test split only. "
-            "Independent validation is still required."
+            "Metrics are from the participant-held-out test split before final refit. "
+            "The saved artifact is then refit on all labelled records. "
+            "Independent external validation is still required."
         )
     }
 

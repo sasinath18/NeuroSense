@@ -169,7 +169,7 @@ test("feature windows are unavailable when scan duration is below 20 seconds", (
 });
 
 
-test("unavailable optional GSR is labelled not fitted, not freshly updated", () => {
+test("unavailable required GSR reports a sensor-connection state, not a not-fitted state", () => {
     const context = createOptionalSensorContext();
 
     context.setOptionalSensorDisplay(
@@ -177,13 +177,13 @@ test("unavailable optional GSR is labelled not fitted, not freshly updated", () 
         "gsrFoot",
         null,
         0,
-        "GSR module not fitted in the current hardware BOM."
+        "GSR reading unavailable; check the required sensor connection."
     );
 
     assert.equal(context.values.get("gsrValue"), "--");
     assert.equal(
         context.values.get("gsrFoot"),
-        "GSR module not fitted in the current hardware BOM."
+        "GSR reading unavailable; check the required sensor connection."
     );
 });
 
@@ -213,7 +213,7 @@ test("optional sensor status still shows genuine historic values with their time
         "gsrFoot",
         1820,
         0,
-        "GSR module not fitted in the current hardware BOM.",
+        "GSR reading unavailable; check the required sensor connection.",
         "2026-11-21T18:00:00Z"
     );
 
@@ -224,10 +224,11 @@ test("optional sensor status still shows genuine historic values with their time
     );
 });
 
-test("dashboard routes missing GSR and temperature fields through optional sensor status", () => {
+test("dashboard keeps GSR required and routes missing GSR/temperature fields through their status messages", () => {
     assert.match(script, /latest\.gsr_raw/);
     assert.match(script, /latest\.skin_temperature_c/);
-    assert.match(script, /GSR module not fitted in the current hardware BOM/);
+    assert.match(script, /GSR reading unavailable; check the required sensor connection/);
+    assert.doesNotMatch(script, /GSR module not fitted in the current hardware BOM/);
     assert.match(script, /Temperature sensor interface is not configured yet/);
 });
 

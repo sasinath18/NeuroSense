@@ -79,3 +79,38 @@ def test_extractor_rejects_invalid_acceleration_shape():
     eda, bvp, temp, acc = _signals()
     with pytest.raises(ValueError, match=r"shape \(samples, 3\)"):
         extract_window_features(eda, bvp, temp, acc[:, :2])
+
+
+def test_extractor_rejects_signals_outside_exact_sixty_second_window():
+    eda, bvp, temp, acc = _signals()
+    with pytest.raises(ValueError, match="exactly 240"):
+        extract_window_features(np.append(eda, eda[-1]), bvp, temp, acc)
+    with pytest.raises(ValueError, match="exactly 1920"):
+        extract_window_features(eda, bvp, temp, acc[:-1])
+
+
+def test_extractor_does_not_bridge_a_dropout_when_computing_adjacent_deltas():
+    eda, bvp, temp, acc = _signals()
+    eda = eda.copy()
+    eda[50] = np.nan
+    expected_pairs = np.isfinite(eda[:-1]) & np.isfinite(eda[1:])
+    expected_differences = np.diff(eda)[expected_pairs]
+
+    features = extract_window_features(eda, bvp, temp, acc)
+
+    assert features["EDA_diff_std"] == pytest.approx(float(np.std(expected_differences)))
+
+
+def test_extractor_requires_at_least_eighty_percent_finite_samples():
+    eda, bvp, temp, acc = _signals()
+    eda = eda.copy()
+    eda[:50] = np.nan
+    with pytest.raises(ValueError, match="at least 192"):
+        extract_window_features(eda, bvp, temp, acc)
+
+
+
+def test_extractor_rejects_multidimensional_scalar_signal_arrays():
+    eda, bvp, temp, acc = _signals()
+    with pytest.raises(ValueError, match="one-dimensional"):
+        extract_window_features(eda.reshape(-1, 1), bvp, temp, acc)
