@@ -1,0 +1,63 @@
+name: CATSA Transformer research
+
+on:
+  push:
+    branches:
+      - catsa-transformer-research-dec31-2026
+      - catsa-research-integration-jan2027
+    paths:
+      - ".github/workflows/catsa-transformer-research.yml"
+      - "ml_model/transformer_candidate/catsa_train.py"
+      - "ml_model/transformer_candidate/model.py"
+      - "ml_model/transformer_candidate/requirements-catsa.txt"
+      - "ml_model/transformer_candidate/test_catsa_train.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  train-catsa-transformer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out research branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install research dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r ml_model/transformer_candidate/requirements-catsa.txt
+          python -m pip install "torch>=2.2,<3" --index-url https://download.pytorch.org/whl/cpu
+      - name: Run CATSA pipeline regression tests
+        run: python -m unittest discover -s ml_model/transformer_candidate -p 'test_catsa_*.py' -v
+      - name: Download and verify public CATSA archive
+        env:
+          CATSA_URL: https://figshare.com/ndownloader/articles/28690988/versions/2
+        run: |
+          mkdir -p "$RUNNER_TEMP/catsa-results"
+          curl --location --fail --retry 3 --retry-delay 3 "$CATSA_URL" --output "$RUNNER_TEMP/CATSA.zip"
+          unzip -t "$RUNNER_TEMP/CATSA.zip"
+          echo "Archive sample:"
+          unzip -l "$RUNNER_TEMP/CATSA.zip" | sed -n '1,70p'
+      - name: Train and evaluate Transformer
+        run: |
+          python -m ml_model.transformer_candidate.catsa_train \
+            --dataset-root "$RUNNER_TEMP/CATSA.zip" \
+            --output-dir "$RUNNER_TEMP/catsa-results" \
+            --max-epochs 35 \
+            --patience 7
+      - name: Upload research outputs (no raw dataset)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catsa-transformer-research-results
+          path: ${{ runner.temp }}/catsa-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+# CI path filter includes the CATSA regression tests.
