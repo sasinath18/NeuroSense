@@ -15,7 +15,7 @@ The application has two intended monitoring paths:
 
 Face Scan is not a standalone Face-only monitoring mode. Camera-derived blink/rPPG values remain experimental and must not replace wearable measurements or be presented as validated stress estimates.
 
-The current camera path does not produce a validated face-based stress score.
+The current camera path does not produce a validated face-based stress score. The live backend exposes no independent face-only stress prediction route, and Face Assist does not upload its blendshape windows to a separate predictor. Any future face contribution must be evaluated only as a paired wearable-plus-face fusion model with shared participant-held-out ground truth.
 
 ## 2. System architecture
 
