@@ -36,12 +36,6 @@ services:
         sync: false
       - key: TELEGRAM_BOT_USERNAME
         value: NeuroSense_Wellness_Alert_Bot
-      - key: NEUROSENSE_FACE_STRESS_BUNDLE_URL
-        sync: false
-      - key: NEUROSENSE_FACE_STRESS_BUNDLE_SHA256
-        sync: false
-      - key: NEUROSENSE_FACE_STRESS_ENABLED
-        value: "false"
       - key: NEUROSENSE_FACE_VALENCE_MODEL_URL
         sync: false
       - key: NEUROSENSE_FACE_VALENCE_MODEL_SHA256
