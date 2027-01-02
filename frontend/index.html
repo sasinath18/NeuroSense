@@ -3927,6 +3927,7 @@
                                 </div>
                                 <div class="music-choose-selection-actions">
                                     <button id="selectAllMusicToPlayBtn" class="secondary-btn" type="button" disabled>Select all songs</button>
+                                    <button id="saveDriveSongsBtn" class="secondary-btn" type="button" disabled>Save selected Drive songs</button>
                                     <span id="musicChooseSelectionStatus" class="muted small">No songs selected.</span>
                                 </div>
                             </section>
@@ -3982,7 +3983,7 @@
                         <div class="notice" style="margin-top:13px">
                             Music mode controls song playback only. Haptic vibration, warning sound and notifications have separate controls.
                             <br><br>
-                            Ten songs can be stored in the NeuroSense library. Additional tracks can be played from Google Drive during this browser session after authorization.
+                            Up to 10 songs can be saved permanently in your NeuroSense library (20 MB each). Google Drive tracks stay session-only until you select them and save them to the library.
                             <button id="importDriveMusicBtn" class="secondary-btn" type="button" disabled>Browse Google Drive · extra songs</button>
                             <a href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener noreferrer">Open Google Drive</a>.
                         </div>
@@ -4427,6 +4428,7 @@ let musicLibraryLimit = 10;
 let musicRemainingSlots = 10;
 let googleDrivePickerConfig = null;
 let driveAccessToken = null;
+let savingDriveSongs = false;
 let musicQueue = [];
 let musicQueueIndex = 0;
 let musicAutoNextEnabled = readLocal("neurosense_music_auto_next", true);
@@ -9895,6 +9897,7 @@ async function importDriveDocument(doc) {
         size_bytes: blob.size,
         is_default: false,
         driveSource: true,
+        blob,
         localUrl: URL.createObjectURL(blob)
     };
 }
@@ -9958,6 +9961,7 @@ async function openDriveMusicPicker() {
 }
 
 $("importDriveMusicBtn").addEventListener("click", openDriveMusicPicker);
+$("saveDriveSongsBtn").addEventListener("click", saveSelectedDriveSongsToLibrary);
 
 
 function updateMusicModeUI() {
@@ -9969,9 +9973,26 @@ function updateMusicModeUI() {
         ? "Automatic mode: the saved default song plays after guided breathing. Switch to Manual for queue controls."
         : "Manual mode: tick songs in the visible list, then play them or add them to the queue. Music playback is independent of breathing.");
     const selectedTracks = selectedMusicTracks();
+    const selectedDriveTracks = selectedTracks.filter(track => track.driveSource);
     if ($("musicChooseList")) $("musicChooseList").querySelectorAll(".music-choose-song-checkbox")
         .forEach(input => { input.disabled = automatic; });
     if ($("selectAllMusicToPlayBtn")) $("selectAllMusicToPlayBtn").disabled = automatic || !musicTracks.length;
+    if ($("saveDriveSongsBtn")) {
+        $("saveDriveSongsBtn").disabled = (
+            automatic ||
+            savingDriveSongs ||
+            !hasPrivateApiAccess() ||
+            !firebaseCurrentUser ||
+            !selectedDriveTracks.length ||
+            musicRemainingSlots <= 0
+        );
+        $("saveDriveSongsBtn").textContent = savingDriveSongs
+            ? "Saving to library..."
+            : "Save selected Drive songs";
+        $("saveDriveSongsBtn").title = musicRemainingSlots <= 0
+            ? "Your 10 permanent library slots are full. Remove a saved song first."
+            : "Save selected Google Drive songs permanently to NeuroSense.";
+    }
     if ($("playSelectedMusicBtn")) $("playSelectedMusicBtn").disabled = automatic || !selectedTracks.length;
     if ($("saveDefaultMusicBtn")) $("saveDefaultMusicBtn").disabled =
         automatic || selectedTracks.length !== 1 || Boolean(selectedTracks[0]?.driveSource);
@@ -10087,6 +10108,111 @@ function selectedMusicTracks() {
             .map(input => input.value)
         : [];
     return ids.map(id => musicTracks.find(track => track.track_id === id)).filter(Boolean);
+}
+
+async function saveSelectedDriveSongsToLibrary() {
+    const selectedDriveTracks = selectedMusicTracks().filter(track => track.driveSource);
+    if (!selectedDriveTracks.length) {
+        showToast("Select one or more Google Drive songs first.");
+        return;
+    }
+    if (!hasPrivateApiAccess() || !firebaseCurrentUser) {
+        showToast("Sign in with Google before saving Drive songs permanently.");
+        return;
+    }
+
+    const savedCount = musicTracks.filter(track => !track.driveSource).length;
+    const slotsAvailable = Math.max(0, musicLibraryLimit - savedCount);
+    if (!slotsAvailable) {
+        showToast("Your permanent music library is full (10/10). Remove a saved song first.");
+        return;
+    }
+
+    const tracksToSave = selectedDriveTracks.slice(0, slotsAvailable);
+    const skippedForCapacity = selectedDriveTracks.length - tracksToSave.length;
+    const button = $("saveDriveSongsBtn");
+    let saved = 0;
+    const failures = [];
+
+    savingDriveSongs = true;
+    updateMusicModeUI();
+
+    try {
+        for (const driveTrack of tracksToSave) {
+            try {
+                let sourceBlob = driveTrack.blob;
+                if (!(sourceBlob instanceof Blob) && driveTrack.localUrl) {
+                    const localResponse = await fetch(driveTrack.localUrl);
+                    if (!localResponse.ok) throw new Error("The temporary Drive audio is no longer available. Import it again.");
+                    sourceBlob = await localResponse.blob();
+                }
+                if (!(sourceBlob instanceof Blob) || !sourceBlob.size) {
+                    throw new Error("The temporary Drive audio is no longer available. Import it again.");
+                }
+                if (sourceBlob.size > 20 * 1024 * 1024) {
+                    throw new Error("The song exceeds the 20 MB permanent-save limit.");
+                }
+
+                const contentType = driveTrack.content_type || sourceBlob.type || "audio/mpeg";
+                const uploadBlob = new Blob([sourceBlob], { type: contentType });
+                const form = new FormData();
+                form.append("file", uploadBlob, driveTrack.file_name || "drive-audio.mp3");
+
+                apiIdToken = await firebaseCurrentUser.getIdToken();
+                const response = await fetch(API_BASE_URL + "/api/music/upload", {
+                    method: "POST",
+                    headers: apiHeaders(),
+                    body: form,
+                    cache: "no-store"
+                });
+                const payload = await response.json().catch(() => ({}));
+                if (!response.ok) {
+                    throw new Error(payload.detail || "Permanent save failed (" + response.status + ").");
+                }
+                if (!payload.track?.track_id) {
+                    throw new Error("The server did not confirm the saved song metadata.");
+                }
+
+                const savedTrack = {
+                    ...payload.track,
+                    driveSource: false
+                };
+                musicTracks = musicTracks.filter(track => track.track_id !== driveTrack.track_id);
+                musicTracks.push(savedTrack);
+                musicQueue = musicQueue.map(track =>
+                    track.track_id === driveTrack.track_id ? savedTrack : track
+                );
+
+                const audio = $("relaxationAudio");
+                if (audio?.dataset.trackId === driveTrack.track_id) {
+                    audio.dataset.trackId = savedTrack.track_id;
+                }
+                if (driveTrack.localUrl && activeMusicUrl !== driveTrack.localUrl) {
+                    URL.revokeObjectURL(driveTrack.localUrl);
+                }
+                saved += 1;
+            } catch (error) {
+                failures.push((driveTrack.file_name || "Drive song") + ": " + error.message);
+            }
+        }
+
+        await loadMusicLibrary();
+        renderMusicLibrary();
+        const messages = [];
+        if (saved) messages.push(saved + " Drive song(s) saved permanently to your NeuroSense library.");
+        if (skippedForCapacity) messages.push(skippedForCapacity + " song(s) left session-only because the 10-song library is full.");
+        if (failures.length) messages.push(failures.join(" "));
+        const statusText = messages.join(" ");
+        setText("musicLibraryManageStatus", statusText || "No Drive songs were saved.");
+        if (saved) {
+            showToast(saved + " Google Drive song(s) saved permanently.");
+        } else {
+            showToast(failures[0] || "No songs were saved. Check your available library slots.");
+        }
+    } finally {
+        savingDriveSongs = false;
+        updateMusicModeUI();
+    }
 }
 
 function updateMusicChooseSelection() {
