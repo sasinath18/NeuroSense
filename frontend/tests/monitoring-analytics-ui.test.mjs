@@ -78,3 +78,12 @@ test("Day Analytics never substitutes a face score or invents missing sensor dat
  assert.ok(analytics.includes("No saved wearable readings or face scans were found for this date."));
  assert.match(analytics,/NeuroSense analytics are experimental wellness information, not medical diagnoses/);
 });
+
+
+test("Dashboard withholds stress scores when required sensor inputs are incomplete",()=>{
+ assert.ok(html.includes('insufficient_input_coverage: "Stress score withheld.'));
+ assert.ok(html.includes('status === "insufficient_input_coverage" ? "Required sensors unavailable"'));
+ assert.ok(html.includes('status === "insufficient_input_coverage" ? "Insufficient inputs"'));
+ assert.ok(html.includes("Missing or uncalibrated inputs: "));
+ assert.ok(html.includes("All eight model inputs must be available in calibrated, validated units"));
+});
