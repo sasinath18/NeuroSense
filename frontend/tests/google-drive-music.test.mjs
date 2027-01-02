@@ -45,6 +45,7 @@ test("Drive imports are read-only, bounded, and held only in browser memory", ()
     assert.ok(driveImport.includes("blob.size > 20 * 1024 * 1024"));
     assert.ok(driveImport.includes("URL.createObjectURL(blob)"));
     assert.ok(driveImport.includes("driveSource: true"));
+    assert.ok(driveImport.includes("blob,"));
     assert.ok(!driveImport.includes('/api/music/upload'));
 });
 
@@ -69,4 +70,20 @@ test("Drive browsing remains unavailable until both Picker configuration values 
     assert.ok(availability.includes("Drive browsing needs sign-in plus Google Picker API configuration."));
     assert.ok(script.includes("configResponse.google_drive_picker_configured"));
     assert.ok(script.includes("googleDrivePickerConfig = configResponse.google_drive_picker_configured"));
+});
+
+test("Selected Drive session songs can be saved permanently through the existing UID-scoped music upload endpoint", () => {
+    const driveSave = sourceBetween(
+        "async function saveSelectedDriveSongsToLibrary()",
+        "function updateMusicChooseSelection()",
+    );
+    assert.ok(html.includes('id="saveDriveSongsBtn"'));
+    assert.ok(html.includes("Up to 10 songs can be saved permanently"));
+    assert.ok(driveSave.includes('API_BASE_URL + "/api/music/upload"'));
+    assert.ok(driveSave.includes('form.append("file", uploadBlob, driveTrack.file_name'));
+    assert.ok(driveSave.includes("firebaseCurrentUser.getIdToken()"));
+    assert.ok(driveSave.includes("musicRemainingSlots"));
+    assert.ok(driveSave.includes("20 * 1024 * 1024"));
+    assert.ok(driveSave.includes("await loadMusicLibrary()"));
+    assert.ok(driveSave.includes("musicQueue = musicQueue.map"));
 });
