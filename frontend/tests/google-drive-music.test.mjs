@@ -200,3 +200,19 @@ test("Custom music transport exposes working previous, play/pause, next, and see
     }
     assert.ok(script.includes("audio.controls = false;"));
 });
+
+
+test("Manual music library lets the user play an individual selected song or a selected playlist", () => {
+    assert.ok(html.includes('Choose a song and press Play, or select several songs to build a playlist.'));
+    assert.ok(script.includes('playButton.dataset.playLibraryTrack = track.track_id'));
+    assert.ok(script.includes('playButton.textContent = "Play"'));
+    assert.ok(script.includes('$("musicChooseList").addEventListener("click"'));
+    assert.ok(script.includes('event.target.closest("[data-play-library-track]")'));
+    assert.ok(script.includes("function playMusicTrackNow(track)"));
+    assert.ok(script.includes('input.checked = input.value === track.track_id'));
+    assert.ok(script.includes("musicQueue = [track]"));
+    assert.ok(script.includes("await playMusicQueue(selected)"));
+    assert.ok(script.includes("const selectedPlaylistDiffers = selected.length > 0"));
+    assert.ok(script.includes('setText("musicCurrentTrackTitle"'));
+    assert.ok(script.includes('button.textContent = isPlaying ? "Playing" : "Play"'));
+});
