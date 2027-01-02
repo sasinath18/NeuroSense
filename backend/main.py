@@ -136,6 +136,21 @@ HIGH_STRESS_THRESHOLD = float(
 DEFAULT_MONITORING_INTERVAL_SECONDS = 600
 MIN_MONITORING_INTERVAL_SECONDS = 5
 MAX_MONITORING_INTERVAL_SECONDS = 86400
+
+# The production wearable model was trained with eight calibrated feature
+# columns. Do not present an imputed prediction as a live stress estimate when
+# any required sensor input is missing or not in the model's training units.
+STRESS_MODEL_FEATURES = (
+    "heart_rate_bpm",
+    "hrv_ms",
+    "gsr_raw",
+    "skin_temperature_c",
+    "heart_rate_delta",
+    "hrv_delta",
+    "gsr_delta",
+    "skin_temperature_delta",
+)
+
 MAX_SUMMARY_WINDOWS_PER_PASS = 24
 # Summary generation is intentionally polled at a bounded interval. A one-second
 # loop causes unnecessary SQLite/Firestore work on an otherwise idle service.
@@ -2588,6 +2603,63 @@ def calibrate_baseline(
 
     return baseline
 
+def model_input_coverage(features: dict) -> dict:
+    """Summarize finite model inputs without treating imputed values as measured."""
+    available = [
+        name for name in STRESS_MODEL_FEATURES
+        if np.isfinite(features.get(name, float("nan")))
+    ]
+    missing = [
+        name for name in STRESS_MODEL_FEATURES
+        if name not in available
+    ]
+    expected = len(STRESS_MODEL_FEATURES)
+    return {
+        "available_count": len(available),
+        "expected_count": expected,
+        "coverage_percent": round(len(available) / expected * 100, 1),
+        "available_features": available,
+        "imputed_features": missing,
+    }
+
+
+def model_input_warnings(coverage: dict) -> list[str]:
+    missing = set(coverage.get("imputed_features") or [])
+    warnings = []
+    if {"gsr_raw", "gsr_delta"} & missing:
+        warnings.append(
+            "GSR was excluded because raw ESP32 ADC counts are not calibrated "
+            "EDA in microsiemens. Complete hardware-specific GSR calibration."
+        )
+    if {"skin_temperature_c", "skin_temperature_delta"} & missing:
+        warnings.append(
+            "Skin temperature is unavailable. Confirm the sensor model, "
+            "integrate its driver and validate readings against a reference."
+        )
+    if missing:
+        warnings.append(
+            "The stress score is withheld until all 8 required model inputs "
+            "are available in the model's expected units."
+        )
+    return warnings
+
+
+def insufficient_model_input_result(coverage: dict) -> dict:
+    return {
+        "status": "insufficient_input_coverage",
+        "stress_score": None,
+        "stress_probability": None,
+        "model_validated": False,
+        "model_input_coverage": coverage,
+        "model_input_warnings": model_input_warnings(coverage),
+        "message": (
+            "Stress estimate unavailable. NeuroSense needs all 8 model inputs, "
+            "including calibrated GSR/EDA and validated skin temperature, "
+            "before it can display a score."
+        ),
+    }
+
+
 
 # ============================================================
 # 12. MACHINE LEARNING FEATURE PREPARATION
@@ -2824,36 +2896,12 @@ def predict_stress(
         baseline
     )
 
-    feature_order = [
-        "heart_rate_bpm",
-        "hrv_ms",
-        "gsr_raw",
-        "skin_temperature_c",
-        "heart_rate_delta",
-        "hrv_delta",
-        "gsr_delta",
-        "skin_temperature_delta"
-    ]
-
-    available_model_features = [
-        name for name in feature_order if np.isfinite(features[name])
-    ]
-    imputed_model_features = [
-        name for name in feature_order if not np.isfinite(features[name])
-    ]
-    input_coverage = {
-        "available_count": len(available_model_features),
-        "expected_count": len(feature_order),
-        "coverage_percent": round(
-            len(available_model_features) / len(feature_order) * 100,
-            1,
-        ),
-        "available_features": available_model_features,
-        "imputed_features": imputed_model_features,
-    }
+    input_coverage = model_input_coverage(features)
+    if input_coverage["available_count"] < input_coverage["expected_count"]:
+        return insufficient_model_input_result(input_coverage)
 
     matrix = np.asarray(
-        [[features[name] for name in feature_order]],
+        [[features[name] for name in STRESS_MODEL_FEATURES]],
         dtype=float
     )
 
@@ -2892,19 +2940,6 @@ def predict_stress(
                 1
             )
 
-            model_input_warnings = []
-            if "gsr_raw" in imputed_model_features or "gsr_delta" in imputed_model_features:
-                model_input_warnings.append(
-                    "GSR was excluded from this prediction because the ESP32 sends raw ADC counts while the training data uses EDA in microsiemens. Hardware calibration is required before GSR can be used."
-                )
-            if (
-                "skin_temperature_c" in imputed_model_features
-                or "skin_temperature_delta" in imputed_model_features
-            ):
-                model_input_warnings.append(
-                    "Skin temperature was unavailable for this reading and its model features were median-imputed. Integrate and validate the selected temperature sensor before relying on this estimate."
-                )
-
             result = {
                 "status": "prediction_available",
                 "stress_score": score,
@@ -2913,7 +2948,7 @@ def predict_stress(
                 ),
                 "model_validated": False,
                 "model_input_coverage": input_coverage,
-                "model_input_warnings": model_input_warnings,
+                "model_input_warnings": [],
             }
 
             if probability >= HIGH_STRESS_THRESHOLD:
@@ -2994,69 +3029,35 @@ def predict_stress(
 # ============================================================
 
 def stored_or_predicted_stress(user_id: str, reading: dict) -> dict:
-    """Reuse a stored score without re-triggering events, and report its input coverage."""
+    """Reuse only stored scores whose required inputs are still fully available."""
     if reading.get("stress_status"):
         baseline = baseline_for_user(user_id)
-        feature_order = [
-            "heart_rate_bpm",
-            "hrv_ms",
-            "gsr_raw",
-            "skin_temperature_c",
-            "heart_rate_delta",
-            "hrv_delta",
-            "gsr_delta",
-            "skin_temperature_delta",
-        ]
-        features = (
-            build_model_features(reading, baseline)
-            if baseline is not None
-            else {}
-        )
-        available_model_features = [
-            name for name in feature_order
-            if features and np.isfinite(features[name])
-        ]
-        imputed_model_features = [
-            name for name in feature_order
-            if not features or not np.isfinite(features[name])
-        ]
-        input_coverage = None
-        if features:
-            input_coverage = {
-                "available_count": len(available_model_features),
-                "expected_count": len(feature_order),
-                "coverage_percent": round(
-                    len(available_model_features) / len(feature_order) * 100,
-                    1,
-                ),
-                "available_features": available_model_features,
-                "imputed_features": imputed_model_features,
+        if baseline is None:
+            return {
+                "status": "baseline_required",
+                "stress_score": None,
+                "stress_probability": None,
+                "model_validated": False,
+                "model_input_coverage": None,
+                "model_input_warnings": [
+                    "The personal resting baseline is unavailable; a previous "
+                    "stress score cannot be treated as current."
+                ],
+                "message": "Calibrate a personal resting baseline before prediction.",
             }
 
-        model_input_warnings = []
-        if "gsr_raw" in imputed_model_features or "gsr_delta" in imputed_model_features:
-            model_input_warnings.append(
-                "GSR was excluded from this prediction because the ESP32 sends raw ADC counts while the training data uses EDA in microsiemens. Hardware calibration is required before GSR can be used."
-            )
-        if (
-            "skin_temperature_c" in imputed_model_features
-            or "skin_temperature_delta" in imputed_model_features
-        ):
-            model_input_warnings.append(
-                "Skin temperature was unavailable for this reading and its model features were median-imputed. Integrate and validate the selected temperature sensor before relying on this estimate."
-            )
-        if input_coverage is None:
-            model_input_warnings.append(
-                "The personal baseline was unavailable, so model-input coverage could not be reconstructed."
-            )
+        features = build_model_features(reading, baseline)
+        coverage = model_input_coverage(features)
+        if coverage["available_count"] < coverage["expected_count"]:
+            return insufficient_model_input_result(coverage)
 
         return {
             "status": reading.get("stress_status"),
             "stress_score": reading.get("stress_score"),
             "stress_probability": reading.get("stress_probability"),
             "model_validated": False,
-            "model_input_coverage": input_coverage,
-            "model_input_warnings": model_input_warnings,
+            "model_input_coverage": coverage,
+            "model_input_warnings": [],
         }
     return predict_stress(user_id, reading)
 
