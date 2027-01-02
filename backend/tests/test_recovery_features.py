@@ -1520,6 +1520,16 @@ def test_high_stress_prediction_uses_telegram_only(client, monkeypatch):
             return api.np.asarray([[0.08, 0.92]], dtype=float)
 
     monkeypatch.setattr(api, "STRESS_MODEL", HighStressModel())
+    # This alert-wiring test supplies a complete, training-compatible vector;
+    # calibrated GSR/temperature hardware validation is covered separately.
+    monkeypatch.setattr(
+        api,
+        "build_model_features",
+        lambda _reading, _baseline: {
+            name: float(index + 1)
+            for index, name in enumerate(api.STRESS_MODEL_FEATURES)
+        },
+    )
     monkeypatch.setattr(
         api,
         "baseline_for_user",
