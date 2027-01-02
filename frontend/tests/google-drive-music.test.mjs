@@ -229,7 +229,7 @@ test("Sign-in screen distinguishes private Google access from demo preview and d
 
 test("Rapid music switching cancels stale downloads, caches audio blobs, and preloads the next queued song", () => {
     const cacheStart = script.indexOf("function getCachedMusicObjectUrl(trackId)");
-    const cacheEnd = script.indexOf("async function playMusicQueue(tracks)", cacheStart);
+    const cacheEnd = script.indexOf("async function startAutomaticMusic()", cacheStart);
     assert.ok(cacheStart >= 0 && cacheEnd > cacheStart);
     const loader = script.slice(cacheStart, cacheEnd);
 
