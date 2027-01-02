@@ -85,8 +85,7 @@ Run the ordered [ESP32 Physical End-to-End Acceptance](ESP32_PHYSICAL_E2E_ACCEPT
 
 Use [Sensor Integration Acceptance Protocol](SENSOR_INTEGRATION_ACCEPTANCE.md). Keep physical acquisition gates disabled until the actual parts and circuits are measured.
 
-- [ ] Identify and document the GSR module, electrode wiring and ADC-safe voltage range; keep GSR enabled only after electrical safety and calibration pass.
-- [ ] Confirm the temperature sensor part number, datasheet, interface and MicroPython driver before enabling it.
+- [ ] Follow [GSR + temperature acceptance gates](GSR_TEMPERATURE_CALIBRATION_ACCEPTANCE.md): identify both exact parts and schematics, obtain electrical safety review, bench-calibrate GSR against independent resistance/conductance standards, implement the exact temperature driver, and validate both against references. Keep both acquisition gates closed until their evidence is approved.
 - [ ] Bench-check MAX30102 PPG quality and HR/HRV repeatability against a reference.
 - [ ] Check MPU6050 I2C identity, axis orientation and six-axis telemetry.
 - [ ] Verify the motor/MOSFET/diode and battery/regulator path before sending haptic commands.
