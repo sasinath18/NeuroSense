@@ -10732,14 +10732,14 @@ async function toggleCustomMusicPlayback() {
         selectedIds.some((id, index) => id !== queueIds[index])
     );
 
-    if (audio.getAttribute("src") && !audio.paused && !audio.ended) {
-        audio.pause();
-        return;
-    }
-    // In Manual mode, a changed selection takes priority over resuming the
-    // previously paused song so the Play button always honours the selection.
+    // In Manual mode, a changed selection takes priority over pausing or
+    // resuming the previous track. The Play button must honour the selection.
     if (selectedPlaylistDiffers) {
         await playMusicQueue(selected);
+        return;
+    }
+    if (audio.getAttribute("src") && !audio.paused && !audio.ended) {
+        audio.pause();
         return;
     }
     if (audio.getAttribute("src") && audio.paused && !audio.ended) {
