@@ -3029,8 +3029,29 @@ def predict_stress(
 # ============================================================
 
 def stored_or_predicted_stress(user_id: str, reading: dict) -> dict:
-    """Reuse only stored scores whose required inputs are still fully available."""
-    if reading.get("stress_status"):
+    """Reuse only current prediction scores whose required inputs remain valid."""
+    stored_status = str(reading.get("stress_status") or "")
+    if stored_status:
+        # Preserve non-score outcomes (model unavailable, poor signal, no
+        # baseline, inference error). They must not be overwritten by a
+        # baseline check merely because the record has a stored status.
+        if stored_status != "prediction_available":
+            if stored_status == "insufficient_input_coverage":
+                baseline = baseline_for_user(user_id)
+                if baseline is not None:
+                    coverage = model_input_coverage(
+                        build_model_features(reading, baseline)
+                    )
+                    return insufficient_model_input_result(coverage)
+            return {
+                "status": stored_status,
+                "stress_score": None,
+                "stress_probability": None,
+                "model_validated": False,
+                "model_input_coverage": None,
+                "model_input_warnings": [],
+            }
+
         baseline = baseline_for_user(user_id)
         if baseline is None:
             return {
@@ -3052,7 +3073,7 @@ def stored_or_predicted_stress(user_id: str, reading: dict) -> dict:
             return insufficient_model_input_result(coverage)
 
         return {
-            "status": reading.get("stress_status"),
+            "status": stored_status,
             "stress_score": reading.get("stress_score"),
             "stress_probability": reading.get("stress_probability"),
             "model_validated": False,
