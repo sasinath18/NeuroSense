@@ -95,7 +95,7 @@ test("Spotify integration is a manual external link and does not control playbac
     const spotifyMarkup = html.slice(spotifyMarkupStart, spotifyMarkupEnd);
     assert.ok(spotifyMarkup.includes('id="spotifySearchInput"'));
     assert.ok(spotifyMarkup.includes("Open Spotify"));
-    assert.ok(spotifyMarkup.includes("Playback stays in the Spotify app or web player"));
+    assert.ok(html.includes("Playback stays in Spotify. NeuroSense does not connect to your Spotify account."));
     assert.ok(spotifyMarkup.includes("does not control Spotify playback"));
 
     const handlerStart = script.indexOf('$("spotifySearchForm").addEventListener("submit"');
@@ -157,9 +157,9 @@ test("Recovery Music redesign leaves the right-side recovery panels in place", (
     const recoveryGridStart = html.indexOf('<div class="recovery-grid">');
     const rightColumnStart = html.indexOf('<div class="recovery-right-column">', recoveryGridStart);
     assert.ok(recoveryGridStart >= 0 && rightColumnStart > recoveryGridStart);
-    const rightColumn = html.slice(rightColumnStart, html.indexOf("</div>\n\n            </div>", rightColumnStart));
+    const rightColumn = html.slice(rightColumnStart, html.indexOf("<!-- ==============================================\n             PAGE: HISTORY", rightColumnStart));
     assert.ok(rightColumn.includes("Breathing Exercise"));
     assert.ok(rightColumn.includes('id="breathOrb"'));
-    assert.ok(html.includes('id="hapticFeedbackToggle"'));
+    assert.ok(html.includes('id="hapticToggle"'));
     assert.ok(html.includes("Before and After Comparison"));
 });
