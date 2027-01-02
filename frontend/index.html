@@ -3036,7 +3036,276 @@
         @media(max-width:760px){.analytics-sketch-header{align-items:stretch;flex-direction:column}.analytics-sketch-controls{display:grid;grid-template-columns:minmax(0,1fr) auto}.analytics-sketch-controls .analytics-day-picker{grid-column:1/-1}.analytics-tabs{width:100%}.analytics-tab{flex:1;padding:10px 7px;font-size:11px}.analytics-stress-signal-card{grid-template-columns:1fr}.analytics-stress-score-block{border-right:0;border-bottom:1px solid var(--border);padding:0 0 14px}.analytics-stress-score-block h2{justify-self:center}.analytics-session-sketch-bottom{grid-template-columns:1fr}.analytics-day-sketch-chart-wrap{height:360px}.analytics-day-sensor-reference-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
         @media(max-width:420px){.analytics-stress-ring{width:105px;height:105px}.analytics-stress-ring strong{font-size:30px}.analytics-recovery-suggestion-copy strong{font-size:14px}.analytics-result-score{padding:11px 4px}.analytics-result-score strong{font-size:25px}.analytics-day-sketch-card,.analytics-session-before-after-card,.analytics-session-result-card{padding:13px}.analytics-day-sketch-chart-wrap{height:350px}}
 
-</style>
+
+        /* Recovery Music Studio redesign */
+        .neurosense-music-studio {
+            min-width: 0;
+            overflow: hidden;
+            padding: 18px;
+        }
+        .music-studio-header,
+        .music-studio-title,
+        .music-library-toolbar,
+        .music-library-title-row,
+        .music-now-playing-heading,
+        .music-source-actions {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+        .music-studio-title { justify-content: flex-start; min-width: 0; }
+        .music-studio-title h3 { font-size: 18px; letter-spacing: -.02em; }
+        .music-studio-title p { margin-top: 4px; color: var(--muted); font-size: 12px; }
+        .music-studio-mark {
+            display: grid;
+            place-items: center;
+            width: 44px;
+            height: 44px;
+            flex: 0 0 auto;
+            border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+            border-radius: 13px;
+            background: color-mix(in srgb, var(--accent) 13%, var(--surface-2));
+            color: var(--accent);
+            font-size: 26px;
+        }
+        .music-capacity-badge {
+            flex: 0 0 auto;
+            padding: 7px 10px;
+            border: 1px solid color-mix(in srgb, #27b77a 48%, var(--border));
+            border-radius: 999px;
+            color: #48d69a;
+            font-size: 11px;
+            font-weight: 750;
+        }
+        .music-source-tabs {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 9px;
+            margin: 18px 0 2px;
+        }
+        .music-source-tab {
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            gap: 10px;
+            min-width: 0;
+            min-height: 66px;
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--surface-2);
+            color: var(--text);
+            text-align: left;
+            cursor: pointer;
+            transition: border-color .18s ease, background .18s ease, transform .18s ease;
+        }
+        .music-source-tab:hover { border-color: var(--accent); transform: translateY(-1px); }
+        .music-source-tab.active,
+        .music-source-tab[aria-pressed="true"] {
+            border-color: var(--accent);
+            background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+            box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+        }
+        .music-tab-icon {
+            display: grid;
+            place-items: center;
+            width: 34px;
+            height: 34px;
+            flex: 0 0 auto;
+            border-radius: 10px;
+            background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+            color: var(--accent);
+            font-size: 22px;
+        }
+        .music-source-tab strong,
+        .music-source-tab small { display: block; overflow-wrap: anywhere; }
+        .music-source-tab strong { font-size: 12px; font-weight: 800; }
+        .music-source-tab small { margin-top: 3px; color: var(--muted); font-size: 10px; }
+        .music-drive-icon { color: #55a8ff; }
+        .music-spotify-icon { color: #20c978; }
+        .music-source-panel { display: grid; gap: 14px; padding-top: 14px; min-width: 0; }
+        .music-source-panel[hidden] { display: none !important; }
+        .music-library-toolbar { align-items: flex-end; flex-wrap: wrap; }
+        .music-mode-field { width: min(100%, 280px); margin: 0; }
+        .music-mode-field > span { display: block; margin-bottom: 6px; color: var(--muted); font-size: 11px; }
+        .music-library-capacity { margin: 0; color: var(--muted); font-size: 11px; text-align: right; }
+        .music-upload-zone {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 0;
+            padding: 15px;
+            border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border));
+            border-radius: 12px;
+            background: color-mix(in srgb, var(--accent) 5%, var(--surface-2));
+            cursor: pointer;
+        }
+        .music-upload-zone:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface-2)); }
+        .music-upload-symbol {
+            display: grid;
+            place-items: center;
+            width: 39px;
+            height: 39px;
+            flex: 0 0 auto;
+            border-radius: 11px;
+            background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+            color: var(--accent);
+            font-size: 25px;
+            font-weight: 500;
+        }
+        .music-upload-copy { display: grid; gap: 4px; min-width: 0; flex: 1; }
+        .music-upload-copy strong { font-size: 13px; }
+        .music-upload-copy small { color: var(--muted); font-size: 10px; }
+        .music-upload-button {
+            padding: 9px 12px;
+            border: 1px solid var(--accent);
+            border-radius: 9px;
+            color: var(--accent);
+            font-size: 11px;
+            font-weight: 750;
+            white-space: nowrap;
+        }
+        .music-upload-zone input[type="file"] {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip: rect(0, 0, 0, 0);
+            white-space: nowrap;
+        }
+        .music-upload-zone:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+        .music-library-card,
+        .music-now-playing-card,
+        .spotify-external-launch {
+            margin: 0;
+            min-width: 0;
+            padding: 14px;
+            border: 1px solid var(--border);
+            border-radius: 13px;
+            background: var(--surface-2);
+        }
+        .music-library-title-row { align-items: flex-start; }
+        .music-library-title-row h4,
+        .music-now-playing-heading h4 { font-size: 14px; font-weight: 800; }
+        .music-library-title-row p,
+        .music-now-playing-heading p { margin-top: 4px; line-height: 1.45; }
+        .music-search-field {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+            padding-left: 11px;
+            border: 1px solid var(--border);
+            border-radius: 9px;
+            background: var(--surface);
+            color: var(--muted);
+        }
+        .music-search-field > span { font-size: 21px; line-height: 1; }
+        .music-search-field input {
+            min-width: 0;
+            border: 0;
+            background: transparent;
+            box-shadow: none;
+        }
+        .music-search-field input:focus { outline: none; box-shadow: none; }
+        .music-choose-list { max-height: 250px; overflow: auto; }
+        .music-choose-song-row { transition: border-color .15s ease, background .15s ease; }
+        .music-choose-song-row:hover { border-color: var(--accent); }
+        .music-choose-song-row[hidden] { display: none !important; }
+        .music-choose-selection-actions { padding-top: 4px; border-top: 1px solid var(--border); }
+        .music-now-playing-card { display: grid; gap: 12px; border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+        .music-now-playing-heading { align-items: flex-start; }
+        .music-overline { display: block; margin-bottom: 5px; color: var(--accent); font-size: 9px; font-weight: 850; letter-spacing: .12em; }
+        .music-now-playing-card audio {
+            display: block;
+            width: 100%;
+            min-width: 0;
+            margin: 0;
+            border-radius: 9px;
+        }
+        .music-now-playing-card .music-primary-controls { margin: 0; }
+        .music-queue-details {
+            padding-top: 10px;
+            border-top: 1px solid var(--border);
+        }
+        .music-queue-details > summary,
+        .music-manage-details > summary {
+            color: var(--text);
+            font-size: 11px;
+            font-weight: 750;
+            cursor: pointer;
+            user-select: none;
+        }
+        .music-queue-details[open] > summary,
+        .music-manage-details[open] > summary { margin-bottom: 10px; }
+        .music-queue-details .music-queue-list { margin-bottom: 10px; }
+        .music-queue-details .music-auto-next { margin-top: 10px; }
+        .music-manage-details {
+            padding: 13px 14px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--surface-2);
+        }
+        .music-manage-details .music-remove-panel { margin: 0; padding-top: 12px; }
+        .music-source-info-card {
+            display: flex;
+            align-items: flex-start;
+            gap: 13px;
+            padding: 17px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--surface-2);
+        }
+        .music-source-large-icon {
+            display: grid;
+            place-items: center;
+            width: 46px;
+            height: 46px;
+            flex: 0 0 auto;
+            border-radius: 13px;
+            background: var(--surface);
+            font-size: 28px;
+        }
+        .music-source-large-icon.music-drive-icon { color: #55a8ff; }
+        .music-source-large-icon.music-spotify-icon { color: #20c978; }
+        .music-source-info-card h4 { margin: 1px 0 5px; font-size: 14px; }
+        .music-source-info-card p { color: var(--muted); font-size: 11px; line-height: 1.6; }
+        .music-source-actions { justify-content: flex-start; flex-wrap: wrap; }
+        .music-source-actions a { color: var(--accent); font-size: 11px; font-weight: 700; }
+        .music-source-note {
+            padding: 12px 14px;
+            border-left: 3px solid var(--accent);
+            border-radius: 8px;
+            background: var(--surface-2);
+        }
+        .music-source-note strong { display: block; margin-bottom: 4px; font-size: 11px; }
+        .music-source-note p { color: var(--muted); font-size: 11px; line-height: 1.55; }
+        .spotify-external-launch { margin: 0; }
+        .spotify-search-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
+        .spotify-search-form .field { margin: 0; min-width: 0; }
+        .spotify-search-form button { min-height: 42px; }
+        @media (max-width: 620px) {
+            .neurosense-music-studio { padding: 13px; }
+            .music-studio-header { align-items: flex-start; flex-direction: column; }
+            .music-source-tabs { gap: 6px; }
+            .music-source-tab { min-height: 58px; justify-content: center; padding: 8px 5px; gap: 6px; }
+            .music-tab-icon { width: 29px; height: 29px; font-size: 18px; }
+            .music-source-tab strong { font-size: 10px; }
+            .music-source-tab small { font-size: 9px; }
+            .music-library-toolbar { align-items: stretch; flex-direction: column; }
+            .music-mode-field { width: 100%; }
+            .music-library-capacity { text-align: left; }
+            .music-upload-zone { flex-wrap: wrap; }
+            .music-upload-button { margin-left: 51px; }
+            .music-library-title-row { align-items: flex-start; }
+            .music-choose-selection-actions { align-items: stretch; }
+            .music-choose-selection-actions button { flex: 1 1 auto; }
+            .spotify-search-form { grid-template-columns: 1fr; }
+            .spotify-search-form button { width: 100%; }
+        }
+
+    </style>
 </head>
 
 <body>
@@ -3890,59 +4159,96 @@
 
             <div class="recovery-grid">
 
-                <article class="card music-panel">
+                <article class="card music-panel neurosense-music-studio">
 
-                        <div class="card-header">
+                    <div class="music-studio-header">
+                        <div class="music-studio-title">
+                            <span class="music-studio-mark" aria-hidden="true">♫</span>
                             <div>
-                                <h3>Relaxation Music</h3>
-                                <p>Choose audio from your device</p>
+                                <h3>Recovery Music</h3>
+                                <p>Use music to relax, recover and unwind.</p>
                             </div>
-                            <span>♫</span>
                         </div>
+                        <span class="music-capacity-badge">Up to 10 saved · 20 MB each</span>
+                    </div>
 
-                        <div class="music-player">
-                            <div class="field">
-                                <label for="musicModeSelect">Music recovery mode</label>
+                    <nav class="music-source-tabs" aria-label="Music sources">
+                        <button class="music-source-tab active" type="button" data-music-tab="library" aria-pressed="true">
+                            <span class="music-tab-icon" aria-hidden="true">♫</span>
+                            <span><strong>My Music</strong><small>Your saved library</small></span>
+                        </button>
+                        <button class="music-source-tab" type="button" data-music-tab="drive" aria-pressed="false">
+                            <span class="music-tab-icon music-drive-icon" aria-hidden="true">◆</span>
+                            <span><strong>Google Drive</strong><small>Import and save songs</small></span>
+                        </button>
+                        <button class="music-source-tab" type="button" data-music-tab="spotify" aria-pressed="false">
+                            <span class="music-tab-icon music-spotify-icon" aria-hidden="true">●</span>
+                            <span><strong>Spotify</strong><small>Open Spotify search</small></span>
+                        </button>
+                    </nav>
+
+                    <section class="music-source-panel active" id="musicPanel-library" data-music-panel="library">
+                        <div class="music-library-toolbar">
+                            <label class="field music-mode-field" for="musicModeSelect">
+                                <span>Playback mode</span>
                                 <select id="musicModeSelect" class="form-control">
                                     <option value="manual">Manual · choose song or playlist</option>
                                     <option value="automatic">Automatic · play saved default song</option>
                                 </select>
-                            </div>
-                            <label class="field">
-                                <span class="muted small">Save up to 10 songs here (20 MB each). For more music, browse Google Drive below.</span>
-                                <input id="musicFileInput" class="form-control" type="file"
-                                       accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.webm" multiple>
                             </label>
-                            <p id="musicFileName" class="muted small" aria-live="polite">No songs uploaded yet.</p>
-                            <section class="music-library-manager music-choose-panel" aria-labelledby="musicChooseTitle">
-                                <div class="music-library-manager-heading">
-                                    <div>
-                                        <h4 id="musicChooseTitle">Choose songs</h4>
-                                        <p class="muted small">Tick one song or multiple songs to create a playlist.</p>
-                                    </div>
-                                    <span id="musicChooseCount" class="badge">0 selected</span>
+                            <p id="musicFileName" class="music-library-capacity" aria-live="polite">0/10 saved songs · 10 slots available.</p>
+                        </div>
+
+                        <label class="music-upload-zone" for="musicFileInput">
+                            <span class="music-upload-symbol" aria-hidden="true">↑</span>
+                            <span class="music-upload-copy">
+                                <strong>Upload music</strong>
+                                <small>Choose MP3, WAV or other audio files · Maximum 20 MB each</small>
+                            </span>
+                            <span class="music-upload-button">Choose files</span>
+                            <input id="musicFileInput" type="file"
+                                   accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.webm" multiple>
+                        </label>
+
+                        <section class="music-library-manager music-choose-panel music-library-card" aria-labelledby="musicChooseTitle">
+                            <div class="music-library-manager-heading music-library-title-row">
+                                <div>
+                                    <h4 id="musicChooseTitle">Your library</h4>
+                                    <p class="muted small">Select one song or several songs to build a playlist.</p>
                                 </div>
-                                <div id="musicChooseList" class="music-choose-list">
-                                    <p class="muted small">Your uploaded songs will appear here.</p>
+                                <span id="musicChooseCount" class="badge">0 selected</span>
+                            </div>
+                            <label class="music-search-field" for="musicLibrarySearch">
+                                <span aria-hidden="true">⌕</span>
+                                <input id="musicLibrarySearch" type="search" class="form-control"
+                                       placeholder="Search your library…" autocomplete="off">
+                            </label>
+                            <div id="musicChooseList" class="music-choose-list">
+                                <p class="muted small">Your uploaded songs will appear here.</p>
+                            </div>
+                            <div class="music-choose-selection-actions">
+                                <button id="selectAllMusicToPlayBtn" class="secondary-btn" type="button" disabled>Select all</button>
+                                <button id="saveDriveSongsBtn" class="secondary-btn" type="button" disabled>Save selected Drive songs</button>
+                                <span id="musicChooseSelectionStatus" class="muted small">No songs selected.</span>
+                            </div>
+                        </section>
+
+                        <section class="music-now-playing-card music-queue-panel music-playback-panel" aria-labelledby="musicQueueTitle">
+                            <div class="music-now-playing-heading">
+                                <div>
+                                    <span class="music-overline">NEUROSENSE PLAYER</span>
+                                    <h4 id="musicQueueTitle">Now playing</h4>
+                                    <p class="muted small">Playback is independent of breathing and haptic feedback.</p>
                                 </div>
-                                <div class="music-choose-selection-actions">
-                                    <button id="selectAllMusicToPlayBtn" class="secondary-btn" type="button" disabled>Select all songs</button>
-                                    <button id="saveDriveSongsBtn" class="secondary-btn" type="button" disabled>Save selected Drive songs</button>
-                                    <span id="musicChooseSelectionStatus" class="muted small">No songs selected.</span>
-                                </div>
-                            </section>
-                            <section class="music-queue-panel music-playback-panel" aria-labelledby="musicQueueTitle">
-                                <div class="music-library-manager-heading">
-                                    <div>
-                                        <h4 id="musicQueueTitle">Playback controls</h4>
-                                        <p class="muted small">Play the songs you selected or add them to a queue.</p>
-                                    </div>
-                                    <span id="musicQueueCount" class="badge">0 queued</span>
-                                </div>
-                                <div class="music-primary-controls">
-                                    <button id="playSelectedMusicBtn" class="primary-btn" type="button" disabled>Play selected now</button>
-                                    <button id="saveDefaultMusicBtn" class="secondary-btn" type="button" disabled>Save as automatic song</button>
-                                </div>
+                                <span id="musicQueueCount" class="badge">0 queued</span>
+                            </div>
+                            <audio id="relaxationAudio" controls preload="auto"></audio>
+                            <div class="music-primary-controls">
+                                <button id="playSelectedMusicBtn" class="primary-btn" type="button" disabled>Play selected</button>
+                                <button id="saveDefaultMusicBtn" class="secondary-btn" type="button" disabled>Set as default</button>
+                            </div>
+                            <details class="music-queue-details">
+                                <summary>Playlist queue and playback options</summary>
                                 <div id="musicQueueList" class="music-queue-list">
                                     <p class="muted small">Queue is empty. Select songs above and choose Add to queue.</p>
                                 </div>
@@ -3956,15 +4262,17 @@
                                     <input id="musicAutoNextToggle" type="checkbox" checked>
                                     <span><strong>Automatically play next</strong><small>Continue to the next queued song when the current song ends.</small></span>
                                 </label>
-                                <audio id="relaxationAudio" controls preload="auto"></audio>
-                                <p id="musicModeStatus" class="muted small" role="status" aria-live="polite">Manual mode: select songs above, then play or add them to your queue.</p>
-                                <p id="driveImportStatus" class="muted small" role="status" aria-live="polite">Google Drive browsing requires Google Picker API configuration.</p>
-                            </section>
+                            </details>
+                            <p id="musicModeStatus" class="muted small" role="status" aria-live="polite">Manual mode: select songs above, then play or add them to your queue.</p>
+                        </section>
+
+                        <details class="music-manage-details">
+                            <summary>Manage saved library</summary>
                             <section class="music-library-manager music-remove-panel" aria-labelledby="musicRemoveTitle">
                                 <div class="music-library-manager-heading">
                                     <div>
                                         <h4 id="musicRemoveTitle">Remove a song</h4>
-                                        <p class="muted small">Choose the uploaded song you want to remove from your library.</p>
+                                        <p class="muted small">Remove a saved track to free a library slot.</p>
                                     </div>
                                     <span id="musicManageCount" class="badge">0 saved songs</span>
                                 </div>
@@ -3977,37 +4285,59 @@
                                     </div>
                                     <button id="removeSelectedMusicBtn" class="danger-btn" type="button" disabled>Remove selected song</button>
                                 </div>
-                                <p id="musicLibraryManageStatus" class="muted small" role="status" aria-live="polite">Choose songs above to play. Use this separate control to remove an uploaded song.</p>
+                                <p id="musicLibraryManageStatus" class="muted small" role="status" aria-live="polite">Your saved songs are managed here.</p>
                             </section>
+                        </details>
+                    </section>
+
+                    <section class="music-source-panel" id="musicPanel-drive" data-music-panel="drive" hidden>
+                        <div class="music-source-info-card">
+                            <span class="music-source-large-icon music-drive-icon" aria-hidden="true">◆</span>
+                            <div>
+                                <h4>Import from Google Drive</h4>
+                                <p>Browse your Drive audio files and select multiple songs. Imported tracks first stay in this browser session; save selected tracks to keep them in your NeuroSense library.</p>
+                            </div>
                         </div>
-                        <div class="notice" style="margin-top:13px">
-                            Music mode controls local and saved-library playback only. Haptic vibration, warning sound and notifications have separate controls.
-                            <br><br>
-                            Up to 10 songs can be saved permanently in your NeuroSense library (20 MB each). Google Drive tracks stay session-only until you select them and save them to the library.
-                            <button id="importDriveMusicBtn" class="secondary-btn" type="button" disabled>Browse Google Drive · extra songs</button>
-                            <a href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener noreferrer">Open Google Drive</a>.
+                        <div class="music-source-actions">
+                            <button id="importDriveMusicBtn" class="primary-btn" type="button" disabled>Browse Google Drive</button>
+                            <a href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener noreferrer">Open Google Drive</a>
+                        </div>
+                        <div class="music-source-note">
+                            <strong>How Drive imports work</strong>
+                            <p>Imported Drive songs appear in My Music. Select them there and choose “Save selected Drive songs” to store them permanently. The permanent library supports up to 10 songs, 20 MB each.</p>
+                        </div>
+                        <p id="driveImportStatus" class="muted small" role="status" aria-live="polite">Google Drive browsing requires Google Picker API configuration.</p>
+                    </section>
+
+                    <section class="music-source-panel" id="musicPanel-spotify" data-music-panel="spotify" hidden>
+                        <div class="music-source-info-card">
+                            <span class="music-source-large-icon music-spotify-icon" aria-hidden="true">●</span>
+                            <div>
+                                <h4>Find music on Spotify</h4>
+                                <p>Search for a song, artist or playlist and open it in the Spotify app or web player.</p>
+                            </div>
                         </div>
                         <section class="music-library-manager spotify-external-launch" aria-labelledby="spotifyMusicHeading">
                             <div class="music-library-manager-heading">
                                 <div>
-                                    <h4 id="spotifyMusicHeading">Spotify</h4>
-                                    <p class="muted small">Search for a song, artist or playlist and open it in Spotify. Playback stays in the Spotify app or web player.</p>
+                                    <h4 id="spotifyMusicHeading">Spotify search</h4>
+                                    <p class="muted small">Playback stays in Spotify. NeuroSense does not connect to your Spotify account.</p>
                                 </div>
                             </div>
                             <form id="spotifySearchForm" class="spotify-search-form">
                                 <div class="field">
-                                    <label for="spotifySearchInput">Search Spotify</label>
+                                    <label for="spotifySearchInput">Song, artist or playlist</label>
                                     <input id="spotifySearchInput" class="form-control" type="search"
                                            maxlength="120" autocomplete="off"
-                                           placeholder="Song, artist or playlist">
+                                           placeholder="Search Spotify…">
                                 </div>
-                                <button class="secondary-btn" type="submit">Open Spotify</button>
+                                <button class="primary-btn" type="submit">Open Spotify</button>
                             </form>
                             <p class="muted small">NeuroSense does not control Spotify playback or use wearable signals to trigger Spotify.</p>
                         </section>
+                    </section>
 
-
-                    </article>
+                </article>
 
                 <div class="recovery-right-column">
                     <article class="card breathing-panel">
@@ -9968,6 +10298,7 @@ async function openDriveMusicPicker() {
                     } catch (error) { showToast(error.message); }
                 }
                 renderMusicLibrary();
+                if (imported) setMusicSourceTab("library");
                 setText("musicLibraryManageStatus",
                     imported + " Drive song(s) ready for this browser session. Saved library songs were not changed.");
                 showToast(imported + " Google Drive song(s) ready to play.");
@@ -9981,6 +10312,30 @@ async function openDriveMusicPicker() {
 
 $("importDriveMusicBtn").addEventListener("click", openDriveMusicPicker);
 $("saveDriveSongsBtn").addEventListener("click", saveSelectedDriveSongsToLibrary);
+
+
+function setMusicSourceTab(tabName) {
+    document.querySelectorAll("[data-music-tab]").forEach(button => {
+        const active = button.dataset.musicTab === tabName;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    document.querySelectorAll("[data-music-panel]").forEach(panel => {
+        panel.hidden = panel.dataset.musicPanel !== tabName;
+        panel.classList.toggle("active", !panel.hidden);
+    });
+}
+
+document.querySelectorAll("[data-music-tab]").forEach(button => {
+    button.addEventListener("click", () => setMusicSourceTab(button.dataset.musicTab));
+});
+
+$("musicLibrarySearch").addEventListener("input", event => {
+    const query = event.target.value.trim().toLocaleLowerCase();
+    $("musicChooseList").querySelectorAll(".music-choose-song-row").forEach(row => {
+        row.hidden = Boolean(query) && !row.textContent.toLocaleLowerCase().includes(query);
+    });
+});
 
 $("spotifySearchForm").addEventListener("submit", event => {
     event.preventDefault();
@@ -10103,6 +10458,10 @@ function renderMusicLibraryManager() {
     }
     renderRemoveMusicOptions();
     updateMusicChooseSelection();
+    const searchQuery = $("musicLibrarySearch")?.value.trim().toLocaleLowerCase() || "";
+    if (searchQuery) list.querySelectorAll(".music-choose-song-row").forEach(row => {
+        row.hidden = !row.textContent.toLocaleLowerCase().includes(searchQuery);
+    });
 }
 
 function renderMusicQueue() {
