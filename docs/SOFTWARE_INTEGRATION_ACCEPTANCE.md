@@ -81,6 +81,8 @@ The current WESAD window candidate and Transformer candidate are research assets
 
 ## 5. Hardware hand-off (after January 5, 2027)
 
+Run the ordered [ESP32 Physical End-to-End Acceptance](ESP32_PHYSICAL_E2E_ACCEPTANCE.md) protocol and save its dated evidence record. Do not mark physical acceptance complete from CI or API mock tests.
+
 Use [Sensor Integration Acceptance Protocol](SENSOR_INTEGRATION_ACCEPTANCE.md). Keep physical acquisition gates disabled until the actual parts and circuits are measured.
 
 - [ ] Identify and document the GSR module, electrode wiring and ADC-safe voltage range; keep GSR enabled only after electrical safety and calibration pass.
