@@ -110,3 +110,56 @@ test("Spotify integration is a manual external link and does not control playbac
     assert.ok(!handler.includes("firebaseCurrentUser"));
     assert.ok(!handler.includes("driveAccessToken"));
 });
+
+
+test("Recovery Music uses a compact three-source tab layout without removing existing music features", () => {
+    assert.ok(html.includes('data-music-tab="library"'));
+    assert.ok(html.includes('data-music-tab="drive"'));
+    assert.ok(html.includes('data-music-tab="spotify"'));
+    assert.ok(html.includes('id="musicPanel-library"'));
+    assert.ok(html.includes('id="musicPanel-drive"'));
+    assert.ok(html.includes('id="musicPanel-spotify"'));
+
+    for (const id of [
+        "musicModeSelect",
+        "musicFileInput",
+        "musicFileName",
+        "musicChooseList",
+        "selectAllMusicToPlayBtn",
+        "saveDriveSongsBtn",
+        "playSelectedMusicBtn",
+        "saveDefaultMusicBtn",
+        "musicQueueList",
+        "addMusicToQueueBtn",
+        "playMusicNextBtn",
+        "playMusicQueueBtn",
+        "clearMusicQueueBtn",
+        "musicAutoNextToggle",
+        "relaxationAudio",
+        "removeMusicTrackSelect",
+        "removeSelectedMusicBtn",
+        "importDriveMusicBtn",
+        "driveImportStatus",
+        "spotifySearchForm",
+        "spotifySearchInput"
+    ]) {
+        assert.ok(html.includes('id="' + id + '"'), "Existing music feature is missing: " + id);
+    }
+
+    assert.ok(html.includes('id="musicLibrarySearch"'));
+    assert.ok(script.includes("function setMusicSourceTab(tabName)"));
+    assert.ok(script.includes('button.addEventListener("click", () => setMusicSourceTab(button.dataset.musicTab))'));
+    assert.ok(script.includes('if (imported) setMusicSourceTab("library")'));
+    assert.ok(script.includes('$("musicLibrarySearch").addEventListener("input"'));
+});
+
+test("Recovery Music redesign leaves the right-side recovery panels in place", () => {
+    const recoveryGridStart = html.indexOf('<div class="recovery-grid">');
+    const rightColumnStart = html.indexOf('<div class="recovery-right-column">', recoveryGridStart);
+    assert.ok(recoveryGridStart >= 0 && rightColumnStart > recoveryGridStart);
+    const rightColumn = html.slice(rightColumnStart, html.indexOf("</div>\n\n            </div>", rightColumnStart));
+    assert.ok(rightColumn.includes("Breathing Exercise"));
+    assert.ok(rightColumn.includes('id="breathOrb"'));
+    assert.ok(html.includes('id="hapticFeedbackToggle"'));
+    assert.ok(html.includes("Before and After Comparison"));
+});
