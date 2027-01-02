@@ -5091,7 +5091,7 @@ async function configureFirebaseAuthentication() {
         button.textContent = "Continue with Google";
 
         if (status) {
-            status.textContent = "Secure Google sign-in is ready. Your private data is loaded only after authentication.";
+            status.textContent = "Firebase configuration loaded. Google sign-in also requires the Google provider and this Render domain to be enabled in Firebase Authentication.";
         }
 
         authSdk.onIdTokenChanged(firebaseAuth, async user => {
@@ -5137,7 +5137,11 @@ async function configureFirebaseAuthentication() {
 
             try {
 
-                apiIdToken = await user.getIdToken();
+                const refreshedIdToken = await user.getIdToken();
+                if (firebaseAuth.currentUser?.uid !== user.uid) {
+                    return;
+                }
+                apiIdToken = refreshedIdToken;
 
                 const accountName =
                     user.displayName ||
@@ -5173,6 +5177,19 @@ async function configureFirebaseAuthentication() {
 
         });
 
+        // Complete a pending redirect sign-in (used on mobile and when popups
+        // are blocked). The auth-state listener above remains the single place
+        // that transitions the UI into the authenticated dashboard.
+        try {
+            const redirectResult = await authSdk.getRedirectResult(firebaseAuth);
+            if (redirectResult?.user) {
+                console.info("Google redirect sign-in completed for the current Firebase session.");
+            }
+        } catch (error) {
+            console.error("Google redirect sign-in result could not be completed:", error);
+            if (status) status.textContent = getGoogleSignInErrorMessage(error);
+        }
+
         return true;
 
     } catch (error) {
@@ -5192,6 +5209,34 @@ async function configureFirebaseAuthentication() {
 }
 
 
+function getGoogleSignInErrorMessage(error) {
+    const messages = {
+        "auth/popup-closed-by-user": "Google sign-in was closed before completion. Press Continue with Google to try again.",
+        "auth/popup-blocked": "The browser blocked the sign-in popup. NeuroSense will try the redirect flow; allow this site to open Google sign-in if prompted.",
+        "auth/cancelled-popup-request": "A Google sign-in request was already in progress. Wait for it to finish, then retry.",
+        "auth/unauthorized-domain": "Add neurosense-app.onrender.com in Firebase Console → Authentication → Settings → Authorized domains.",
+        "auth/operation-not-allowed": "Enable the Google sign-in provider in Firebase Console → Authentication → Sign-in method.",
+        "auth/invalid-api-key": "FIREBASE_WEB_API_KEY is invalid or belongs to a different Firebase project. Check the Render environment.",
+        "auth/app-not-authorized": "The Firebase web API key is not authorized for this app. Check its project and API restrictions.",
+        "auth/invalid-oauth-client-id": "The Google provider OAuth client configuration is invalid. Check the Web SDK configuration in Firebase Authentication.",
+        "auth/network-request-failed": "Firebase could not be reached. Check the network, browser privacy settings and content blockers.",
+        "auth/too-many-requests": "Firebase temporarily blocked sign-in attempts. Wait before trying again.",
+        "auth/web-storage-unsupported": "This browser does not allow the storage needed to keep a secure sign-in session. Enable site storage and retry.",
+        "auth/account-exists-with-different-credential": "An account already exists with another sign-in method. Use the account's original sign-in method.",
+        "auth/unauthorized-continue-uri": "Firebase rejected the sign-in return URL. Check the Firebase authorized domains and OAuth settings."
+    };
+    if (messages[error?.code]) return messages[error.code];
+    return error?.code
+        ? "Google sign-in failed (" + error.code + "). Check Firebase Authentication settings and retry."
+        : "Google sign-in failed. Check your connection and Firebase Authentication settings, then retry.";
+}
+
+function shouldUseGoogleSignInRedirect() {
+    return /Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(
+        navigator.userAgent || ""
+    );
+}
+
 async function signInWithGoogle() {
 
     if (!firebaseAuthReady || !firebaseAuthModule || !firebaseAuth) {
@@ -5200,40 +5245,43 @@ async function signInWithGoogle() {
     }
 
     const button = $("googleLoginBtn");
+    const status = $("googleLoginStatus");
     button.disabled = true;
     button.textContent = "Opening Google Sign-In...";
 
     try {
-
         const provider = new firebaseAuthModule.GoogleAuthProvider();
-        provider.setCustomParameters({
-            prompt: "select_account"
-        });
+        provider.setCustomParameters({ prompt: "select_account" });
 
-        await firebaseAuthModule.signInWithPopup(
-            firebaseAuth,
-            provider
-        );
+        // Mobile browsers are more reliable with a full-page redirect than a
+        // popup. Desktop browsers keep the faster popup flow.
+        if (shouldUseGoogleSignInRedirect()) {
+            if (status) status.textContent = "Redirecting to Google securely. Return to NeuroSense after choosing your account.";
+            await firebaseAuthModule.signInWithRedirect(firebaseAuth, provider);
+            return;
+        }
 
-        // onAuthStateChanged handles the authenticated dashboard transition.
+        try {
+            await firebaseAuthModule.signInWithPopup(firebaseAuth, provider);
+        } catch (popupError) {
+            if (
+                popupError?.code === "auth/popup-blocked" ||
+                popupError?.code === "auth/operation-not-supported-in-this-environment"
+            ) {
+                if (status) status.textContent = "Popup unavailable. Switching to the secure redirect sign-in...";
+                await firebaseAuthModule.signInWithRedirect(firebaseAuth, provider);
+                return;
+            }
+            throw popupError;
+        }
+
+        // onIdTokenChanged handles the authenticated dashboard transition.
 
     } catch (error) {
 
         console.error("Google sign-in failed:", error);
-
-        const messages = {
-            "auth/popup-closed-by-user": "Google sign-in window was closed before completion.",
-            "auth/popup-blocked": "Your browser blocked the Google sign-in popup. Allow popups for this site and retry.",
-            "auth/unauthorized-domain": "This Render domain is not authorized in Firebase Authentication settings.",
-            "auth/operation-not-allowed": "Enable the Google provider in Firebase Authentication.",
-            "auth/network-request-failed": "Network error while contacting Firebase. Check your connection."
-        };
-
-        const signInMessage = messages[error.code] ||
-            "Google sign-in failed. Check Firebase settings and try again.";
-        if ($("googleLoginStatus")) {
-            $("googleLoginStatus").textContent = signInMessage;
-        }
+        const signInMessage = getGoogleSignInErrorMessage(error);
+        if (status) status.textContent = signInMessage;
         showToast(signInMessage);
 
     } finally {
