@@ -216,3 +216,12 @@ test("Manual music library lets the user play an individual selected song or a s
     assert.ok(script.includes('setText("musicCurrentTrackTitle"'));
     assert.ok(script.includes('button.textContent = isPlaying ? "Playing" : "Play"'));
 });
+
+
+test("Sign-in screen distinguishes private Google access from demo preview and displays auth errors inline", () => {
+    assert.ok(html.includes("<h2>Sign in to NeuroSense</h2>"));
+    assert.ok(html.includes("Your personal data is shown only after successful Google sign-in."));
+    assert.ok(html.includes("Dashboard preview does not create an account or access private records."));
+    assert.ok(script.includes('const signInMessage = messages[error.code]'));
+    assert.ok(script.includes('$("googleLoginStatus").textContent = signInMessage'));
+});
