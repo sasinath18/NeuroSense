@@ -226,7 +226,8 @@ test("Sign-in screen distinguishes private Google access from demo preview and d
     assert.ok(html.includes("<h2>Sign in to NeuroSense</h2>"));
     assert.ok(html.includes("Your personal data is shown only after successful Google sign-in."));
     assert.ok(html.includes("Dashboard preview does not create an account or access private records."));
-    assert.ok(script.includes('const signInMessage = messages[error.code]'));
+    assert.ok(script.includes("function getGoogleSignInErrorMessage(error)"));
+    assert.ok(script.includes('const signInMessage = getGoogleSignInErrorMessage(error)'));
     assert.ok(script.includes('$("googleLoginStatus").textContent = signInMessage'));
 });
 
