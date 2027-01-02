@@ -87,3 +87,13 @@ test("Dashboard withholds stress scores when required sensor inputs are incomple
  assert.ok(html.includes("Missing or uncalibrated inputs: "));
  assert.ok(html.includes("All eight model inputs must be available in calibrated, validated units"));
 });
+
+
+test("Settings provides the baseline calibration control required before stress estimation",()=>{
+ for(const id of ["baselineStatusBadge","baselineStatusText","baselineCalibratedAt","calibrateBaselineBtn"])
+  assert.equal((html.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
+ assert.match(html,/at least 10 good/moderate wearable readings/i);
+ assert.match(html,/personal baseline calibration does not calibrate the GSR sensor/i);
+ assert.ok(html.includes('apiRequest("/api/baseline/calibrate?lookback_minutes=10"'));
+ assert.ok(html.includes('renderBaselineStatus(baseline)'));
+});
