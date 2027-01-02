@@ -14,7 +14,8 @@ const analytics=pageBetween('<section id="page-analytics" class="page">','<secti
 test("My Monitoring keeps the date range and manual interval controls",()=>{
  for(const id of ["monitorRangeSelect","monitorIntervalValue","monitorIntervalUnit","saveMonitoringIntervalBtn"])
   assert.equal((monitoring.match(new RegExp('id="'+id+'"',"g"))||[]).length,1,id);
- assert.match(monitoring,/Time range/);assert.match(monitoring,/Monitoring interval/);assert.match(monitoring,/Save interval/);
+ assert.match(monitoring,/Time range/);assert.match(monitoring,/Summary interval/);assert.match(monitoring,/Save summary interval/);
+ assert.match(monitoring,/ESP32 continues uploading sensor samples at its configured 5-second cadence/);
 });
 test("My Monitoring shows six latest measurements and their recorded times",()=>{
  assert.equal((monitoring.match(/<tr><td><span class="monitoring-measurement-name"/g)||[]).length,6);
