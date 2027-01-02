@@ -252,4 +252,15 @@ test("Rapid music switching cancels stale downloads, caches audio blobs, and pre
     const errorHandler = script.slice(errorHandlerStart, errorHandlerEnd);
     assert.ok(errorHandler.includes("if (code === 1) return"));
     assert.ok(!errorHandler.includes('1: "Playback was aborted."'));
+
+    const clearQueueStart = script.indexOf('$("clearMusicQueueBtn").addEventListener("click"');
+    const clearQueueEnd = script.indexOf("\n});", clearQueueStart) + 4;
+    assert.ok(clearQueueStart >= 0 && clearQueueEnd > clearQueueStart);
+    assert.ok(script.slice(clearQueueStart, clearQueueEnd).includes("cancelMusicLoad(true)"));
+
+    const removeTrackStart = script.indexOf("async function removeSelectedMusicTracks()");
+    const removeTrackEnd = script.indexOf('$("musicChooseList").addEventListener("change"', removeTrackStart);
+    assert.ok(removeTrackStart >= 0 && removeTrackEnd > removeTrackStart);
+    assert.ok(script.slice(removeTrackStart, removeTrackEnd).includes("cancelMusicLoad()"));
+    assert.ok(loader.includes("The preloaded song could not be downloaded"));
 });
