@@ -213,6 +213,10 @@ test("Manual music library lets the user play an individual selected song or a s
     assert.ok(script.includes("musicQueue = [track]"));
     assert.ok(script.includes("await playMusicQueue(selected)"));
     assert.ok(script.includes("const selectedPlaylistDiffers = selected.length > 0"));
+    const playToggleStart = script.indexOf("async function toggleCustomMusicPlayback()");
+    const playToggleEnd = script.indexOf("async function playPreviousMusicTrack()", playToggleStart);
+    const playToggle = script.slice(playToggleStart, playToggleEnd);
+    assert.ok(playToggle.indexOf("if (selectedPlaylistDiffers)") < playToggle.indexOf("if (audio.getAttribute(\"src\") && !audio.paused"));
     assert.ok(script.includes('setText("musicCurrentTrackTitle"'));
     assert.ok(script.includes('button.textContent = isPlaying ? "Playing" : "Play"'));
 });
