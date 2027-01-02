@@ -74,6 +74,8 @@ Do not train on an incomplete or synthetic replacement for the dataset.
 - [ ] Compare wearable-only models first. Face data, if later researched, must be an auxiliary modality evaluated on the same held-out participants and labels.
 - [ ] Record balanced accuracy, per-participant results, sensitivity/recall, specificity, calibration, confidence intervals and failure cases.
 - [ ] Do not replace the production Random Forest or enable GSR model inputs until sensor units, sampling parity and independent evaluation are verified.
+- [ ] Confirm the dashboard withholds a numeric stress score unless model input coverage is 8/8; a missing or uncalibrated input must show the missing sensors and no cached score.
+- [ ] Verify calibrated GSR/EDA units and validated skin-temperature readings before any stress estimate is enabled. Do not substitute raw ADC counts or median-imputed values for these required live inputs.
 
 The current WESAD window candidate and Transformer candidate are research assets, not proof of NeuroSense hardware performance or production model readiness.
 
