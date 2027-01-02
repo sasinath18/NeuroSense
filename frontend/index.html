@@ -3469,16 +3469,17 @@
 
             <span class="eyebrow">Welcome</span>
 
-            <h2>Access your dashboard</h2>
+            <h2>Sign in to NeuroSense</h2>
 
             <p>
-                Sign-in integration will be enabled after Firebase
-                Authentication is configured.
+                Use your Google account to access your private wearable readings,
+                monitoring history, recovery records and device settings.
             </p>
 
             <div class="notice">
-                <strong>Development preview</strong><br>
-                Preview access does not create an account or show private readings. Secure Google sign-in becomes available after Firebase is configured.
+                <strong>Private account access</strong><br>
+                Your personal data is shown only after successful Google sign-in.
+                Dashboard preview does not create an account or access private records.
             </div>
 
             <button id="googleLoginBtn" class="primary-btn" type="button" disabled>
@@ -3494,7 +3495,7 @@
             </button>
 
             <div class="login-footer">
-                Preview access does not create a user account. Personal readings and records remain protected until Firebase sign-in is configured.
+                Preview mode is for exploring the interface only. Sign in with Google to view your own saved readings and records.
             </div>
 
         </div>
@@ -5205,10 +5206,12 @@ async function signInWithGoogle() {
             "auth/network-request-failed": "Network error while contacting Firebase. Check your connection."
         };
 
-        showToast(
-            messages[error.code] ||
-            "Google sign-in failed. Check Firebase settings and try again."
-        );
+        const signInMessage = messages[error.code] ||
+            "Google sign-in failed. Check Firebase settings and try again.";
+        if ($("googleLoginStatus")) {
+            $("googleLoginStatus").textContent = signInMessage;
+        }
+        showToast(signInMessage);
 
     } finally {
 
