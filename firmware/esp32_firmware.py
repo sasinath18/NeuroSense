@@ -98,9 +98,46 @@ except ImportError:
 # This remains raw ADC data; it is not calibrated EDA in microsiemens.
 GSR_SAMPLES_PER_READING = 5
 
-# Temperature sensor is required by the project design, but its exact model
-# and interface are not confirmed. Keep acquisition disabled until identified.
+# The latest shopping list names MAX30205 as an optional skin-temperature
+# candidate, but the exact breakout, address straps and purchased part are not
+# yet verified. Keep acquisition disabled until the physical module is checked.
 TEMP_SENSOR_ENABLED = False
+TEMP_SENSOR_MODEL = ""
+TEMP_SENSOR_I2C_ADDRESS = None
+
+
+def temperature_sensor_config_is_valid(enabled, model, address):
+    """Fail closed unless an explicitly configured MAX30205 address is safe."""
+    if enabled is not True or model != "MAX30205":
+        return False
+    if isinstance(address, bool) or not isinstance(address, int):
+        return False
+    # MAX30205 addresses are 7-bit; 0x57 is occupied by the MAX30102.
+    return 0x40 <= address <= 0x5F and address != 0x57
+
+
+try:
+    from neurosense_secrets import (
+        TEMP_SENSOR_ENABLED as _configured_temp_sensor_enabled,
+        TEMP_SENSOR_MODEL as _configured_temp_sensor_model,
+        TEMP_SENSOR_I2C_ADDRESS as _configured_temp_sensor_i2c_address,
+    )
+    TEMP_SENSOR_MODEL = _configured_temp_sensor_model
+    TEMP_SENSOR_I2C_ADDRESS = _configured_temp_sensor_i2c_address
+    TEMP_SENSOR_ENABLED = temperature_sensor_config_is_valid(
+        _configured_temp_sensor_enabled,
+        TEMP_SENSOR_MODEL,
+        TEMP_SENSOR_I2C_ADDRESS,
+    )
+    if _configured_temp_sensor_enabled is True and not TEMP_SENSOR_ENABLED:
+        print(
+            "Invalid temperature sensor configuration; expected enabled MAX30205 "
+            "with an explicit 7-bit I2C address that does not conflict with MAX30102."
+        )
+except ImportError:
+    # Older private secrets files do not contain temperature settings.
+    # Treat missing configuration as disabled, never as an implicit enable.
+    pass
 
 # MPU6050 shares the ESP32 I2C bus with the MAX30102. It is optional at boot:
 # an absent/unwired module must not stop the PPG wearable from starting.
@@ -120,6 +157,70 @@ HAPTIC_ENABLED = True
 # ============================================================
 
 MAX30102_ADDRESS = 0x57
+
+# MAX30205 uses a 7-bit I2C address selected by its A0/A1/A2 strap pins.
+# The configured address must be explicit; 0x57 is reserved by MAX30102 here.
+MAX30205_TEMP_REGISTER = 0x00
+
+
+class MAX30205:
+    """Optional MAX30205 human-body temperature IC; no automatic address guessing."""
+
+    def __init__(self, bus, address):
+        if (
+            isinstance(address, bool)
+            or not isinstance(address, int)
+            or not 0x40 <= address <= 0x5F
+            or address == MAX30102_ADDRESS
+        ):
+            raise ValueError("MAX30205 requires a valid, non-conflicting 7-bit I2C address.")
+        self.i2c = bus
+        self.address = address
+        if self.address not in self.i2c.scan():
+            raise OSError("Configured MAX30205 address was not detected on the I2C bus.")
+
+    def read_celsius(self):
+        raw = self.i2c.readfrom_mem(self.address, MAX30205_TEMP_REGISTER, 2)
+        if raw is None or len(raw) != 2:
+            raise OSError("MAX30205 returned an incomplete temperature register.")
+
+        value = (raw[0] << 8) | raw[1]
+        if value & 0x8000:
+            value -= 0x10000
+
+        # MAX30205 TEMP is signed two's-complement with 1/256 °C per LSB.
+        temperature_c = value / 256.0
+        if temperature_c < 0.0 or temperature_c > 50.0:
+            raise ValueError("MAX30205 reading is outside its 0–50 °C operating range.")
+        return temperature_c
+
+
+def initialize_optional_temperature_sensor(bus):
+    """Initialise only a specifically configured MAX30205; otherwise stay disabled."""
+    if not TEMP_SENSOR_ENABLED:
+        return None
+    try:
+        sensor = MAX30205(bus, TEMP_SENSOR_I2C_ADDRESS)
+        print("MAX30205 detected at I2C address 0x{:02X}.".format(sensor.address))
+        return sensor
+    except Exception as error:
+        print("Temperature sensor unavailable; readings remain null:", error)
+        return None
+
+
+def read_optional_skin_temperature(sensor):
+    """Return a fresh MAX30205 value or None; never synthesize a fallback value."""
+    if sensor is None:
+        return None
+    try:
+        temperature_c = float(sensor.read_celsius())
+        if temperature_c != temperature_c or temperature_c < 0.0 or temperature_c > 50.0:
+            return None
+        return round(temperature_c, 2)
+    except Exception as error:
+        print("Skin-temperature sample unavailable:", error)
+        return None
+
 
 REG_INT_STATUS_1 = 0x00
 REG_FIFO_WRITE_PTR = 0x04
@@ -1328,6 +1429,7 @@ def main():
     wlan = connect_wifi()
 
     sensor = MAX30102(i2c)
+    temperature_sensor = initialize_optional_temperature_sensor(i2c)
     motion_sensor = initialize_optional_mpu6050(i2c)
 
     print("\nNeuroSense wearable is ready.")
@@ -1400,6 +1502,7 @@ def main():
 
                 gsr_value = read_gsr()
                 motion_values = read_optional_motion(motion_sensor)
+                skin_temperature_c = read_optional_skin_temperature(temperature_sensor)
 
                 print("\n------------------------------")
 
@@ -1427,6 +1530,9 @@ def main():
                         "ms"
                     )
 
+                if skin_temperature_c is not None:
+                    print("Skin temperature:", skin_temperature_c, "degC")
+
                 if motion_values is not None:
                     print(
                         "MPU6050 acceleration (g):",
@@ -1445,6 +1551,7 @@ def main():
                     metrics is not None
                     or gsr_value is not None
                     or motion_values is not None
+                    or skin_temperature_c is not None
                 )
 
                 if not has_measurement:
@@ -1456,7 +1563,8 @@ def main():
                     upload_sensor_reading(
                         metrics,
                         gsr_value,
-                        motion_values
+                        motion_values,
+                        skin_temperature_c,
                     )
 
                 else:
