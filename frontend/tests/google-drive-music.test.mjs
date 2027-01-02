@@ -82,7 +82,7 @@ test("Selected Drive session songs can be saved permanently through the existing
     assert.ok(driveSave.includes('API_BASE_URL + "/api/music/upload"'));
     assert.ok(driveSave.includes('form.append("file", uploadBlob, driveTrack.file_name'));
     assert.ok(driveSave.includes("firebaseCurrentUser.getIdToken()"));
-    assert.ok(driveSave.includes("musicRemainingSlots"));
+    assert.ok(driveSave.includes("const slotsAvailable = Math.max(0, musicLibraryLimit - savedCount)"));
     assert.ok(driveSave.includes("20 * 1024 * 1024"));
     assert.ok(driveSave.includes("await loadMusicLibrary()"));
     assert.ok(driveSave.includes("musicQueue = musicQueue.map"));
