@@ -5296,3 +5296,28 @@ def test_paired_device_persists_reported_gsr_and_temperature(client):
     assert history.status_code == 200
     assert history.json()["readings"][0]["gsr_raw"] == 1842
     assert history.json()["readings"][0]["skin_temperature_c"] == 33.4
+
+
+@pytest.mark.parametrize(
+    ("api_key", "app_id", "expected_ready"),
+    [
+        ("", "", False),
+        ("test-picker-key", "", False),
+        ("", "123456789", False),
+        ("test-picker-key", "123456789", True),
+    ],
+)
+def test_google_drive_picker_public_config_requires_both_values(
+    client, monkeypatch, api_key, app_id, expected_ready
+):
+    """Drive Picker is exposed only when both public configuration values exist."""
+    monkeypatch.setattr(api, "GOOGLE_DRIVE_API_KEY", api_key)
+    monkeypatch.setattr(api, "GOOGLE_DRIVE_APP_ID", app_id)
+
+    response = client.get("/api/public-config")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["google_drive_picker_configured"] is expected_ready
+    assert body["google_drive_api_key"] == (api_key or None)
+    assert body["google_drive_app_id"] == (app_id or None)
