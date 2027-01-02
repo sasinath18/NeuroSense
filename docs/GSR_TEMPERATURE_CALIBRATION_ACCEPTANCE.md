@@ -11,7 +11,7 @@ This procedure is intentionally sensor-model-specific. Do not infer a GSR transf
 - When enabled, firmware takes five 12-bit ADC samples and reports their median as `gsr_raw` (0–4095). This is a raw count, not conductance in microsiemens.
 - The backend stores `gsr_raw` and the dashboard can display it as raw ADC data. It must not be relabelled as µS or used as a calibrated EDA model feature before a module-specific calibration is approved.
 - Temperature acquisition is disabled. Firmware uploads `skin_temperature_c: null` until an identified sensor driver supplies a real, validated value. The API currently validates 20–45 °C.
-- No confirmed GSR module make/model, GSR circuit schematic or temperature part number was found in the repository at the time this protocol was prepared. The exact parts must be recorded before driver or calibration implementation.
+- No confirmed GSR module make/model, electrode-board schematic or GSR calibration network is recorded. The updated shopping list names MAX30205 as an optional skin-temperature candidate but explicitly says to confirm the exact breakout/interface; a later review slide lists an indicative LM35 price, which is not a confirmed selection. MAX30205 is therefore supported by a disabled firmware candidate driver only; the purchased module, pinout and strapped I²C address remain unverified.
 
 ## Gate A — Identify the exact hardware (blocking)
 
@@ -98,16 +98,18 @@ Also report: curve equation/table, polarity, calibration date, valid raw ADC int
 
 ## Gate D — Temperature driver and reference validation
 
-After Gate A identifies the exact part:
+Current project documents list MAX30205 as an optional candidate, but the physical breakout is not verified. The Dec 30 review slide's LM35 cost is marked indicative only and does not establish the selected sensor.
 
-1. Check the selected module's supply and logic levels against the exact ESP32 board. Add level shifting only if the part's datasheet requires it.
-2. Implement a driver for that exact part and interface. Check device identity / I2C acknowledgement / 1-Wire ROM ID where applicable.
-3. Keep `TEMP_SENSOR_ENABLED = False` by default. Enable only after the real driver passes bench tests; missing sensor, bus error, CRC error, disconnected probe or non-finite value must return unavailable (`None`), never a fabricated constant or a previous reading presented as current.
-4. Validate against a suitable calibrated reference at multiple stable points spanning the intended use range. Record reference uncertainty, offset, repeatability, settling time and placement.
-5. Evaluate the actual package/contact method. A nearby ambient sensor or an infrared sensor without validated skin-surface placement must not automatically be called skin temperature.
-6. Verify open/short/disconnected behaviour, I2C/1-Wire bus recovery, stale-reading timeout and upload timestamps.
-7. Upload a value only when it is finite, fresh, validated and within the API's accepted 20–45 °C range. Do not clamp an invalid measurement into range.
+1. For a MAX30205 candidate, confirm the exact breakout/module, A0/A1/A2 address straps, power rail and pull-up voltage against the physical board. The IC datasheet specifies 2.7–3.3 V and an I²C-compatible two-wire interface; its address depends on A0/A1/A2. Do not assume an address.
+2. The firmware now has a MAX30205 candidate driver. It remains OFF unless private configuration explicitly sets `TEMP_SENSOR_ENABLED = True`, `TEMP_SENSOR_MODEL = "MAX30205"` and a measured 7-bit `TEMP_SENSOR_I2C_ADDRESS`. It rejects 0x57 because the MAX30102 already uses that address on this bus.
+3. The driver reads the signed 16-bit temperature register and converts its 1/256 °C fixed-point value. It rejects missing devices and values outside the IC's 0–50 °C operating range. This does not prove skin-contact accuracy.
+4. Keep `TEMP_SENSOR_ENABLED = False` by default. Missing sensor, bus error, disconnected probe or non-finite value must return unavailable (`None`), never a fabricated constant or previous value presented as current.
+5. Validate against a suitable calibrated reference at multiple stable points spanning the intended use range. Record reference uncertainty, offset, repeatability, settling time and placement.
+6. Evaluate the actual package/contact method. A nearby ambient sensor or an infrared sensor without validated skin-surface placement must not automatically be called skin temperature.
+7. Verify open/short/disconnected behaviour, I²C bus recovery, stale-reading timeout and upload timestamps. Upload only fresh, validated values within the API's accepted 20–45 °C range; do not clamp invalid readings.
 8. Save the reference comparison and reviewer sign-off.
+
+Manufacturer data sheet: https://www.analog.com/media/en/technical-documentation/data-sheets/max30205.pdf
 
 **Gate D pass:** Identified driver works on the actual MicroPython build, and reference comparison meets a documented acceptance tolerance chosen from the sensor datasheet and project requirements.
 
@@ -124,10 +126,10 @@ After Gate A identifies the exact part:
 
 | Gate | Status |
 |---|---|
-| A — exact GSR and temperature parts identified | **BLOCKED — part numbers/schematics not recorded in repo** |
+| A — exact GSR and temperature parts identified | **BLOCKED — GSR board unknown; MAX30205 is only a candidate, its physical breakout/address is unverified** |
 | B — GSR electrical safety sign-off | **PENDING — physical measurement required** |
 | C — GSR conductance calibration | **PENDING — requires Gate A and B** |
-| D — temperature driver + reference validation | **BLOCKED — exact sensor part number unknown** |
+| D — temperature driver + reference validation | **PARTIAL — MAX30205 candidate driver and tests added; physical breakout/address and reference validation pending** |
 | E — live/model integration | **PENDING — requires Gates A–D and model parity validation** |
 
 ## Test evidence template
