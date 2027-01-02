@@ -10673,8 +10673,22 @@ function syncCustomMusicPlayer() {
 
 async function toggleCustomMusicPlayback() {
     const audio = $("relaxationAudio");
+    const selected = selectedMusicTracks();
+    const queueIds = musicQueue.map(track => track.track_id);
+    const selectedIds = selected.map(track => track.track_id);
+    const selectedPlaylistDiffers = selected.length > 0 && (
+        selectedIds.length !== queueIds.length ||
+        selectedIds.some((id, index) => id !== queueIds[index])
+    );
+
     if (audio.getAttribute("src") && !audio.paused && !audio.ended) {
         audio.pause();
+        return;
+    }
+    // In Manual mode, a changed selection takes priority over resuming the
+    // previously paused song so the Play button always honours the selection.
+    if (selectedPlaylistDiffers) {
+        await playMusicQueue(selected);
         return;
     }
     if (audio.getAttribute("src") && audio.paused && !audio.ended) {
@@ -10689,7 +10703,6 @@ async function toggleCustomMusicPlayback() {
         await playCurrentMusicTrack();
         return;
     }
-    const selected = selectedMusicTracks();
     if (selected.length) {
         await playMusicQueue(selected);
         return;
