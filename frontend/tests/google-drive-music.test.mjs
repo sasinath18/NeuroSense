@@ -78,7 +78,7 @@ test("Selected Drive session songs can be saved permanently through the existing
         "function updateMusicChooseSelection()",
     );
     assert.ok(html.includes('id="saveDriveSongsBtn"'));
-    assert.ok(html.includes("Up to 10 songs can be saved permanently"));
+    assert.ok(html.includes("permanent library supports up to 10 songs, 20 MB each"));
     assert.ok(driveSave.includes('API_BASE_URL + "/api/music/upload"'));
     assert.ok(driveSave.includes('form.append("file", uploadBlob, driveTrack.file_name'));
     assert.ok(driveSave.includes("firebaseCurrentUser.getIdToken()"));
