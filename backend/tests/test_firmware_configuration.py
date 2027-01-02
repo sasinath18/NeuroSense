@@ -1277,3 +1277,17 @@ def test_successful_sensor_upload_is_removed_only_after_backend_ack(tmp_path):
     assert status_code == 201
     assert namespace["load_pending_sensor_uploads"]() == []
 
+
+
+def test_gsr_temperature_acceptance_protocol_requires_identified_parts_and_independent_validation():
+    guide_path = REPO_ROOT / "docs" / "GSR_TEMPERATURE_CALIBRATION_ACCEPTANCE.md"
+    guide = guide_path.read_text(encoding="utf-8")
+
+    assert "No confirmed GSR module make/model" in guide
+    assert "exact sensor part number" in guide
+    assert "GSR_SENSOR_ENABLED = False" in guide
+    assert "TEMP_SENSOR_ENABLED = False" in guide
+    assert "independent standards" in guide
+    assert "reference validation" in guide
+    assert "Do not choose a DS18B20, MLX90614, TMP117" in guide
+    assert "BLOCKED" in guide
