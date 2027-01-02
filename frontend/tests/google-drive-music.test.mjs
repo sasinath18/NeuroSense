@@ -163,3 +163,40 @@ test("Recovery Music redesign leaves the right-side recovery panels in place", (
     assert.ok(html.includes('id="hapticToggle"'));
     assert.ok(html.includes("Before and After Comparison"));
 });
+
+
+test("Custom music transport exposes working previous, play/pause, next, and seek controls", () => {
+    for (const id of [
+        "prevMusicTrackBtn",
+        "toggleMusicPlaybackBtn",
+        "nextMusicTrackBtn",
+        "musicSeekSlider",
+        "musicElapsedTime",
+        "musicDurationTime",
+        "musicCurrentTrackTitle"
+    ]) {
+        assert.ok(html.includes('id="' + id + '"'), "Custom player control is missing: " + id);
+    }
+
+    assert.ok(html.includes('class="music-transport-controls"'));
+    assert.ok(html.includes('class="music-audio-engine"'));
+    assert.ok(!html.includes('<audio id="relaxationAudio" controls'));
+    assert.ok(script.includes("function syncCustomMusicPlayer()"));
+    assert.ok(script.includes("async function toggleCustomMusicPlayback()"));
+    assert.ok(script.includes("async function playPreviousMusicTrack()"));
+    assert.ok(script.includes("async function playNextMusicTrack()"));
+    assert.ok(script.includes("function seekCustomMusic(value)"));
+    assert.ok(script.includes('audio.currentTime > 3'));
+    assert.ok(script.includes("musicQueueIndex >= musicQueue.length - 1"));
+    assert.ok(script.includes('["loadedmetadata", "durationchange", "timeupdate", "play", "pause", "ended", "emptied", "seeked"]'));
+
+    for (const id of [
+        "toggleMusicPlaybackBtn",
+        "prevMusicTrackBtn",
+        "nextMusicTrackBtn",
+        "musicSeekSlider"
+    ]) {
+        assert.ok(script.includes('$("' + id + '").addEventListener('), "No interaction handler for " + id);
+    }
+    assert.ok(script.includes("audio.controls = false;"));
+});
