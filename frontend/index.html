@@ -3305,6 +3305,77 @@
             .spotify-search-form button { width: 100%; }
         }
 
+    
+        .music-transport-controls {
+            display: grid;
+            grid-template-columns: 38px 46px 38px auto minmax(70px, 1fr) auto;
+            align-items: center;
+            gap: 9px;
+            min-width: 0;
+            padding: 12px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--surface);
+        }
+        .music-transport-btn {
+            display: grid;
+            place-items: center;
+            width: 38px;
+            height: 38px;
+            padding: 0;
+            border: 1px solid var(--border);
+            border-radius: 50%;
+            background: var(--surface-2);
+            color: var(--text);
+            font-size: 17px;
+            cursor: pointer;
+            transition: transform .15s ease, background .15s ease, border-color .15s ease;
+        }
+        .music-transport-btn:hover:not(:disabled) {
+            transform: translateY(-1px);
+            border-color: var(--accent);
+        }
+        .music-transport-btn:disabled { opacity: .4; cursor: not-allowed; }
+        .music-transport-play {
+            width: 46px;
+            height: 46px;
+            border-color: var(--accent);
+            background: var(--accent);
+            color: #fff;
+            font-size: 19px;
+            box-shadow: 0 5px 16px color-mix(in srgb, var(--accent) 24%, transparent);
+        }
+        .music-time-label {
+            color: var(--muted);
+            font-size: 10px;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+        .music-seek-slider {
+            width: 100%;
+            min-width: 0;
+            accent-color: var(--accent);
+            cursor: pointer;
+        }
+        .music-audio-engine {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            opacity: 0;
+            pointer-events: none;
+        }
+        @media (max-width: 560px) {
+            .music-transport-controls {
+                grid-template-columns: 34px 42px 34px auto auto;
+                gap: 6px;
+                padding: 9px;
+            }
+            .music-transport-btn { width: 34px; height: 34px; font-size: 14px; }
+            .music-transport-play { width: 42px; height: 42px; font-size: 17px; }
+            .music-time-label { font-size: 9px; }
+            .music-seek-slider { grid-column: 1 / -1; grid-row: 2; }
+        }
+
     </style>
 </head>
 
@@ -4242,7 +4313,15 @@
                                 </div>
                                 <span id="musicQueueCount" class="badge">0 queued</span>
                             </div>
-                            <audio id="relaxationAudio" controls preload="auto"></audio>
+                            <div class="music-transport-controls" aria-label="Music playback controls">
+                                <button id="prevMusicTrackBtn" class="music-transport-btn" type="button" aria-label="Previous track" title="Previous track" disabled>⏮</button>
+                                <button id="toggleMusicPlaybackBtn" class="music-transport-btn music-transport-play" type="button" aria-label="Play" title="Play" disabled>▶</button>
+                                <button id="nextMusicTrackBtn" class="music-transport-btn" type="button" aria-label="Next track" title="Next track" disabled>⏭</button>
+                                <span id="musicElapsedTime" class="music-time-label">0:00</span>
+                                <input id="musicSeekSlider" class="music-seek-slider" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek through song" disabled>
+                                <span id="musicDurationTime" class="music-time-label">0:00</span>
+                            </div>
+                            <audio id="relaxationAudio" class="music-audio-engine" preload="auto" aria-label="NeuroSense music playback"></audio>
                             <div class="music-primary-controls">
                                 <button id="playSelectedMusicBtn" class="primary-btn" type="button" disabled>Play selected</button>
                                 <button id="saveDefaultMusicBtn" class="secondary-btn" type="button" disabled>Set as default</button>
@@ -9989,7 +10068,7 @@ function updateRecoveryPlaybackControls() {
     const audio = $("relaxationAudio");
     if (musicInput) musicInput.disabled = musicRemainingSlots <= 0;
     if (audio) {
-        audio.controls = true;
+        audio.controls = false;
         audio.preload = "auto";
     }
     updateMusicModeUI();
@@ -10469,6 +10548,7 @@ function renderMusicQueue() {
     if (!list) return;
     list.replaceChildren();
     setText("musicQueueCount", musicQueue.length + " queued");
+    syncCustomMusicPlayer();
     if (!musicQueue.length) {
         const empty = document.createElement("p");
         empty.className = "muted small";
@@ -10496,6 +10576,125 @@ function renderMusicQueue() {
         list.appendChild(row);
     });
 }
+
+
+function formatMusicTime(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+    const total = Math.floor(seconds);
+    return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
+}
+
+function syncCustomMusicPlayer() {
+    const audio = $("relaxationAudio");
+    const playButton = $("toggleMusicPlaybackBtn");
+    const previousButton = $("prevMusicTrackBtn");
+    const nextButton = $("nextMusicTrackBtn");
+    const seekSlider = $("musicSeekSlider");
+    if (!audio || !playButton || !previousButton || !nextButton || !seekSlider) return;
+
+    const hasSource = Boolean(audio.getAttribute("src") || audio.dataset.trackId);
+    const hasCurrentTrack = Boolean(musicQueue[musicQueueIndex] || hasSource);
+    const selected = selectedMusicTracks();
+    const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+    const elapsed = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+    const currentTrack = musicQueue[musicQueueIndex]
+        || musicTracks.find(track => track.track_id === audio.dataset.trackId)
+        || null;
+
+    playButton.disabled = !hasCurrentTrack && !selected.length;
+    previousButton.disabled = !hasCurrentTrack;
+    nextButton.disabled = !musicQueue.length || musicQueueIndex >= musicQueue.length - 1;
+    seekSlider.disabled = !duration;
+    seekSlider.value = duration ? String(Math.round((elapsed / duration) * 1000)) : "0";
+
+    const playing = !audio.paused && !audio.ended;
+    playButton.textContent = playing ? "Ⅱ" : "▶";
+    playButton.setAttribute("aria-label", playing ? "Pause" : "Play");
+    playButton.title = playing ? "Pause" : "Play";
+    setText("musicElapsedTime", formatMusicTime(elapsed));
+    setText("musicDurationTime", formatMusicTime(duration));
+    setText("musicCurrentTrackTitle", currentTrack?.file_name || "No song selected");
+}
+
+async function toggleCustomMusicPlayback() {
+    const audio = $("relaxationAudio");
+    if (audio.getAttribute("src") && !audio.paused && !audio.ended) {
+        audio.pause();
+        return;
+    }
+    if (audio.getAttribute("src") && audio.paused && !audio.ended) {
+        try {
+            await audio.play();
+        } catch (error) {
+            showToast("Could not resume music: " + error.message);
+        }
+        return;
+    }
+    if (musicQueue.length) {
+        await playCurrentMusicTrack();
+        return;
+    }
+    const selected = selectedMusicTracks();
+    if (selected.length) {
+        await playMusicQueue(selected);
+        return;
+    }
+    showToast("Select a song from My Music first.");
+}
+
+async function playPreviousMusicTrack() {
+    const audio = $("relaxationAudio");
+    if (!audio.getAttribute("src") && musicQueue.length) {
+        await playCurrentMusicTrack();
+        return;
+    }
+    if (audio.getAttribute("src") && audio.currentTime > 3) {
+        audio.currentTime = 0;
+        syncCustomMusicPlayer();
+        return;
+    }
+    if (musicQueueIndex > 0) {
+        musicQueueIndex -= 1;
+        renderMusicQueue();
+        await playCurrentMusicTrack();
+        return;
+    }
+    if (audio.getAttribute("src")) {
+        audio.currentTime = 0;
+        syncCustomMusicPlayer();
+        return;
+    }
+    showToast("There is no previous song in the queue.");
+}
+
+async function playNextMusicTrack() {
+    if (!musicQueue.length || musicQueueIndex >= musicQueue.length - 1) {
+        showToast("There is no next song in the queue.");
+        return;
+    }
+    musicQueueIndex += 1;
+    renderMusicQueue();
+    await playCurrentMusicTrack();
+}
+
+function seekCustomMusic(value) {
+    const audio = $("relaxationAudio");
+    const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+    if (!duration) return;
+    const fraction = Math.max(0, Math.min(1000, Number(value))) / 1000;
+    audio.currentTime = duration * fraction;
+    syncCustomMusicPlayer();
+}
+
+$("toggleMusicPlaybackBtn").addEventListener("click", toggleCustomMusicPlayback);
+$("prevMusicTrackBtn").addEventListener("click", playPreviousMusicTrack);
+$("nextMusicTrackBtn").addEventListener("click", playNextMusicTrack);
+$("musicSeekSlider").addEventListener("input", event => seekCustomMusic(event.target.value));
+
+const musicAudioElement = $("relaxationAudio");
+["loadedmetadata", "durationchange", "timeupdate", "play", "pause", "ended", "emptied", "seeked"].forEach(eventName => {
+    musicAudioElement.addEventListener(eventName, syncCustomMusicPlayer);
+});
 
 function selectedMusicTracks() {
     const ids = $("musicChooseList")
@@ -10629,6 +10828,7 @@ function updateMusicChooseSelection() {
         musicMode === "automatic" || !selected.length;
     if ($("saveDefaultMusicBtn")) $("saveDefaultMusicBtn").disabled =
         musicMode === "automatic" || selected.length !== 1 || Boolean(selected[0]?.driveSource);
+    syncCustomMusicPlayer();
 }
 
 function addSelectedTracksToQueue(playNext = false) {
@@ -10769,7 +10969,7 @@ async function loadMusicTrack(track) {
         if (activeMusicUrl && activeMusicUrl !== track.localUrl) URL.revokeObjectURL(activeMusicUrl);
         activeMusicUrl = track.localUrl;
         const audio = $("relaxationAudio");
-        audio.controls = true;
+        audio.controls = false;
         audio.preload = "auto";
         audio.dataset.trackId = track.track_id;
         audio.src = activeMusicUrl;
@@ -10789,7 +10989,7 @@ async function loadMusicTrack(track) {
     if (activeMusicUrl) URL.revokeObjectURL(activeMusicUrl);
     activeMusicUrl = URL.createObjectURL(blob);
     const audio = $("relaxationAudio");
-    audio.controls = true;
+    audio.controls = false;
     audio.preload = "auto";
     audio.dataset.trackId = track.track_id;
     audio.src = activeMusicUrl;
@@ -10813,7 +11013,7 @@ async function playCurrentMusicTrack() {
     try {
         await loadMusicTrack(track);
         const audio = $("relaxationAudio");
-        audio.controls = true;
+        audio.controls = false;
         setText("musicModeStatus", "Ready: " + track.file_name +
             (musicQueue.length > 1 ? " · " + (musicQueueIndex + 1) + "/" + musicQueue.length : "") +
             ". Starting playback...");
