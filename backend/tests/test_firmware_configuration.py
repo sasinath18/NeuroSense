@@ -47,6 +47,8 @@ def test_required_gsr_and_unconfirmed_temperature_remain_safely_disabled_by_defa
 
     assert _module_constant(tree, "GSR_SENSOR_ENABLED") is False
     assert _module_constant(tree, "TEMP_SENSOR_ENABLED") is False
+    assert _module_constant(tree, "TEMP_SENSOR_MODEL") == ""
+    assert _module_constant(tree, "TEMP_SENSOR_I2C_ADDRESS") is None
 
 
 def test_gsr_adc_is_only_constructed_inside_the_explicit_enable_gate():
@@ -1291,3 +1293,123 @@ def test_gsr_temperature_acceptance_protocol_requires_identified_parts_and_indep
     assert "reference validation" in guide
     assert "Do not choose a DS18B20, MLX90614, TMP117" in guide
     assert "BLOCKED" in guide
+
+
+def test_max30205_requires_explicit_model_address_and_no_max30102_conflict():
+    tree = _firmware_tree()
+    validate = _load_function(tree, "temperature_sensor_config_is_valid", {})
+
+    assert validate(False, "MAX30205", 0x48) is False
+    assert validate(True, "MAX30205", 0x48) is True
+    assert validate(True, "LM35", 0x48) is False
+    assert validate(True, "MAX30205", "0x48") is False
+    assert validate(True, "MAX30205", True) is False
+    assert validate(True, "MAX30205", 0x57) is False
+    assert validate(True, "MAX30205", 0x60) is False
+
+
+def test_max30205_reads_signed_fixed_point_temperature_from_i2c():
+    tree = _firmware_tree()
+    calls = []
+
+    class FakeI2C:
+        def scan(self):
+            return [0x48]
+
+        def readfrom_mem(self, address, register, count):
+            calls.append((address, register, count))
+            return bytes([0x21, 0x40])  # 0x2140 / 256 = 33.25 °C
+
+    driver = _load_class(
+        tree,
+        "MAX30205",
+        {"MAX30102_ADDRESS": 0x57, "MAX30205_TEMP_REGISTER": 0x00},
+    )
+    sensor = driver(FakeI2C(), 0x48)
+
+    assert sensor.read_celsius() == 33.25
+    assert calls == [(0x48, 0x00, 2)]
+
+
+def test_max30205_rejects_missing_device_and_out_of_range_temperature():
+    tree = _firmware_tree()
+
+    class MissingI2C:
+        def scan(self):
+            return [0x57]
+
+    driver = _load_class(
+        tree,
+        "MAX30205",
+        {"MAX30102_ADDRESS": 0x57, "MAX30205_TEMP_REGISTER": 0x00},
+    )
+    with pytest.raises(OSError, match="not detected"):
+        driver(MissingI2C(), 0x48)
+
+    class InvalidTemperatureI2C:
+        def scan(self):
+            return [0x48]
+
+        def readfrom_mem(self, address, register, count):
+            return bytes([0x33, 0x00])  # 51 °C; outside MAX30205 operating range.
+
+    sensor = driver(InvalidTemperatureI2C(), 0x48)
+    with pytest.raises(ValueError, match="0–50"):
+        sensor.read_celsius()
+
+
+def test_max30205_temperature_adapter_returns_none_when_sensor_is_unavailable():
+    tree = _firmware_tree()
+    read_temperature = _load_function(
+        tree,
+        "read_optional_skin_temperature",
+        {"print": lambda *args: None},
+    )
+    assert read_temperature(None) is None
+
+    class FailedSensor:
+        def read_celsius(self):
+            raise OSError("I2C bus error")
+
+    assert read_temperature(FailedSensor()) is None
+
+
+def test_max30205_candidate_is_disabled_in_the_private_secrets_template():
+    source = SECRET_TEMPLATE_PATH.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    values = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    values[target.id] = ast.literal_eval(node.value)
+
+    assert values["TEMP_SENSOR_ENABLED"] is False
+    assert values["TEMP_SENSOR_MODEL"] == ""
+    assert values["TEMP_SENSOR_I2C_ADDRESS"] is None
+
+
+def test_max30205_integration_remains_optional_and_supplies_live_value_to_upload():
+    tree = _firmware_tree()
+    main = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "main"
+    )
+    calls = [
+        node for node in ast.walk(main)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "upload_sensor_reading"
+    ]
+    assert len(calls) == 1
+    assert len(calls[0].args) == 4
+    assert isinstance(calls[0].args[3], ast.Name)
+    assert calls[0].args[3].id == "skin_temperature_c"
+
+    main_calls = {
+        node.func.id
+        for node in ast.walk(main)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "initialize_optional_temperature_sensor" in main_calls
+    assert "read_optional_skin_temperature" in main_calls
