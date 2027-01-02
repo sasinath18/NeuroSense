@@ -268,3 +268,49 @@ test("Rapid music switching cancels stale downloads, caches audio blobs, and pre
     assert.ok(script.slice(removeTrackStart, removeTrackEnd).includes("cancelMusicLoad()"));
     assert.ok(loader.includes("The preloaded song could not be downloaded"));
 });
+
+
+test("Google Sign-In supports mobile redirects and falls back to redirect when a desktop popup is blocked", () => {
+    const initializer = sourceBetween(
+        "async function configureFirebaseAuthentication()",
+        "function getGoogleSignInErrorMessage(error)",
+    );
+    const errorMessages = sourceBetween(
+        "function getGoogleSignInErrorMessage(error)",
+        "function setApiBanner(",
+    );
+    const signIn = sourceBetween(
+        "async function signInWithGoogle()",
+        "function setApiBanner(",
+    );
+
+    assert.ok(initializer.includes("authSdk.getRedirectResult(firebaseAuth)"));
+    assert.ok(initializer.includes("onIdTokenChanged(firebaseAuth"));
+    assert.ok(initializer.includes("firebaseAuth.currentUser?.uid !== user.uid"));
+    assert.ok(errorMessages.includes("/Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i"));
+    assert.ok(signIn.includes("signInWithRedirect(firebaseAuth, provider)"));
+    assert.ok(signIn.includes("signInWithPopup(firebaseAuth, provider)"));
+    assert.ok(signIn.includes('popupError?.code === "auth/popup-blocked"'));
+    assert.ok(signIn.includes('popupError?.code === "auth/operation-not-supported-in-this-environment"'));
+});
+
+test("Google Sign-In reports actionable Firebase configuration errors", () => {
+    const errorMessages = sourceBetween(
+        "function getGoogleSignInErrorMessage(error)",
+        "function shouldUseGoogleSignInRedirect()",
+    );
+    for (const code of [
+        "auth/unauthorized-domain",
+        "auth/operation-not-allowed",
+        "auth/invalid-api-key",
+        "auth/app-not-authorized",
+        "auth/invalid-oauth-client-id",
+        "auth/network-request-failed",
+        "auth/too-many-requests",
+        "auth/web-storage-unsupported",
+    ]) {
+        assert.ok(errorMessages.includes('"' + code + '"'), "Missing user guidance for " + code);
+    }
+    assert.ok(errorMessages.includes("neurosense-app.onrender.com"));
+    assert.ok(errorMessages.includes("Firebase Console"));
+});
