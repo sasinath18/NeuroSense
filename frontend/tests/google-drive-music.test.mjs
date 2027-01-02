@@ -87,3 +87,26 @@ test("Selected Drive session songs can be saved permanently through the existing
     assert.ok(driveSave.includes("await loadMusicLibrary()"));
     assert.ok(driveSave.includes("musicQueue = musicQueue.map"));
 });
+
+test("Spotify integration is a manual external link and does not control playback or read Spotify account data", () => {
+    const spotifyMarkupStart = html.indexOf('id="spotifySearchForm"');
+    const spotifyMarkupEnd = html.indexOf("</section>", spotifyMarkupStart);
+    assert.ok(spotifyMarkupStart >= 0 && spotifyMarkupEnd > spotifyMarkupStart);
+    const spotifyMarkup = html.slice(spotifyMarkupStart, spotifyMarkupEnd);
+    assert.ok(spotifyMarkup.includes('id="spotifySearchInput"'));
+    assert.ok(spotifyMarkup.includes("Open Spotify"));
+    assert.ok(spotifyMarkup.includes("Playback stays in the Spotify app or web player"));
+    assert.ok(spotifyMarkup.includes("does not control Spotify playback"));
+
+    const handlerStart = script.indexOf('$("spotifySearchForm").addEventListener("submit"');
+    const handlerEnd = script.indexOf('\n});', handlerStart) + 4;
+    assert.ok(handlerStart >= 0 && handlerEnd > handlerStart);
+    const handler = script.slice(handlerStart, handlerEnd);
+    assert.ok(handler.includes('"https://open.spotify.com/search/" + encodeURIComponent(query)'));
+    assert.ok(handler.includes('"https://open.spotify.com/"'));
+    assert.ok(handler.includes('link.target = "_blank"'));
+    assert.ok(handler.includes('link.rel = "noopener noreferrer"'));
+    assert.ok(!handler.includes("fetch("));
+    assert.ok(!handler.includes("firebaseCurrentUser"));
+    assert.ok(!handler.includes("driveAccessToken"));
+});
