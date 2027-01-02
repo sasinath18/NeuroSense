@@ -11016,11 +11016,18 @@ async function removeSelectedMusicTracks() {
 
     const audio = $("relaxationAudio");
     const wasPlaying = musicQueue[musicQueueIndex]?.track_id === track.track_id;
-    if (wasPlaying && audio.src) {
-        audio.pause();
-        audio.removeAttribute("src");
-        audio.dataset.trackId = "";
-        audio.load();
+    if (wasPlaying) {
+        cancelMusicLoad();
+        if (musicPrefetchTask?.trackId === track.track_id) {
+            musicPrefetchTask.controller.abort();
+            musicPrefetchTask = null;
+        }
+        if (audio.src) {
+            audio.pause();
+            audio.removeAttribute("src");
+            audio.dataset.trackId = "";
+            audio.load();
+        }
         activeMusicUrl = null;
     }
     try {
@@ -11162,11 +11169,27 @@ async function fetchMusicTrackObjectUrl(track, signal) {
     return rememberMusicObjectUrl(track, blob);
 }
 
+function cancelMusicLoad(cancelPrefetch = false) {
+    musicLoadRequestId += 1;
+    if (musicLoadAbortController) {
+        musicLoadAbortController.abort();
+        musicLoadAbortController = null;
+    }
+    if (cancelPrefetch && musicPrefetchTask) {
+        musicPrefetchTask.controller.abort();
+        musicPrefetchTask = null;
+    }
+}
+
 async function loadMusicTrack(track, requestId, signal) {
     if (!track) throw new Error("Choose a song first.");
 
     if (!track.localUrl && musicPrefetchTask?.trackId === track.track_id) {
-        return musicPrefetchTask.promise;
+        const prefetchedUrl = await musicPrefetchTask.promise;
+        if (!prefetchedUrl) {
+            throw new Error("The preloaded song could not be downloaded. Press Play to retry.");
+        }
+        return prefetchedUrl;
     }
     if (musicPrefetchTask && musicPrefetchTask.trackId !== track.track_id) {
         musicPrefetchTask.controller.abort();
@@ -11436,6 +11459,7 @@ $("playMusicQueueBtn").addEventListener("click", async () => {
 });
 
 $("clearMusicQueueBtn").addEventListener("click", () => {
+    cancelMusicLoad(true);
     const audio = $("relaxationAudio");
     audio.pause();
     audio.removeAttribute("src");
