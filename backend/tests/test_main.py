@@ -1880,6 +1880,17 @@ def test_stress_prediction_api_uses_baseline_and_records_high_stress_event(
         "STRESS_MODEL",
         DeterministicStressModel(),
     )
+
+    # This event-path test supplies a fully calibrated feature vector so it
+    # exercises inference/event delivery rather than the missing-sensor gate.
+    monkeypatch.setattr(
+        api,
+        "build_model_features",
+        lambda _reading, _baseline: {
+            name: float(index + 1)
+            for index, name in enumerate(api.STRESS_MODEL_FEATURES)
+        },
+    )
     event_writes = []
 
     def fail_event_cloud_write(path, document_id, payload):
@@ -1911,15 +1922,11 @@ def test_stress_prediction_api_uses_baseline_and_records_high_stress_event(
     assert body["stress_score"] == 80.0
     assert body["stress_probability"] == 0.8
     assert body["model_validated"] is False
-    assert body["model_input_coverage"]["available_count"] == 6
+    assert body["model_input_coverage"]["available_count"] == 8
     assert body["model_input_coverage"]["expected_count"] == 8
-    assert body["model_input_coverage"]["coverage_percent"] == 75.0
-    assert body["model_input_coverage"]["imputed_features"] == [
-        "gsr_raw",
-        "gsr_delta",
-    ]
-    assert any("GSR was excluded" in warning for warning in body["model_input_warnings"])
-    assert not any("Skin temperature was unavailable" in warning for warning in body["model_input_warnings"])
+    assert body["model_input_coverage"]["coverage_percent"] == 100.0
+    assert body["model_input_coverage"]["imputed_features"] == []
+    assert body["model_input_warnings"] == []
 
     events = client.get(
         "/api/events/high-stress",
@@ -1959,8 +1966,8 @@ def test_stress_prediction_api_uses_baseline_and_records_high_stress_event(
     assert remaining == 0
 
 
-def test_stress_prediction_reports_missing_temperature_as_imputed(monkeypatch):
-    """The API must identify temperature features that fall back to imputation."""
+def test_stress_prediction_is_withheld_when_required_sensor_inputs_are_missing(monkeypatch):
+    """An incomplete sensor vector must not produce a user-facing stress score."""
     class DeterministicStressModel:
         classes_ = ["baseline", "stress"]
 
@@ -1991,7 +1998,10 @@ def test_stress_prediction_reports_missing_temperature_as_imputed(monkeypatch):
         },
     )
 
-    assert result["status"] == "prediction_available"
+    assert result["status"] == "insufficient_input_coverage"
+    assert result["stress_score"] is None
+    assert result["stress_probability"] is None
+    assert result["model_validated"] is False
     assert result["model_input_coverage"]["available_count"] == 4
     assert result["model_input_coverage"]["expected_count"] == 8
     assert result["model_input_coverage"]["coverage_percent"] == 50.0
@@ -2001,12 +2011,49 @@ def test_stress_prediction_reports_missing_temperature_as_imputed(monkeypatch):
         "gsr_delta",
         "skin_temperature_delta",
     ]
+    assert any("GSR was excluded" in warning for warning in result["model_input_warnings"])
     assert any(
-        "Skin temperature was unavailable" in warning
+        "Skin temperature is unavailable" in warning
         for warning in result["model_input_warnings"]
     )
 
 
+
+
+
+def test_stored_stress_score_is_suppressed_when_required_inputs_are_missing(monkeypatch):
+    """Do not keep showing a cached score after sensor coverage becomes insufficient."""
+    monkeypatch.setattr(
+        api,
+        "baseline_for_user",
+        lambda _user_id: {
+            "heart_rate_bpm": 70.0,
+            "hrv_ms": 45.0,
+            "gsr_raw": None,
+            "skin_temperature_c": None,
+        },
+    )
+    reading = {
+        "stress_status": "prediction_available",
+        "stress_score": 88.0,
+        "stress_probability": 0.88,
+        "signal_quality": "good",
+        "heart_rate_bpm": 82.0,
+        "hrv_ms": 38.0,
+        "gsr_raw": 2300,
+        "skin_temperature_c": None,
+    }
+
+    result = api.stored_or_predicted_stress(
+        "neurosense-stale-score-user",
+        reading,
+    )
+
+    assert result["status"] == "insufficient_input_coverage"
+    assert result["stress_score"] is None
+    assert result["stress_probability"] is None
+    assert result["model_input_coverage"]["available_count"] == 4
+    assert result["model_input_coverage"]["expected_count"] == 8
 
 def test_haptic_setting_can_be_enabled_disabled_and_retrieved(client):
     """API Test 5a: haptic preference is saved per user."""
