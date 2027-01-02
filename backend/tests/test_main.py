@@ -377,7 +377,7 @@ def test_sensor_reading_idempotency_key_returns_existing_record_without_duplicat
     monkeypatch.setattr(api, "firestore_create_sensor_reading", create_sensor_document)
     payload = {
         "reading_id": reading_id,
-        "timestamp": "2026-12-31T10:00:00+00:00",
+        "timestamp": api.iso(),
         "heart_rate_bpm": 74,
         "hrv_ms": 42,
         "gsr_raw": 1820,
@@ -409,6 +409,7 @@ def test_sensor_reading_idempotency_key_rejects_changed_payload(
     client, monkeypatch
 ):
     reading_id = "b1b2c3d4e5f607182736455667788990"
+    timestamp = api.iso()
     monkeypatch.setattr(
         api,
         "firestore_create_sensor_reading",
@@ -420,7 +421,7 @@ def test_sensor_reading_idempotency_key_rejects_changed_payload(
         "/api/sensors",
         json={
             "reading_id": reading_id,
-            "timestamp": "2026-12-31T10:00:00+00:00",
+            "timestamp": timestamp,
             "heart_rate_bpm": 74,
             "gsr_raw": 1820,
             "signal_quality": "moderate",
@@ -432,7 +433,7 @@ def test_sensor_reading_idempotency_key_rejects_changed_payload(
         "/api/sensors",
         json={
             "reading_id": reading_id,
-            "timestamp": "2026-12-31T10:00:00+00:00",
+            "timestamp": timestamp,
             "heart_rate_bpm": 91,
             "gsr_raw": 1900,
             "signal_quality": "moderate",
@@ -552,7 +553,7 @@ def test_sensor_reading_retry_after_sqlite_reset_reuses_existing_firestore_docum
     monkeypatch.setattr(api, "firestore_create_sensor_reading", create_or_confirm)
     request = {
         "reading_id": reading_id,
-        "timestamp": "2026-12-31T10:00:00+00:00",
+        "timestamp": api.iso(),
         "heart_rate_bpm": 74,
         "hrv_ms": 42,
         "gsr_raw": 1820,
@@ -5296,3 +5297,28 @@ def test_paired_device_persists_reported_gsr_and_temperature(client):
     assert history.status_code == 200
     assert history.json()["readings"][0]["gsr_raw"] == 1842
     assert history.json()["readings"][0]["skin_temperature_c"] == 33.4
+
+
+@pytest.mark.parametrize(
+    ("api_key", "app_id", "expected_ready"),
+    [
+        ("", "", False),
+        ("test-picker-key", "", False),
+        ("", "123456789", False),
+        ("test-picker-key", "123456789", True),
+    ],
+)
+def test_google_drive_picker_public_config_requires_both_values(
+    client, monkeypatch, api_key, app_id, expected_ready
+):
+    """Drive Picker is exposed only when both public configuration values exist."""
+    monkeypatch.setattr(api, "GOOGLE_DRIVE_API_KEY", api_key)
+    monkeypatch.setattr(api, "GOOGLE_DRIVE_APP_ID", app_id)
+
+    response = client.get("/api/public-config")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["google_drive_picker_configured"] is expected_ready
+    assert body["google_drive_api_key"] == (api_key or None)
+    assert body["google_drive_app_id"] == (app_id or None)

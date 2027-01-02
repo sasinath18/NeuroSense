@@ -56,3 +56,15 @@ test("Drive Picker restricts selection to supported audio files and keeps import
     assert.ok(drivePicker.includes("setAppId(googleDrivePickerConfig.appId)"));
     assert.ok(drivePicker.includes("Saved library songs were not changed"));
 });
+
+
+test("Drive browsing remains unavailable until both Picker configuration values and the signed-in user are present", () => {
+    const availability = sourceBetween(
+        "function updateDriveImportAvailability()",
+        "function loadGooglePickerApi()",
+    );
+    assert.ok(availability.includes("button.disabled = !(googleDrivePickerConfig && firebaseCurrentUser)"));
+    assert.ok(availability.includes("Drive browsing needs sign-in plus Google Picker API configuration."));
+    assert.ok(script.includes("configResponse.google_drive_picker_configured"));
+    assert.ok(script.includes("googleDrivePickerConfig = configResponse.google_drive_picker_configured"));
+});
