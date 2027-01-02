@@ -9910,12 +9910,28 @@ async function openDriveMusicPicker() {
         const view = new window.google.picker.DocsView(window.google.picker.ViewId.DOCS);
         view.setMimeTypes("audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/aac,audio/flac,audio/x-wav");
         view.setIncludeFolders(false);
-        const picker = new window.google.picker.PickerBuilder()
-            .addView(view)
-            .setOAuthToken(driveAccessToken)
-            .setDeveloperKey(googleDrivePickerConfig.apiKey)
-            .setAppId(googleDrivePickerConfig.appId)
-            .setSelectMultiple(true)
+        const pickerBuilder = new window.google.picker.PickerBuilder();
+        pickerBuilder.addView(view);
+        pickerBuilder.setOAuthToken(driveAccessToken);
+        pickerBuilder.setDeveloperKey(googleDrivePickerConfig.apiKey);
+
+        // setAppId is only required when using the drive.file scope. NeuroSense
+        // requests drive.readonly, so tolerate Picker runtimes that do not expose
+        // setAppId rather than failing the entire import flow.
+        if (typeof pickerBuilder.setAppId === "function") {
+            pickerBuilder.setAppId(googleDrivePickerConfig.appId);
+        }
+
+        // The Picker API enables multi-select through a Feature, not setSelectMultiple().
+        const multiSelectFeature = window.google.picker.Feature?.MULTISELECT_ENABLED;
+        if (
+            multiSelectFeature !== undefined &&
+            typeof pickerBuilder.enableFeature === "function"
+        ) {
+            pickerBuilder.enableFeature(multiSelectFeature);
+        }
+
+        const picker = pickerBuilder
             .setCallback(async data => {
                 if (data.action !== window.google.picker.Action.PICKED) return;
                 let imported = 0;
