@@ -3385,6 +3385,34 @@
             overflow-wrap: anywhere;
         }
 
+    
+        .music-choose-song-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 0;
+        }
+        .music-choose-song-copy { flex: 1 1 auto; }
+        .music-choose-play-btn {
+            flex: 0 0 auto;
+            min-width: 58px;
+            padding: 7px 10px;
+            border: 1px solid var(--accent);
+            border-radius: 8px;
+            background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+            color: var(--accent);
+            font-size: 10px;
+            font-weight: 800;
+            cursor: pointer;
+        }
+        .music-choose-play-btn:hover { background: color-mix(in srgb, var(--accent) 21%, var(--surface)); }
+        .music-choose-play-btn.is-playing {
+            border-color: color-mix(in srgb, #22c77a 55%, var(--border));
+            background: color-mix(in srgb, #22c77a 13%, var(--surface));
+            color: #34d38a;
+        }
+        .music-choose-play-btn:disabled { opacity: .45; cursor: not-allowed; }
+
     </style>
 </head>
 
@@ -4294,7 +4322,7 @@
                             <div class="music-library-manager-heading music-library-title-row">
                                 <div>
                                     <h4 id="musicChooseTitle">Your library</h4>
-                                    <p class="muted small">Select one song or several songs to build a playlist.</p>
+                                    <p class="muted small">Choose a song and press Play, or select several songs to build a playlist.</p>
                                 </div>
                                 <span id="musicChooseCount" class="badge">0 selected</span>
                             </div>
@@ -10522,7 +10550,7 @@ function renderMusicLibraryManager() {
         list.appendChild(empty);
     } else {
         musicTracks.forEach(track => {
-            const row = document.createElement("label");
+            const row = document.createElement("div");
             row.className = "music-choose-song-row";
             const checkbox = document.createElement("input");
             checkbox.type = "checkbox";
@@ -10541,7 +10569,13 @@ function renderMusicLibraryManager() {
                     track.is_default ? "Automatic default · " : "") +
                 (sizeMb > 0 ? sizeMb.toFixed(2) + " MB" : "Audio track");
             copy.append(name, details);
-            row.append(checkbox, copy);
+            const playButton = document.createElement("button");
+            playButton.type = "button";
+            playButton.className = "music-choose-play-btn";
+            playButton.dataset.playLibraryTrack = track.track_id;
+            playButton.textContent = "Play";
+            playButton.setAttribute("aria-label", "Play " + (track.file_name || "audio track"));
+            row.append(checkbox, copy, playButton);
             list.appendChild(row);
         });
     }
@@ -10609,6 +10643,7 @@ function syncCustomMusicPlayer() {
     const elapsed = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
     const currentTrack = musicQueue[musicQueueIndex]
         || musicTracks.find(track => track.track_id === audio.dataset.trackId)
+        || selected[0]
         || null;
 
     playButton.disabled = !hasCurrentTrack && !selected.length;
@@ -10623,7 +10658,17 @@ function syncCustomMusicPlayer() {
     playButton.title = playing ? "Pause" : "Play";
     setText("musicElapsedTime", formatMusicTime(elapsed));
     setText("musicDurationTime", formatMusicTime(duration));
-    setText("musicCurrentTrackTitle", currentTrack?.file_name || "No song selected");
+    setText("musicCurrentTrackTitle",
+        currentTrack?.file_name
+            ? (hasSource ? currentTrack.file_name : "Selected: " + currentTrack.file_name)
+            : (selected.length > 1 ? selected.length + " songs selected" : "No song selected"));
+
+    document.querySelectorAll("[data-play-library-track]").forEach(button => {
+        const isCurrent = button.dataset.playLibraryTrack === currentTrack?.track_id;
+        const isPlaying = isCurrent && !audio.paused && !audio.ended;
+        button.textContent = isPlaying ? "Playing" : "Play";
+        button.classList.toggle("is-playing", isPlaying);
+    });
 }
 
 async function toggleCustomMusicPlayback() {
@@ -10864,14 +10909,18 @@ function addSelectedTracksToQueue(playNext = false) {
 
 function playMusicTrackNow(track) {
     if (!track) return;
-    const checkbox = Array.from(
-        $("musicChooseList").querySelectorAll(".music-choose-song-checkbox")
-    ).find(input => input.value === track.track_id);
-    if (checkbox) checkbox.checked = true;
-    updateMusicChooseSelection();
+    if (musicMode !== "manual") {
+        showToast("Switch to Manual mode to choose and play a specific song.");
+        return;
+    }
+    $("musicChooseList").querySelectorAll(".music-choose-song-checkbox").forEach(input => {
+        input.checked = input.value === track.track_id;
+    });
     musicQueue = [track];
     musicQueueIndex = 0;
+    renderMusicLibraryManager();
     renderMusicQueue();
+    setText("musicModeStatus", "Selected: " + track.file_name + ". Starting playback...");
     playCurrentMusicTrack();
 }
 
@@ -10937,6 +10986,14 @@ async function removeSelectedMusicTracks() {
 $("musicChooseList").addEventListener("change", () => {
     updateMusicChooseSelection();
     updateMusicModeUI();
+});
+$("musicChooseList").addEventListener("click", event => {
+    const playButton = event.target.closest("[data-play-library-track]");
+    if (!playButton) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const track = musicTracks.find(item => item.track_id === playButton.dataset.playLibraryTrack);
+    playMusicTrackNow(track);
 });
 $("selectAllMusicToPlayBtn").addEventListener("click", () => {
     const checkboxes = Array.from($("musicChooseList").querySelectorAll(".music-choose-song-checkbox"));
