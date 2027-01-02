@@ -5569,16 +5569,40 @@ function applyStressResult(stress) {
         baseline_required: "Calibrate a personal baseline before a stress estimate is available.",
         poor_signal_quality: "Reading excluded because signal quality is poor.",
         model_not_available: "The trained model is not loaded by the backend.",
+        insufficient_input_coverage: "Stress score withheld. All eight model inputs must be available in calibrated, validated units before NeuroSense displays an estimate.",
         prediction_error: "The backend could not calculate an estimate for this reading."
     };
 
+    const coverage = stress?.model_input_coverage || null;
+    const missingFeatures = Array.isArray(coverage?.imputed_features)
+        ? coverage.imputed_features
+        : [];
+    const coverageText = coverage
+        ? "Currently available: " + coverage.available_count + "/" +
+            coverage.expected_count + " model inputs (" + coverage.coverage_percent + "%)."
+        : "";
+    const warningText = Array.isArray(stress?.model_input_warnings)
+        ? stress.model_input_warnings.join(" ")
+        : "";
+
     setText("stressScoreValue", "--");
-    setText("stressSummary", "No stress estimate");
+    setText(
+        "stressSummary",
+        status === "insufficient_input_coverage" ? "Required sensors unavailable" : "No stress estimate"
+    );
     setText(
         "stressDescription",
-        messages[status] || stress?.message || "A valid model estimate is not available."
+        [
+            messages[status] || stress?.message || "A valid model estimate is not available.",
+            coverageText,
+            missingFeatures.length ? "Missing or uncalibrated inputs: " + missingFeatures.join(", ") + "." : "",
+            warningText
+        ].filter(Boolean).join(" ")
     );
-    setText("stressStatusBadge", "Unavailable");
+    setText(
+        "stressStatusBadge",
+        status === "insufficient_input_coverage" ? "Insufficient inputs" : "Unavailable"
+    );
     if (ring) ring.style.setProperty("--score", "0");
 }
 
