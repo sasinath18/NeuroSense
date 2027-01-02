@@ -3922,17 +3922,18 @@
                     </select>
                 </label>
                 <div class="monitoring-interval-control">
-                    <label for="monitorIntervalValue">Monitoring interval</label>
+                    <label for="monitorIntervalValue">Summary interval</label>
                     <div class="monitoring-interval-fields">
                         <input id="monitorIntervalValue" class="form-control" type="number" min="1" max="86400" step="1" value="10" inputmode="numeric" aria-label="Monitoring interval value">
-                        <select id="monitorIntervalUnit" class="form-control" aria-label="Monitoring interval unit">
+                        <select id="monitorIntervalUnit" class="form-control" aria-label="Summary interval unit">
                             <option value="seconds">Seconds</option>
                             <option value="minutes" selected>Minutes</option>
                             <option value="hours">Hours</option>
                         </select>
                     </div>
+                    <p class="muted small monitoring-interval-help">Controls how often NeuroSense creates monitoring summaries. The ESP32 continues uploading sensor samples at its configured 5-second cadence.</p>
                 </div>
-                <button id="saveMonitoringIntervalBtn" class="primary-btn monitoring-save-interval" type="button">Save interval</button>
+                <button id="saveMonitoringIntervalBtn" class="primary-btn monitoring-save-interval" type="button">Save summary interval</button>
             </div>
         </section>
         <section class="monitoring-latest-section" aria-label="Latest measurements">
@@ -6989,11 +6990,11 @@ $("saveMonitoringIntervalBtn").addEventListener("click", async () => {
 
     if (!Number.isInteger(value) || value < 1 || !Number.isFinite(seconds) ||
         seconds < 5 || seconds > 86400) {
-        showToast("Choose an interval between 5 seconds and 24 hours.");
+        showToast("Choose a summary interval between 5 seconds and 24 hours.");
         return;
     }
     if (!hasPrivateApiAccess()) {
-        showToast("Sign in with Google before saving your monitoring interval.");
+        showToast("Sign in with Google before saving your summary interval.");
         return;
     }
 
@@ -7011,14 +7012,14 @@ $("saveMonitoringIntervalBtn").addEventListener("click", async () => {
         monitoringIntervalUnit = result.monitoring_interval_unit;
         updateMonitoringIntervalControls();
         showToast(result.cloud_sync === "synced"
-            ? "Monitoring interval saved to your account."
-            : "Monitoring interval saved for this server session; cloud backup is not confirmed.");
+            ? "Summary interval saved to your account."
+            : "Summary interval saved for this server session; cloud backup is not confirmed.");
         await refreshBackendData();
     } catch (error) {
-        showToast("Could not save monitoring interval: " + error.message);
+        showToast("Could not save summary interval: " + error.message);
     } finally {
         button.disabled = false;
-        button.textContent = "Save interval";
+        button.textContent = "Save summary interval";
     }
 });
 
@@ -10391,7 +10392,7 @@ async function openDriveMusicPicker() {
             pickerBuilder.setAppId(googleDrivePickerConfig.appId);
         }
 
-        // The Picker API enables multi-select through a Feature, not setSelectMultiple().
+        // The Picker API enables multi-select through a Feature flag.
         const multiSelectFeature = window.google.picker.Feature?.MULTISELECT_ENABLED;
         if (
             multiSelectFeature !== undefined &&
