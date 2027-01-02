@@ -1,5 +1,7 @@
 # NeuroSense Sensor and Device Acceptance Protocol
 
+**P0-3 detail:** Follow [GSR Electrical Safety, EDA Calibration and Skin-Temperature Integration](GSR_TEMPERATURE_CALIBRATION_ACCEPTANCE.md) before enabling GSR or temperature acquisition. That procedure records the required hardware identification, measurement gates and independent calibration evidence.
+
 **Purpose:** Close the remaining physical and owner-account acceptance work without fabricating sensor readings or treating uncalibrated values as measurements.
 
 ## 1. GSR — required primary sensor
