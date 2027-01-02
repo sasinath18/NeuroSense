@@ -51,9 +51,11 @@ test("Drive imports are read-only, bounded, and held only in browser memory", ()
 test("Drive Picker restricts selection to supported audio files and keeps imports outside the saved library", () => {
     assert.ok(drivePicker.includes('setMimeTypes("audio/mpeg,audio/wav'));
     assert.ok(drivePicker.includes("setIncludeFolders(false)"));
-    assert.ok(drivePicker.includes("setSelectMultiple(true)"));
-    assert.ok(drivePicker.includes("setDeveloperKey(googleDrivePickerConfig.apiKey)"));
-    assert.ok(drivePicker.includes("setAppId(googleDrivePickerConfig.appId)"));
+    assert.ok(drivePicker.includes("pickerBuilder.setDeveloperKey(googleDrivePickerConfig.apiKey)"));
+    assert.ok(drivePicker.includes('typeof pickerBuilder.setAppId === "function"'));
+    assert.ok(drivePicker.includes("pickerBuilder.enableFeature(multiSelectFeature)"));
+    assert.ok(drivePicker.includes("window.google.picker.Feature?.MULTISELECT_ENABLED"));
+    assert.ok(!drivePicker.includes("setSelectMultiple("));
     assert.ok(drivePicker.includes("Saved library songs were not changed"));
 });
 
