@@ -3981,12 +3981,31 @@
                             </section>
                         </div>
                         <div class="notice" style="margin-top:13px">
-                            Music mode controls song playback only. Haptic vibration, warning sound and notifications have separate controls.
+                            Music mode controls local and saved-library playback only. Haptic vibration, warning sound and notifications have separate controls.
                             <br><br>
                             Up to 10 songs can be saved permanently in your NeuroSense library (20 MB each). Google Drive tracks stay session-only until you select them and save them to the library.
                             <button id="importDriveMusicBtn" class="secondary-btn" type="button" disabled>Browse Google Drive · extra songs</button>
                             <a href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener noreferrer">Open Google Drive</a>.
                         </div>
+                        <section class="music-library-manager spotify-external-launch" aria-labelledby="spotifyMusicHeading">
+                            <div class="music-library-manager-heading">
+                                <div>
+                                    <h4 id="spotifyMusicHeading">Spotify</h4>
+                                    <p class="muted small">Search for a song, artist or playlist and open it in Spotify. Playback stays in the Spotify app or web player.</p>
+                                </div>
+                            </div>
+                            <form id="spotifySearchForm" class="spotify-search-form">
+                                <div class="field">
+                                    <label for="spotifySearchInput">Search Spotify</label>
+                                    <input id="spotifySearchInput" class="form-control" type="search"
+                                           maxlength="120" autocomplete="off"
+                                           placeholder="Song, artist or playlist">
+                                </div>
+                                <button class="secondary-btn" type="submit">Open Spotify</button>
+                            </form>
+                            <p class="muted small">NeuroSense does not control Spotify playback or use wearable signals to trigger Spotify.</p>
+                        </section>
+
 
                     </article>
 
@@ -9962,6 +9981,23 @@ async function openDriveMusicPicker() {
 
 $("importDriveMusicBtn").addEventListener("click", openDriveMusicPicker);
 $("saveDriveSongsBtn").addEventListener("click", saveSelectedDriveSongsToLibrary);
+
+$("spotifySearchForm").addEventListener("submit", event => {
+    event.preventDefault();
+    const query = $("spotifySearchInput").value.trim();
+    const destination = query
+        ? "https://open.spotify.com/search/" + encodeURIComponent(query)
+        : "https://open.spotify.com/";
+
+    // Use a normal Spotify HTTPS link: it opens the Spotify app when the
+    // browser/OS has a handler, otherwise it falls back to Spotify's web player.
+    const link = document.createElement("a");
+    link.href = destination;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.click();
+    showToast(query ? "Opening your search in Spotify." : "Opening Spotify.");
+});
 
 
 function updateMusicModeUI() {
