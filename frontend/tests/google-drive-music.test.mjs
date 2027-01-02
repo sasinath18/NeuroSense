@@ -225,3 +225,31 @@ test("Sign-in screen distinguishes private Google access from demo preview and d
     assert.ok(script.includes('const signInMessage = messages[error.code]'));
     assert.ok(script.includes('$("googleLoginStatus").textContent = signInMessage'));
 });
+
+
+test("Rapid music switching cancels stale downloads, caches audio blobs, and preloads the next queued song", () => {
+    const cacheStart = script.indexOf("function getCachedMusicObjectUrl(trackId)");
+    const cacheEnd = script.indexOf("async function playMusicQueue(tracks)", cacheStart);
+    assert.ok(cacheStart >= 0 && cacheEnd > cacheStart);
+    const loader = script.slice(cacheStart, cacheEnd);
+
+    assert.ok(loader.includes("musicAudioObjectUrlCache"));
+    assert.ok(loader.includes("MUSIC_AUDIO_CACHE_MAX_BYTES"));
+    assert.ok(loader.includes("new AbortController()"));
+    assert.ok(loader.includes("signal"));
+    assert.ok(loader.includes("musicPrefetchTask"));
+    assert.ok(loader.includes("fetchMusicTrackObjectUrl(nextTrack, controller.signal)"));
+    assert.ok(loader.includes("requestId !== musicLoadRequestId"));
+    assert.ok(loader.includes("musicLoadAbortController.abort()"));
+    assert.ok(loader.includes("audio.pause()"));
+    assert.ok(loader.includes("audio.src = objectUrl"));
+    assert.ok(loader.includes("prefetchNextMusicTrack()"));
+    assert.ok(loader.includes("Loading "));
+
+    const errorHandlerStart = script.indexOf('$("relaxationAudio").addEventListener("error"');
+    const errorHandlerEnd = script.indexOf("\n});", errorHandlerStart) + 4;
+    assert.ok(errorHandlerStart >= 0 && errorHandlerEnd > errorHandlerStart);
+    const errorHandler = script.slice(errorHandlerStart, errorHandlerEnd);
+    assert.ok(errorHandler.includes("if (code === 1) return"));
+    assert.ok(!errorHandler.includes('1: "Playback was aborted."'));
+});
